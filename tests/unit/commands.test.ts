@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest';
+import { emptyBoard, serializeBoard } from '../../src/shared/board';
+import { addBox, connect, orderedBoxes, removeEntity, updateBox } from '../../src/shared/commands';
+
+const box = { x: 20, y: 40, text: 'Repeated label' };
+
+function chain() {
+  let board = emptyBoard();
+  for (const id of ['a', 'b', 'c']) board = addBox(board, id, box);
+  board = connect(board, 'ab', 'a', 'b');
+  return connect(board, 'bc', 'b', 'c');
+}
+
+describe('graph transactions', () => {
+  it('adds opaque IDs and assigns the next layer without overflowing', () => {
+    let board = addBox(emptyBoard(), 'constructor', box);
+    board = addBox(board, 'toString', { ...box, z: Number.MAX_SAFE_INTEGER - 1 });
+    board = addBox(board, 'Z', box);
+    board = addBox(board, 'A', box);
+    expect(board.boxes['constructor']).toEqual({ ...box, z: 1 });
+    expect(board.boxes.Z.z).toBe(Number.MAX_SAFE_INTEGER);
+    expect(board.boxes.A.z).toBe(Number.MAX_SAFE_INTEGER);
+    expect(orderedBoxes(board).map(([id]) => id)).toEqual(['constructor', 'toString', 'A', 'Z']);
+  });
+
+  it('updates a box with one new snapshot and keeps its edge records', () => {
+    const board = chain();
+    const next = updateBox(board, 'b', { text: '  new\nlabel\n', x: 52, width: 150 });
+    expect(next.boxes.b).toEqual({ ...board.boxes.b, text: '  new\nlabel\n', x: 52, width: 150 });
+    expect(next.arrows).toBe(board.arrows);
+    expect(next.boxes.a).toBe(board.boxes.a);
+    expect(board.boxes.b.text).toBe(box.text);
+    expect(updateBox(next, 'b', { width: undefined }).boxes.b).not.toHaveProperty('width');
+  });
+
+  it('leaves cancelled, duplicate and identity operations as the same snapshot', () => {
+    const board = chain();
+    expect(connect(board, 'unused', 'a', 'b')).toBe(board);
+    expect(connect(board, 'unused', 'a', 'a')).toBe(board);
+    expect(connect(board, 'unused', 'a', 'constructor')).toBe(board);
+    expect(connect(board, 'c', 'c', 'a')).toBe(board);
+    expect(addBox(board, 'bc', box)).toBe(board);
+    expect(updateBox(board, 'a', { x: box.x })).toBe(board);
+    expect(updateBox(board, 'constructor', { x: 0 })).toBe(board);
+    expect(removeEntity(board, 'missing')).toBe(board);
+    expect(connect(board, 'ba', 'b', 'a').arrows.ba).toEqual({ from: 'b', to: 'a' });
+  });
+
+  it('deletes incident edges atomically and retains the complete previous snapshot', () => {
+    const board = chain();
+    const previous = serializeBoard(board);
+    const next = removeEntity(board, 'b');
+    expect(Object.keys(next.boxes)).toEqual(['a', 'c']);
+    expect(Object.keys(next.arrows)).toEqual([]);
+    expect(serializeBoard(board)).toBe(previous);
+    const edgeRemoved = removeEntity(board, 'ab');
+    expect(edgeRemoved.boxes).toBe(board.boxes);
+    expect(Object.keys(edgeRemoved.arrows)).toEqual(['bc']);
+  });
+
+  it('rejects invalid changes without modifying the original', () => {
+    const board = chain();
+    const previous = serializeBoard(board);
+    expect(() => addBox(board, 'bad id', box)).toThrow(/use an ID/);
+    expect(() => updateBox(board, 'b', { text: '\n ' })).toThrow(/boxes\.b\.text/);
+    expect(() => updateBox(board, 'b', { x: 1e308 })).toThrow(/boxes\.b\.x/);
+    expect(() => connect(board, 'invalid edge', 'a', 'c')).toThrow(/use an ID/);
+    expect(serializeBoard(board)).toBe(previous);
+  });
+});

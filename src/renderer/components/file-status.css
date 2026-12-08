@@ -1,0 +1,52 @@
+.file-status {
+  position: absolute;
+  z-index: 10;
+  top: 16px;
+  right: 16px;
+  box-sizing: border-box;
+  width: min(350px, calc(100% - 32px));
+  padding: 12px 14px;
+  border: 1px solid #dedfe1;
+  border-radius: 11px;
+  background: #fcfcfc;
+  color: #1d1d1d;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 10%);
+  font: 13px/1.45 system-ui, sans-serif;
+}
+
+.file-status p {
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+}
+
+.file-status-title {
+  font-weight: 600;
+}
+
+.file-status-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.file-status-actions button {
+  padding: 4px 8px;
+  border: 1px solid #c9cbd0;
+  border-radius: 6px;
+  background: #fff;
+  color: #1d1d1d;
+}
+
+.file-status-actions button:not(:disabled) {
+  cursor: pointer;
+}
+
+.file-status-actions button:disabled {
+  opacity: .5;
+}
+
+.file-status-actions button:focus-visible {
+  outline: 2px solid #3182ed;
+  outline-offset: 2px;
+}

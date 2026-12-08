@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "boxes": {
+    "claim": { "x": 1e308, "y": 100, "text": "What changed?" }
+  },
+  "arrows": {}
+}

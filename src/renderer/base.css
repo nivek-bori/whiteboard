@@ -1,0 +1,10 @@
+@font-face {
+  font-family: 'Shantell Sans';
+  src: url('./assets/ShantellSans.ttf') format('truetype');
+  font-weight: 300 800;
+  font-style: normal;
+  font-display: block;
+}
+html, body, #root { height: 100%; width: 100%; margin: 0; overflow: hidden; }
+body { font-family: system-ui, sans-serif; background: #f9fafb; color: #1d1d1d; }
+button { font: inherit; }

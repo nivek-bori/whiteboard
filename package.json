@@ -1,0 +1,45 @@
+{
+  "name": "local-whiteboard",
+  "productName": "Whiteboard",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A local desktop canvas for text and bound arrows",
+  "main": ".webpack/main/index.cjs",
+  "scripts": {
+    "start": "electron-forge start",
+    "package": "electron-forge package",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "board:validate": "tsx scripts/validate-board.ts"
+  },
+  "devDependencies": {
+    "@electron-forge/cli": "8.0.1",
+    "@electron-forge/plugin-webpack": "8.0.1",
+    "@playwright/test": "1.65.2",
+    "@types/node": "24.19.4",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "ajv": "8.20.0",
+    "css-loader": "7.1.5",
+    "electron": "45.6.1",
+    "jsonc-parser": "3.3.1",
+    "playwright": "1.65.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "style-loader": "4.0.0",
+    "ts-loader": "9.6.2",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "vitest": "4.1.12",
+    "webpack": "5.113.0"
+  },
+  "overrides": {
+    "@electron-forge/plugin-webpack": {
+      "webpack-dev-server": "6.2.1"
+    },
+    "node-gyp": {
+      "tar": "8.1.5"
+    }
+  }
+}

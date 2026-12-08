@@ -1,0 +1,152 @@
+import { mkdir } from 'node:fs/promises';
+import { test, expect, interior, drag, disk } from './desktop';
+
+test('blank board → directed border-bound arrow → file; four visual states', async ({desk}, info) => {
+  const {page} = desk;
+  await mkdir(info.outputDir, {recursive:true});
+  await page.screenshot({path:info.outputPath('01-blank.png')});
+  await desk.create('Question', 180, 150);
+  await desk.create('Evidence', 540, 300);
+  await page.screenshot({path:info.outputPath('02-selected.png')});
+  await desk.tool('a');
+  await expect(page.getByRole('button',{name:'Arrow',exact:true})).toHaveAttribute('aria-pressed','true');
+  const source = await interior(desk.box('Evidence'),0.23,0.8);
+  const target = await interior(desk.box('Question'),0.88,0.32);
+  await page.mouse.move(source.x,source.y);
+  await page.mouse.down();
+  await page.mouse.move(target.x,target.y,{steps:8});
+  await page.screenshot({path:info.outputPath('03-target.png')});
+  await page.mouse.up();
+  await expect(desk.arrows).toHaveCount(1);
+  await expect(page.getByRole('button',{name:'Arrow',exact:true})).toHaveAttribute('aria-pressed','true');
+  await desk.tool('v');
+  await page.mouse.click(110,450);
+  await page.screenshot({path:info.outputPath('04-idle.png')});
+  const file = await desk.save();
+  const board = await disk(file);
+  expect(Object.keys(board.boxes)).toHaveLength(2);
+  const [edge]=Object.values(board.arrows);
+  expect([board.boxes[edge.from].text,board.boxes[edge.to].text]).toEqual(['Evidence','Question']);
+  const saved = board.boxes[edge.to];
+  await drag(page,target,{x:target.x+80,y:target.y-25});
+  await expect.poll(async()=> (await disk(file)).boxes[edge.to].x).toBeCloseTo(saved.x+80);
+  await page.keyboard.press('Meta+z');
+  await expect.poll(async()=> (await disk(file)).boxes[edge.to].x).toBeCloseTo(saved.x);
+  expect((await disk(file)).arrows).toEqual(board.arrows);
+});
+
+test('chain deletion and undo restore original identities; cancelled connections and moves leave no history', async({desk}) => {
+  const {page}=desk;
+  await desk.create('First',130,120);
+  await desk.create('Middle',410,225);
+  await desk.create('Last',670,390);
+  const first=await interior(desk.box('First')), mid=await interior(desk.box('Middle')), last=await interior(desk.box('Last'));
+  await desk.tool('a');
+  await drag(page,first,mid);
+  await drag(page,mid,last);
+  await expect(desk.arrows).toHaveCount(2);
+  const file=await desk.save();
+  const chain=await disk(file);
+  await drag(page,mid,last);
+  await drag(page,mid,{x:85,y:360});
+  await page.mouse.move(mid.x,mid.y); await page.mouse.down(); await page.mouse.move(first.x,first.y); await desk.tool('Escape'); await page.mouse.up();
+  await desk.tool('v');
+  await page.mouse.move(mid.x,mid.y); await page.mouse.down(); await page.mouse.move(mid.x+45,mid.y+80); await desk.tool('Escape'); await page.mouse.up();
+  await page.mouse.click(mid.x,mid.y); await desk.tool('Backspace');
+  await expect(desk.boxes).toHaveCount(2); await expect(desk.arrows).toHaveCount(0);
+  await desk.tool('Meta+z');
+  await expect(desk.arrows).toHaveCount(2);
+  await desk.menu('Save');
+  await expect.poll(()=>disk(file)).toEqual(chain);
+  await desk.tool('Meta+Shift+z');
+  await expect(desk.boxes).toHaveCount(2); await expect(desk.arrows).toHaveCount(0);
+  await desk.tool('Meta+z'); await desk.tool('Meta+z');
+  await expect(desk.arrows).toHaveCount(1);
+});
+
+test('editing, IME, text undo, trailing lines, pan/zoom and fixed width', async({desk}) => {
+  const {page}=desk;
+  await desk.tool('h');
+  await drag(page,{x:200,y:200},{x:280,y:230});
+  const canvas=page.getByTestId('canvas');
+  await canvas.dispatchEvent('wheel',{deltaY:-Math.log(2)*100,ctrlKey:true,clientX:400,clientY:240,bubbles:true,cancelable:true});
+  await expect(page.getByRole('button',{name:/^Zoom /})).toHaveAccessibleName('Zoom 200%');
+  await desk.tool('t');
+  await drag(page,{x:460,y:210},{x:300,y:215});
+  await expect(desk.draft).toBeFocused();
+  await desk.draft.pressSequentially('ath');
+  await expect(desk.draft).toHaveValue('ath');
+  await desk.tool('Meta+z');
+  await expect(desk.draft).not.toHaveValue('ath');
+  const cdp=await page.context().newCDPSession(page);
+  await cdp.send('Input.imeSetComposition',{text:'日本',selectionStart:2,selectionEnd:2});
+  await cdp.send('Input.insertText',{text:'日本'});
+  await expect(desk.draft).toHaveValue(/日本/);
+  await desk.draft.fill('日本 🖊\ntrailing\n');
+  await desk.tool('Meta+Enter');
+  await expect(desk.boxes).toHaveCount(1);
+  const file=await desk.save(); const before=await disk(file);
+  const box=Object.values(before.boxes)[0];
+  expect(box.text).toBe('日本 🖊\ntrailing\n');
+  expect(box.width).toBeGreaterThanOrEqual(16);
+  await page.mouse.dblclick(70,80); await desk.draft.fill('   '); await desk.tool('Escape');
+  await expect(desk.boxes).toHaveCount(1);
+  await desk.open(file);
+  await expect(desk.boxes).toHaveCount(1);
+  expect(await disk(file)).toEqual(before);
+});
+
+test('real rendered endpoints stay collinear and on the current borders through text reflow, resize and crossover',async({desk})=>{
+  const {page}=desk;
+  await desk.create('Alpha',150,120);
+  await desk.create('Beta',490,270);
+  const alpha=desk.box('Alpha'), beta=desk.box('Beta');
+  await desk.tool('a'); await drag(page,await interior(alpha),await interior(beta));
+  await desk.tool('v');
+  const file=await desk.save(); const graph=await disk(file);
+  const [edge]=Object.values(graph.arrows);
+  async function checkBorders() {
+    const residual=await page.evaluate(({from,to})=>{
+      const source=document.querySelector('[data-box-id="'+from+'"]')!.getBoundingClientRect();
+      const target=document.querySelector('[data-box-id="'+to+'"]')!.getBoundingClientRect();
+      const path=document.querySelector<SVGPathElement>('[data-arrow-id]')!;
+      const numbers=path.getAttribute('d')!.match(/-?(?:\d*\.)?\d+(?:e[+-]?\d+)?/gi)!.map(Number);
+      const samples=[new DOMPoint(numbers[0],numbers[1]),new DOMPoint(numbers[2],numbers[3])].map(p=>p.matrixTransform(path.getScreenCTM()!));
+      const ax=source.x+source.width/2,ay=source.y+source.height/2;
+      const dx=target.x+target.width/2-ax, dy=target.y+target.height/2-ay;
+      return Math.max(...samples.flatMap((p,i)=>{
+        const r=[source,target][i];
+        const border=Math.min(Math.abs(p.x-r.left),Math.abs(p.x-r.right),Math.abs(p.y-r.top),Math.abs(p.y-r.bottom));
+        const line=Math.abs((p.x-ax)*dy-(p.y-ay)*dx)/Math.hypot(dx,dy);
+        const outside=Math.max(0,r.left-p.x,p.x-r.right,r.top-p.y,p.y-r.bottom);
+        return [border,line,outside];
+      }));
+    },edge);
+    expect(residual).toBeLessThan(0.15);
+  }
+  await checkBorders();
+  const before=await desk.arrows.getAttribute('d');
+  await alpha.dblclick(); await desk.draft.fill('Alpha has several lines\nwith visible descenders\n');
+  await expect(desk.arrows).not.toHaveAttribute('d',before!);
+  await desk.tool('Meta+Enter');
+  await checkBorders();
+  const right=await interior(page.locator('[data-resize-handle="right"]'));
+  await drag(page,right,{x:right.x-70,y:right.y}); await checkBorders();
+  await expect.poll(async()=> (await disk(file)).boxes[edge.from].width).toBeDefined();
+  const a=await interior(alpha);
+  await drag(page,a,{x:a.x+500,y:a.y+270});
+  await checkBorders();
+  expect((await disk(file)).arrows).toEqual(graph.arrows);
+});
+
+test('overlong draft can be cancelled without modifying its box',async({desk})=>{
+  await desk.create('Keep me',180,140);
+  await desk.box('Keep me').dblclick();
+  await desk.draft.fill('x'.repeat(32_769));
+  await desk.tool('Meta+Enter');
+  await expect(desk.draft).toBeVisible();
+  await expect(desk.page.getByRole('alert')).toBeVisible();
+  await desk.page.getByRole('button',{name:'Cancel Edit'}).click();
+  await expect(desk.box('Keep me')).toHaveCount(1);
+  await expect(desk.draft).toHaveCount(0);
+});
