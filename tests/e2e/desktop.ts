@@ -76,6 +76,8 @@ export const test = base.extend<{ desk: Desktop }>({
     const errors: string[] = [];
     try {
       app = await electron.launch({
+        // Let Electron supply the actual native appearance during desktop tests.
+        colorScheme: null,
         executablePath: binary, args: ['--user-data-dir=' + path.join(dir, 'profile'), '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost'],
       });
       const page = await app.firstWindow();
