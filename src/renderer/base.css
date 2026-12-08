@@ -5,6 +5,62 @@
   font-style: normal;
   font-display: block;
 }
+
+:root {
+  --wb-surface: #fcfcfc;
+  --wb-hover: #edf0f3;
+  --wb-button-surface: #ffffff;
+  --wb-button-hover: var(--wb-button-surface);
+  --wb-button-border: #c9cbd0;
+  --wb-panel-border: #dedfe1;
+  --wb-floating-shadow: 0 1px 4px #172b4326, 0 4px 16px #172b4310;
+  --wb-panel-shadow: 0 4px 16px rgb(0 0 0 / 10%);
+  --wb-selection: #3182ed;
+  --wb-active-ink: #ffffff;
+  --wb-target-fill: rgb(49 130 237 / 12%);
+  --wb-preview-ink: var(--wb-ink);
+  --wb-warning-surface: #fff8f4;
+  --wb-warning-ink: #832e19;
+  --wb-warning-border: #e3c2b6;
+  --wb-warning-button-surface: transparent;
+  --wb-warning-button-ink: var(--wb-ink);
+  --wb-warning-button-shadow: none;
+  --wb-disabled-opacity: .5;
+  --wb-disabled-ink: var(--wb-ink);
+  --wb-disabled-surface: var(--wb-button-surface);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --wb-surface: #252528;
+    --wb-hover: #36363b;
+    --wb-button-surface: #303036;
+    --wb-button-hover: var(--wb-hover);
+    --wb-button-border: #82828d;
+    --wb-panel-border: #48484e;
+    --wb-floating-shadow: 0 0 0 1px var(--wb-panel-border), 0 1px 4px rgb(0 0 0 / 55%), 0 4px 16px rgb(0 0 0 / 35%);
+    --wb-panel-shadow: 0 4px 16px rgb(0 0 0 / 35%);
+    --wb-selection: #76afff;
+    --wb-active-ink: var(--wb-canvas);
+    --wb-target-fill: rgb(118 175 255 / 18%);
+    --wb-preview-ink: var(--wb-selection);
+    --wb-warning-surface: #38261f;
+    --wb-warning-ink: #ffd5bf;
+    --wb-warning-border: #99674f;
+    --wb-warning-button-surface: var(--wb-button-surface);
+    --wb-warning-button-ink: var(--wb-warning-ink);
+    --wb-warning-button-shadow: inset 0 0 0 1px var(--wb-button-border);
+    --wb-disabled-opacity: 1;
+    --wb-disabled-ink: #9b9ba6;
+    --wb-disabled-surface: var(--wb-surface);
+  }
+
+  .wb-editor::selection {
+    background: var(--wb-selection);
+    color: var(--wb-active-ink);
+  }
+}
+
 html, body, #root { height: 100%; width: 100%; margin: 0; overflow: hidden; }
-body { font-family: system-ui, sans-serif; background: #f9fafb; color: #1d1d1d; }
+body { font-family: system-ui, sans-serif; background: var(--wb-canvas); color: var(--wb-ink); }
 button { font: inherit; }

@@ -1,2 +1,27 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self' ws://localhost:*"><title>Whiteboard</title></head><body><div id="root"></div></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self' ws://localhost:*">
+  <title>Whiteboard</title>
+  <style>
+    /* The initial document uses these colors before the renderer bundle loads. */
+    :root {
+      color-scheme: light;
+      --wb-canvas: #f9fafb;
+      --wb-ink: #1d1d1d;
+      background: var(--wb-canvas);
+      color: var(--wb-ink);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --wb-canvas: #101011;
+        --wb-ink: #f2f2f2;
+      }
+    }
+  </style>
+</head>
+<body><div id="root"></div></body>
+</html>

@@ -1,9 +1,11 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from 'electron';
 import type { IpcMainEvent, IpcMainInvokeEvent, MenuItemConstructorOptions } from 'electron';
 import { stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileActions, ipc } from '../shared/ipc';
 import type { EditorRequest, EditorResult, EditorUpdate, FileAction, ReloadResponse, WindowState } from '../shared/ipc';
+import { readAppearance, writeAppearance } from './appearance';
+import type { Appearance } from './appearance';
 import { BoardFile, errorMessage, readBoardFile } from './board-file';
 
 declare const MAIN_WINDOW_WEBPACK_ENTRY: string;
@@ -18,6 +20,8 @@ let actionQueue = Promise.resolve();
 let closingWindow = false;
 let quitting = false;
 let quitRequested = false;
+let initialized = false;
+let appearance: Appearance = 'system';
 
 const pendingOpens: string[] = [];
 const editorRequests = new Map<number, { token: string; resolve: (allowed: boolean) => void }>();
@@ -299,6 +303,27 @@ function sendEdit(action: 'undo' | 'redo') {
   if (rendererReady && window && !window.isDestroyed()) window.webContents.send(ipc.edit, action);
 }
 
+const appearanceLabels: Record<Appearance, string> = { system: 'System', light: 'Light', dark: 'Dark' };
+
+function selectAppearance(choice: Appearance) {
+  if (choice === appearance) return;
+  try {
+    writeAppearance(app.getPath('userData'), choice);
+  } catch (error) {
+    // Electron checks the clicked radio item before calling its handler.
+    const previous = Menu.getApplicationMenu()?.getMenuItemById(`appearance-${appearance}`);
+    if (previous) previous.checked = true;
+    dialog.showErrorBox('Couldn’t save appearance', errorMessage(error));
+    return;
+  }
+  appearance = choice;
+  nativeTheme.themeSource = choice;
+}
+
+function windowBackground() {
+  return nativeTheme.shouldUseDarkColors ? '#101011' : '#f9fafb';
+}
+
 function installMenu() {
   const template: MenuItemConstructorOptions[] = [
     {
@@ -322,6 +347,19 @@ function installMenu() {
         { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' },
       ],
     },
+    {
+      label: 'View',
+      submenu: [{
+        label: 'Appearance',
+        submenu: (['system', 'light', 'dark'] as const).map((choice): MenuItemConstructorOptions => ({
+          id: `appearance-${choice}`,
+          label: appearanceLabels[choice],
+          type: 'radio',
+          checked: choice === appearance,
+          click: () => selectAppearance(choice),
+        })),
+      }],
+    },
   ];
   if (process.platform === 'darwin') template.unshift({ role: 'appMenu' });
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
@@ -333,7 +371,8 @@ function createWindow() {
   const target = new BrowserWindow({
     width: 1080,
     height: 760,
-    backgroundColor: '#f9fafb',
+    show: false,
+    backgroundColor: windowBackground(),
     title: 'Untitled',
     webPreferences: {
       preload: MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY,
@@ -347,6 +386,7 @@ function createWindow() {
 
   target.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   target.webContents.on('will-navigate', (event) => event.preventDefault());
+  target.once('ready-to-show', () => target.show());
   target.on('page-title-updated', (event) => event.preventDefault());
   target.webContents.on('render-process-gone', () => {
     rendererReady = false;
@@ -410,11 +450,17 @@ ipcMain.on(ipc.nativeEdit, (event, action: 'undo' | 'redo') => {
 app.on('open-file', (event, path) => {
   event.preventDefault();
   pendingOpens.push(path);
-  if (app.isReady() && !window) createWindow();
+  if (initialized && !window) createWindow();
   drainOpenEvents();
 });
 app.whenReady().then(() => {
+  appearance = readAppearance(app.getPath('userData'));
+  nativeTheme.themeSource = appearance;
+  nativeTheme.on('updated', () => {
+    if (window && !window.isDestroyed()) window.setBackgroundColor(windowBackground());
+  });
   installMenu();
+  initialized = true;
   if (!window) createWindow();
   const argv = process.argv.slice(app.isPackaged ? 1 : 2);
   for (const arg of argv) {
@@ -423,7 +469,7 @@ app.whenReady().then(() => {
   drainOpenEvents();
 });
 app.on('activate', () => {
-  if (!window) createWindow();
+  if (initialized && !window) createWindow();
 });
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();

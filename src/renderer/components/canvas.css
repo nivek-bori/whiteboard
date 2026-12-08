@@ -1,6 +1,4 @@
 .wb-canvas-shell {
-  --wb-ink: #1d1d1d;
-  --wb-selection: #3182ed;
   display: flex;
   position: relative;
   flex: 1 1 auto;
@@ -8,7 +6,7 @@
   min-height: 0;
   width: 100%;
   height: 100%;
-  background: #f9fafb;
+  background: var(--wb-canvas);
   color: var(--wb-ink);
 }
 
@@ -69,6 +67,7 @@
 }
 
 .wb-preview {
+  stroke: var(--wb-preview-ink);
   opacity: 0.85;
 }
 
@@ -80,7 +79,7 @@
 
 .wb-target,
 .wb-width-guide {
-  fill: rgb(49 130 237 / 12%);
+  fill: var(--wb-target-fill);
 }
 
 .wb-width-guide {
@@ -128,6 +127,7 @@
 
 .wb-editor {
   appearance: none;
+  caret-color: var(--wb-ink);
   outline: none;
   resize: none;
   overflow: hidden;
@@ -143,7 +143,7 @@
   box-sizing: border-box;
   border: 1.5px solid var(--wb-selection);
   border-radius: 3px;
-  background: #fcfcfc;
+  background: var(--wb-surface);
   transform: translate(-50%, -50%);
   cursor: ew-resize;
 }
@@ -164,8 +164,8 @@
   transform: translateX(-50%);
   padding: 4px;
   border-radius: 11px;
-  background: #fcfcfc;
-  box-shadow: 0 1px 4px #172b4326, 0 4px 16px #172b4310;
+  background: var(--wb-surface);
+  box-shadow: var(--wb-floating-shadow);
 }
 
 .wb-canvas-shell button {
@@ -180,8 +180,8 @@
   cursor: pointer;
 }
 
-.wb-canvas-shell button:hover {
-  background: #edf0f3;
+.wb-canvas-shell button:where(:enabled):hover {
+  background: var(--wb-hover);
 }
 
 .wb-canvas-shell button:focus-visible {
@@ -196,7 +196,7 @@
 
 .wb-tool-tray button[aria-pressed="true"] {
   background: var(--wb-selection);
-  color: white;
+  color: var(--wb-active-ink);
 }
 
 .wb-zoom-control {
@@ -205,8 +205,8 @@
 
 .wb-zoom-control > button,
 .wb-zoom-actions {
-  background: #fcfcfc;
-  box-shadow: 0 1px 4px #172b4326, 0 4px 16px #172b4310;
+  background: var(--wb-surface);
+  box-shadow: var(--wb-floating-shadow);
 }
 
 .wb-zoom-control > button {
@@ -243,13 +243,16 @@
   box-sizing: border-box;
   transform: translateX(-50%);
   padding: 8px 10px;
-  border: 1px solid #e3c2b6;
+  border: 1px solid var(--wb-warning-border);
   border-radius: 8px;
-  background: #fff8f4;
-  color: #832e19;
+  background: var(--wb-warning-surface);
+  color: var(--wb-warning-ink);
 }
 
 .wb-text-warning button {
   flex-shrink: 0;
   padding: 6px 8px;
+  background: var(--wb-warning-button-surface);
+  color: var(--wb-warning-button-ink);
+  box-shadow: var(--wb-warning-button-shadow);
 }

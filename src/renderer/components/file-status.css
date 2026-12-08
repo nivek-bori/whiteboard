@@ -6,11 +6,11 @@
   box-sizing: border-box;
   width: min(350px, calc(100% - 32px));
   padding: 12px 14px;
-  border: 1px solid #dedfe1;
+  border: 1px solid var(--wb-panel-border);
   border-radius: 11px;
-  background: #fcfcfc;
-  color: #1d1d1d;
-  box-shadow: 0 4px 16px rgb(0 0 0 / 10%);
+  background: var(--wb-surface);
+  color: var(--wb-ink);
+  box-shadow: var(--wb-panel-shadow);
   font: 13px/1.45 system-ui, sans-serif;
 }
 
@@ -32,21 +32,27 @@
 
 .file-status-actions button {
   padding: 4px 8px;
-  border: 1px solid #c9cbd0;
+  border: 1px solid var(--wb-button-border);
   border-radius: 6px;
-  background: #fff;
-  color: #1d1d1d;
+  background: var(--wb-button-surface);
+  color: var(--wb-ink);
 }
 
-.file-status-actions button:not(:disabled) {
+.file-status-actions button:enabled {
   cursor: pointer;
 }
 
+.file-status-actions button:enabled:hover {
+  background: var(--wb-button-hover);
+}
+
 .file-status-actions button:disabled {
-  opacity: .5;
+  background: var(--wb-disabled-surface);
+  color: var(--wb-disabled-ink);
+  opacity: var(--wb-disabled-opacity);
 }
 
 .file-status-actions button:focus-visible {
-  outline: 2px solid #3182ed;
+  outline: 2px solid var(--wb-selection);
   outline-offset: 2px;
 }
