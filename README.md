@@ -25,7 +25,7 @@ The Apple Silicon bundle is **out/Whiteboard-darwin-arm64/Whiteboard.app**. Open
 - Double-click blank space, type a label and press **⌘ Enter**. Return inserts a newline. **T**, then a drag, sets a fixed wrapping width.
 - Press **A** once. Drag anywhere inside a source label to anywhere inside a destination label. Continue dragging to connect more labels. **V** or **Esc** returns to Select.
 - Drag a label to move it. Selected side handles resize it. Delete removes a label and its incident arrows in one undoable step.
-- Two-finger scroll pans. Pinch zooms around the pointer. The lower-left zoom control includes Fit and 100%.
+- Two-finger scroll pans. Pinch zooms around the pointer. Click the lower-left percentage for Zoom In, Zoom Out, and Fit.
 - **⌘ S** chooses the first save location. Subsequent committed edits autosave. During conflicting edits, **Save My Copy** preserves the local draft separately, and **Use Disk Version** loads the external version.
 
 ## Workspace shortcuts
@@ -34,10 +34,14 @@ The Apple Silicon bundle is **out/Whiteboard-darwin-arm64/Whiteboard.app**. Open
 | --- | --- | --- |
 | New whiteboard | **⌘N** | Starts an untitled document. A modified board goes through the usual Save, Discard, or Cancel prompt. |
 | Switch whiteboard | **⌘K** | Opens the preview screen with filename search focused. Arrow keys move between results. Return opens and Escape returns. |
-| Toggle Codex | **⌘⇧J** | Shows or hides the right sidebar. Click the current chord next to **Sidebar shortcut** to record a replacement. Reset restores the default. |
+| Toggle Codex | **⌘⇧J** | Shows or hides the right sidebar. The sidebar keeps the current conversation when hidden. |
+| Zoom in / out | **⌘+** or **⌘=** / **⌘−** | Changes canvas scale in 1.25× steps around the center of the visible board. |
+| Open Settings | **⌘,** | Shows Shortcuts and Codex connection. |
 | Send a chat message | **⌘Return** | Sends your question, the current committed board graph and recent conversation to Codex. Return alone inserts a line break. |
 
-The top-right controls also open the switcher and sidebar. The filename floats at the center of the window; the native traffic lights and transparent drag area sit above the canvas.
+Open **Whiteboard → Settings** or click the gear. Select a shortcut to record a new binding for New, Switch Whiteboard, Codex Sidebar, Zoom In, or Zoom Out. Escape cancels recording. Duplicate or reserved shortcuts are identified inline.
+
+The other top-right controls open the switcher and sidebar. The filename floats at the center of the window; the native traffic lights and transparent drag area sit above the canvas.
 
 ### Find existing boards
 
@@ -45,9 +49,13 @@ Recently opened or saved files appear automatically. **Add Folder…** includes 
 
 ### Connect Codex
 
-Install and sign in to the Codex CLI on this Mac. Whiteboard checks known executable locations when you open the sidebar. If needed, click **Choose Codex…** and select your executable. Connection status is separate from sending a message. This release supports CLI versions with `exec --ephemeral` and `--ignore-user-config` (tested on 0.175.0).
+Install and sign in to the Codex CLI on this Mac. Open **Settings → Codex connection** to check the connection or choose the executable. Whiteboard can automatically find common CLI installations. It uses the CLI’s own authentication and requires support for `exec --ephemeral`, `--ignore-user-config` and `--output-schema` (tested on 0.175.0).
 
-Chat is conversational. The app supplies the board snapshot and recent turns to an ephemeral, read-only Codex invocation. The CLI handles its own authentication and may load its own global instructions. Closing the sidebar keeps the thread for the open document; opening another board or quitting clears it. Stop cancels an in-flight reply. The sidebar accepts messages of up to 8,000 characters and board snapshots up to 192 KiB. Canvas editing and file switching work offline.
+**Ask a question** to get a text answer. **Request an edit** to change the open board. For example: “Add a box called Follow-up below Evidence and draw an arrow from Evidence to Follow-up.” Whiteboard validates the entire set of box and arrow operations, applies it as one edit, and autosaves a named board. Focus the canvas and press **⌘Z** to undo or **⌘⇧Z** to redo the entire request. Unsaved boards use the regular first Save dialog.
+
+On Send, the app supplies the current committed graph and recent conversation to the CLI. Closing the sidebar retains the conversation. Opening another board or quitting clears it. Stop cancels a pending response. Changes to the same board while an edit is in flight can make the reply stale. Send the request again against the new board after finishing the current action or resolving any file conflict.
+
+The sidebar accepts messages up to 8,000 characters and board snapshots up to 192 KiB. One edit batch can contain up to 32 ordered operations. Canvas editing and file switching work offline.
 
 ## Appearance
 
@@ -70,6 +78,6 @@ npm run package
 npm run test:e2e
 ```
 
-The desktop suite launches the packaged app with temporary boards and profiles. It exercises live JSON replacements, conflict recovery, and macOS document-open events. The release run and screenshots are in [the acceptance report](docs/ACCEPTANCE.md). The drawing and file contracts are in [the original implementation plan](docs/WHITEBOARD_IMPLEMENTATION_PLAN.md), with [appearance](docs/DARK_MODE_PLAN.md) and [window, chat, and switcher](docs/WORKSPACE_PLAN.md) covered separately.
+The desktop suite launches the packaged app with temporary boards and profiles. It exercises live JSON replacements, conflict recovery, and macOS document-open events. The release run and screenshots are in [the acceptance report](docs/ACCEPTANCE.md). The drawing and file contracts are in [the original implementation plan](docs/WHITEBOARD_IMPLEMENTATION_PLAN.md), with [appearance](docs/DARK_MODE_PLAN.md), [window, chat, and switcher](docs/WORKSPACE_PLAN.md), and [Codex edits, Settings, and zoom](docs/CODEX_EDITS_SETTINGS_PLAN.md) covered separately.
 
 Shantell Sans is bundled under the [SIL Open Font License](src/renderer/assets/OFL.txt).

@@ -199,17 +199,23 @@
   left: 14px;
 }
 
-.wb-zoom-control > button,
 .wb-zoom-actions {
   background: var(--wb-surface);
   box-shadow: var(--wb-floating-shadow);
+}
+
+.wb-zoom-control > button,
+.wb-zoom-control > button:hover {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  font-variant-numeric: tabular-nums;
 }
 
 .wb-zoom-control > button {
   min-width: 54px;
   min-height: 34px;
   padding: 4px 10px;
-  font-variant-numeric: tabular-nums;
 }
 
 .wb-zoom-actions {

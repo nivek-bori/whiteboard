@@ -21,6 +21,7 @@ vi.mock('electron', () => ({
 }));
 
 const fixture = fileURLToPath(new URL('../fixtures/codex-chat-fake.cjs', import.meta.url));
+const addPrompt = 'Add a box named Added by Codex and connect it to an existing box.';
 const syntheticBoard = (): Board => ({
   schemaVersion: 1,
   boxes: {
@@ -31,10 +32,12 @@ const syntheticBoard = (): Board => ({
 });
 
 describe('Codex chat', () => {
+  type ChatOptions = Parameters<typeof initCodexChat>[0];
   let userData: string;
   let binary: string;
-  let document: { token: string; board: Board };
+  let document: NonNullable<ReturnType<ChatOptions['document']>>;
   let reset: () => void;
+  const applyEdit = vi.fn<ChatOptions['applyEdit']>();
   const trustedEvent = {} as IpcMainInvokeEvent;
   function call(channel: string, ...args: unknown[]) {
     return handlers.get(channel)!(trustedEvent, ...args);
@@ -46,10 +49,12 @@ describe('Codex chat', () => {
     await copyFile(fixture, binary);
     await chmod(binary, 0o700);
     await writeFile(join(userData, 'codex-chat.json'), JSON.stringify({ binary }));
-    document = { token: 'first', board: syntheticBoard() };
+    document = { token: 'first', board: syntheticBoard(), revision: 0, generation: 0, blocked: false };
+    applyEdit.mockReset().mockResolvedValue(true);
     reset = initCodexChat({
       userData,
       document: () => document,
+      applyEdit,
       window: () => ({ isDestroyed: () => false }) as BrowserWindow,
       trusted: (event) => event === trustedEvent,
     }).reset;
@@ -77,6 +82,86 @@ describe('Codex chat', () => {
       kind: 'answer',
       text: 'Question: What changed?\nBoxes: \nArrows: 0\nPrevious: Summarize',
     });
+    expect(applyEdit).not.toHaveBeenCalled();
+  });
+
+  it('sends one complete edit and records the exchange once the editor accepts it', async () => {
+    await call(codexChatIpc.connect, 'first');
+    document.revision = 3;
+    document.generation = 4;
+    const before = document.board;
+    applyEdit.mockImplementationOnce(async (_base, board) => {
+      document = { ...document, board, generation: 5 };
+      return true;
+    });
+
+    expect(await call(codexChatIpc.send, 'first', addPrompt)).toEqual({
+      kind: 'answer', text: 'Created “Added by Codex” and connected it to an existing box.',
+    });
+    expect(applyEdit).toHaveBeenCalledExactlyOnceWith(
+      { token: 'first', revision: 3, generation: 4 },
+      expect.objectContaining({
+        boxes: { ...before.boxes, 'codex-added': { x: 180, y: 100, text: 'Added by Codex', z: 1 } },
+        arrows: { ...before.arrows, 'codex-edge': { from: 'a', to: 'codex-added' } },
+      }),
+      expect.any(AbortSignal),
+    );
+    expect(Object.keys(before.boxes)).toEqual(['a', 'b']);
+    expect(await call(codexChatIpc.send, 'first', 'Verify')).toMatchObject({
+      kind: 'answer', text: expect.stringContaining(`Previous: ${addPrompt}`),
+    });
+  });
+
+  it.each([
+    ['Add a box and invalid arrow', 'board operation 2'],
+    ['Add with malformed output', 'invalid structured reply'],
+  ])('rejects %s without recording a partial edit', async (question, detail) => {
+    await call(codexChatIpc.connect, 'first');
+    expect(await call(codexChatIpc.send, 'first', question)).toMatchObject({
+      kind: 'error', detail: expect.stringContaining(detail),
+    });
+    expect(applyEdit).not.toHaveBeenCalled();
+    expect(await call(codexChatIpc.send, 'first', 'Verify')).toMatchObject({
+      kind: 'answer', text: expect.stringMatching(/Previous: $/),
+    });
+  });
+
+  it.each([
+    [{ revision: 1 }, 'board changed'],
+    [{ generation: 1 }, 'board changed'],
+    [{ blocked: true }, 'Finish the active board action'],
+  ])('rejects an edit when the source becomes %j during inference', async (change, detail) => {
+    await call(codexChatIpc.connect, 'first');
+    const pending = call(codexChatIpc.send, 'first', addPrompt);
+    Object.assign(document, change);
+    expect(await pending).toMatchObject({ kind: 'error', detail: expect.stringContaining(detail) });
+    expect(applyEdit).not.toHaveBeenCalled();
+  });
+
+  it('reports editor refusal as an error and omits it from follow-up history', async () => {
+    await call(codexChatIpc.connect, 'first');
+    applyEdit.mockResolvedValueOnce(false);
+    expect(await call(codexChatIpc.send, 'first', addPrompt)).toMatchObject({
+      kind: 'error', detail: expect.stringContaining('couldn’t apply'),
+    });
+    expect(await call(codexChatIpc.send, 'first', 'Verify')).toMatchObject({
+      kind: 'answer', text: expect.stringMatching(/Previous: $/),
+    });
+  });
+
+  it('can stop a turn while the editor rechecks the file', async () => {
+    await call(codexChatIpc.connect, 'first');
+    const started = new Promise<void>((resolve) => {
+      applyEdit.mockImplementationOnce(async (_base, _board, signal) => {
+        resolve();
+        await new Promise((finish) => signal.addEventListener('abort', finish, { once: true }));
+        return false;
+      });
+    });
+    const pending = call(codexChatIpc.send, 'first', addPrompt);
+    await started;
+    await call(codexChatIpc.stop, 'first');
+    expect(await pending).toEqual({ kind: 'stopped' });
   });
 
   it('validates the caller, token, and message before invoking the provider', async () => {
@@ -131,7 +216,7 @@ describe('Codex chat', () => {
     await call(codexChatIpc.send, 'first', 'Old question');
     const pending = call(codexChatIpc.send, 'first', 'Wait');
     reset();
-    document = { token: 'second', board: { schemaVersion: 1, boxes: {}, arrows: {} } };
+    document = { ...document, token: 'second', board: { schemaVersion: 1, boxes: {}, arrows: {} } };
     expect(await pending).toEqual({ kind: 'stopped' });
     expect(await call(codexChatIpc.send, 'second', 'New question')).toMatchObject({
       kind: 'answer', text: expect.stringMatching(/Boxes: \nArrows: 0\nPrevious: $/),

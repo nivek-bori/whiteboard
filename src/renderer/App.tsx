@@ -4,7 +4,10 @@ import type { EditorUpdate, FileAction, WindowState } from '../shared/ipc';
 import { Canvas, type CanvasHandle } from './components/Canvas';
 import { FileStatus } from './components/FileStatus';
 import { BoardSwitcher } from './components/BoardSwitcher';
-import { WorkspaceHeader, ShortcutControl } from './components/WorkspaceShell';
+import { WorkspaceHeader } from './components/WorkspaceShell';
+import { WorkspaceSettings } from './components/WorkspaceSettings';
+import { useCodexConnection } from './components/useCodexConnection';
+import type { WorkspaceToggle } from '../shared/workspace-shell';
 import { CodexSidebar } from './components/CodexSidebar';
 import './workspace.css';
 
@@ -21,22 +24,28 @@ export default function App() {
   const [pointerActive, setPointerActive] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
   const actionRunning = useRef(false);
-  const [switching, setSwitching] = useState(false);
+  const [screen, setScreen] = useState<'board' | 'switcher' | 'settings'>('board');
   const [chatOpen, setChatOpen] = useState(false);
+  const overlayOpen = screen !== 'board';
+  const connection = useCodexConnection(state?.token, (chatOpen && screen === 'board') || screen === 'settings');
   const focusCanvas = useCallback(() => requestAnimationFrame(() => canvas.current?.focus()), []);
-  const dismissSwitcher = useCallback(() => { setSwitching(false); focusCanvas(); }, [focusCanvas]);
+  const dismissOverlay = useCallback(() => { setScreen('board'); focusCanvas(); }, [focusCanvas]);
   const closeChat = useCallback(() => { setChatOpen(false); focusCanvas(); }, [focusCanvas]);
-  const toggleSurface = useCallback((target: 'chat' | 'switcher') => {
-    if (!canvas.current?.finish()) return;
-    if (target === 'switcher') {
-      if (switching) dismissSwitcher();
-      else setSwitching(true);
-    } else {
-      setSwitching(false);
-      if (chatOpen && !switching) closeChat();
-      else setChatOpen(true);
+  const toggleSurface = useCallback((target: WorkspaceToggle) => {
+    if (target === 'zoom-in' || target === 'zoom-out') {
+      if (!overlayOpen) canvas.current?.zoomStep(target === 'zoom-in' ? 'in' : 'out');
+      return;
     }
-  }, [switching, chatOpen, dismissSwitcher, closeChat]);
+    if (!canvas.current?.finish()) return;
+    if (target === 'settings' || target === 'switcher') {
+      if (screen === target) dismissOverlay();
+      else setScreen(target);
+      return;
+    }
+    setScreen('board');
+    if (chatOpen && !overlayOpen) closeChat();
+    else setChatOpen(true);
+  }, [screen, overlayOpen, chatOpen, dismissOverlay, closeChat]);
 
   useEffect(() => window.workspaceShell.onToggle(toggleSurface), [toggleSurface]);
 
@@ -71,7 +80,7 @@ export default function App() {
           activityVersion: next.activityVersion, active: false, board: next.board,
         };
         canvas.current?.load(next.board, true);
-        setSwitching(false);
+        setScreen('board');
         setRequestError(null);
       } else if (next.revision > current.revision) {
         const preserveLocal = next.loadKind === 'external' &&
@@ -94,10 +103,20 @@ export default function App() {
     }
 
     const offState = window.boards.onState(receive);
-    const offEditor = window.boards.onEditorRequest(({ id, token, action }) => {
+    const offEditor = window.boards.onEditorRequest((request) => {
+      const { id, token, action } = request;
+      const current = local.current;
       const editor = canvas.current;
-      const allowed = token === local.current?.token && editor !== null &&
-        (action === 'finish' ? editor.finish() : !editor.isPointerActive());
+      let allowed = false;
+      if (current && current.token === token && editor && Date.now() < request.expiresAt) {
+        if (request.action === 'apply-codex') {
+          if (current.revision === request.revision && current.generation === request.generation && !current.active) {
+            try { allowed = editor.applyCodexEdit(request.board); } catch { allowed = false; }
+          }
+        } else {
+          allowed = action === 'finish' ? editor.finish() : !editor.isPointerActive();
+        }
+      }
       window.boards.editorResult({ id, token, allowed });
     });
     void window.boards.start().then(receive).catch((error: unknown) => {
@@ -132,22 +151,22 @@ export default function App() {
     setInAction(true);
     setRequestError(null);
     void window.boards.action(operation, token).then((opened) => {
-      if (operation === 'open' && opened === true) dismissSwitcher();
+      if (operation === 'open' && opened === true) dismissOverlay();
     }).catch((error: unknown) => {
       setRequestError(error instanceof Error ? error.message : String(error));
     }).finally(() => {
       actionRunning.current = false;
       setInAction(false);
     });
-  }, [dismissSwitcher]);
+  }, [dismissOverlay]);
 
   return (
     <main className="workspace-root">
-      <div className="workspace-header-layer" data-workspace-controls inert={switching}>
+      <div className="workspace-header-layer" data-workspace-controls inert={overlayOpen}>
         <WorkspaceHeader filename={state?.filename ?? 'Untitled'} chatOpen={chatOpen}
-          onChat={() => toggleSurface('chat')} onSwitcher={() => toggleSurface('switcher')} />
+          onChat={() => toggleSurface('chat')} onSwitcher={() => toggleSurface('switcher')} onSettings={() => toggleSurface('settings')} />
       </div>
-      <div className="workspace-content" inert={switching}>
+      <div className="workspace-content" inert={overlayOpen}>
         <div className="workspace-board">
           <Canvas ref={canvas} onCommit={onCommit} onActivity={onActivity} />
           <FileStatus state={state} blocked={pointerActive || inAction || Boolean(state?.saving)}
@@ -155,14 +174,19 @@ export default function App() {
         </div>
         {state && (
           <div className="workspace-chat-host" data-workspace-controls hidden={!chatOpen}>
-            <CodexSidebar key={state.token} token={state.token} visible={chatOpen && !switching}
-              onClose={closeChat} shortcutControl={<ShortcutControl />} />
+            <CodexSidebar key={state.token} token={state.token} visible={chatOpen && !overlayOpen}
+              onClose={closeChat} onSettings={() => toggleSurface('settings')} connection={connection} />
           </div>
         )}
       </div>
-      {switching && (
+      {screen === 'switcher' && (
         <div className="workspace-switcher-host" data-workspace-controls>
-          <BoardSwitcher onDismiss={dismissSwitcher} onNew={() => action('new')} onOpenFile={() => action('open')} />
+          <BoardSwitcher onDismiss={dismissOverlay} onNew={() => action('new')} onOpenFile={() => action('open')} />
+        </div>
+      )}
+      {screen === 'settings' && (
+        <div className="workspace-switcher-host" data-workspace-controls>
+          <WorkspaceSettings onDismiss={dismissOverlay} connection={connection} />
         </div>
       )}
     </main>

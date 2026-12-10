@@ -1,0 +1,183 @@
+import Ajv from 'ajv';
+import { parseTree, type Node, type ParseError } from 'jsonc-parser';
+import { hasOwn, serializeBoard, validateBoard, type Board } from '../shared/board';
+import { addBox, canConnect, connect, removeEntity, updateBox } from '../shared/commands';
+
+type Operation =
+  | { kind: 'add-box'; id: string; text: string; x: number; y: number; width: number | null }
+  | { kind: 'update-box'; id: string; text: string | null; width: number | null }
+  | { kind: 'move-box'; id: string; x: number; y: number }
+  | { kind: 'remove-box'; id: string }
+  | { kind: 'add-arrow' | 'redirect-arrow'; id: string; from: string; to: string }
+  | { kind: 'remove-arrow'; id: string };
+
+export interface CodexProposal {
+  answer: string;
+  editRequest: string | null;
+  operations: Operation[];
+}
+
+export const maxCodexOperations = 32;
+export const maxCodexAnswerLength = 32_768;
+
+const string = { type: 'string' };
+const number = { type: 'number' };
+const nullableString = { type: ['string', 'null'] };
+const nullableNumber = { type: ['number', 'null'] };
+const endpointFields = { from: string, to: string };
+
+function requiredObject(properties: Record<string, unknown>) {
+  return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false };
+}
+
+function operation(kind: Operation['kind'], fields: Record<string, unknown> = {}) {
+  return requiredObject({ kind: { type: 'string', enum: [kind] }, id: string, ...fields });
+}
+
+export const codexReplySchema = requiredObject({
+  answer: string,
+  editRequest: nullableString,
+  operations: {
+    type: 'array',
+    items: {
+      anyOf: [
+        operation('add-box', { text: string, x: number, y: number, width: nullableNumber }),
+        operation('update-box', { text: nullableString, width: nullableNumber }),
+        operation('move-box', { x: number, y: number }),
+        operation('remove-box'),
+        operation('add-arrow', endpointFields),
+        operation('redirect-arrow', endpointFields),
+        operation('remove-arrow'),
+      ],
+    },
+  },
+});
+
+const validateProposal = new Ajv({ ownProperties: true }).compile<CodexProposal>(codexReplySchema);
+const invalidReply = 'Codex returned an invalid structured reply. Send the message again to retry.';
+
+function rejectDuplicateKeys(root: Node) {
+  const pending = [root];
+  while (pending.length) {
+    const node = pending.pop()!;
+    if (node.type === 'object') {
+      const keys = new Set<string>();
+      for (const property of node.children ?? []) {
+        const [key, value] = property.children!;
+        if (keys.has(key.value)) throw new Error(invalidReply);
+        keys.add(key.value);
+        pending.push(value);
+      }
+    } else if (node.type === 'array') {
+      for (const value of node.children ?? []) pending.push(value);
+    }
+  }
+}
+
+export function parseCodexProposal(text: string): CodexProposal {
+  let value: unknown;
+  try {
+    const errors: ParseError[] = [];
+    const root = parseTree(text, errors, { disallowComments: true });
+    if (!root || errors.length) throw new Error(invalidReply);
+    rejectDuplicateKeys(root);
+    value = JSON.parse(text);
+  } catch {
+    throw new Error(invalidReply);
+  }
+  if (!validateProposal(value) || !value.answer.trim() ||
+      (value.operations.length === 0 && value.editRequest !== null)) throw new Error(invalidReply);
+  if (value.operations.length > maxCodexOperations) {
+    throw new Error(`Codex proposed more than ${maxCodexOperations} board operations. Try a smaller edit.`);
+  }
+  if (value.answer.length > maxCodexAnswerLength) {
+    throw new Error('The Codex reply was too large. Try a more specific message.');
+  }
+  return value;
+}
+
+const entityIdPattern = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+
+function requireBox(board: Board, id: string) {
+  if (!hasOwn(board.boxes, id)) throw new Error(`Box “${id}” does not exist.`);
+}
+
+function requireArrow(board: Board, id: string) {
+  if (!hasOwn(board.arrows, id)) throw new Error(`Arrow “${id}” does not exist.`);
+}
+
+function requireUnusedId(board: Board, id: string) {
+  if (hasOwn(board.boxes, id) || hasOwn(board.arrows, id)) {
+    throw new Error(`ID “${id}” is already in use.`);
+  }
+}
+
+function addArrow(board: Board, id: string, from: string, to: string): Board {
+  if (!entityIdPattern.test(from) || !entityIdPattern.test(to)) {
+    throw new Error('Arrow endpoints must be valid box IDs.');
+  }
+  requireBox(board, from);
+  requireBox(board, to);
+  if (from === to) throw new Error('An arrow cannot connect a box to itself.');
+  if (!canConnect(board, from, to)) throw new Error('An arrow already connects these boxes in this direction.');
+  return connect(board, id, from, to);
+}
+
+function applyOperation(board: Board, edit: Operation): Board {
+  const { id } = edit;
+  if (!entityIdPattern.test(id)) throw new Error('The operation uses an invalid ID.');
+
+  switch (edit.kind) {
+    case 'add-box':
+      requireUnusedId(board, id);
+      return addBox(board, id, {
+        x: edit.x, y: edit.y, text: edit.text,
+        ...(edit.width === null ? {} : { width: edit.width }),
+      });
+    case 'update-box':
+      requireBox(board, id);
+      return updateBox(board, id, {
+        ...(edit.text === null ? {} : { text: edit.text }),
+        ...(edit.width === null ? {} : { width: edit.width }),
+      });
+    case 'move-box':
+      requireBox(board, id);
+      return updateBox(board, id, { x: edit.x, y: edit.y });
+    case 'remove-box':
+      requireBox(board, id);
+      return removeEntity(board, id);
+    case 'add-arrow':
+      requireUnusedId(board, id);
+      return addArrow(board, id, edit.from, edit.to);
+    case 'redirect-arrow': {
+      requireArrow(board, id);
+      const arrow = board.arrows[id];
+      if (arrow.from === edit.from && arrow.to === edit.to) return board;
+      return addArrow(removeEntity(board, id), id, edit.from, edit.to);
+    }
+    case 'remove-arrow':
+      requireArrow(board, id);
+      return removeEntity(board, id);
+  }
+}
+
+export function applyCodexProposal(board: Board, question: string, proposal: CodexProposal): Board {
+  if (proposal.operations.length === 0) return board;
+  if (!proposal.editRequest?.trim() || !question.includes(proposal.editRequest)) {
+    throw new Error('Codex proposed board changes without identifying an edit request in your latest message.');
+  }
+  validateBoard(board);
+  let updated = board;
+  for (const [index, edit] of proposal.operations.entries()) {
+    try {
+      updated = applyOperation(updated, edit);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Invalid operation.';
+      throw new Error(`Codex board operation ${index + 1} (${edit.kind}) is invalid. ${detail}`);
+    }
+  }
+  if (updated === board || serializeBoard(updated) === serializeBoard(board)) {
+    throw new Error('Codex’s proposed edit would leave the board unchanged. Describe the change you want and retry.');
+  }
+  return updated;
+}

@@ -3,11 +3,15 @@ import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from '
 import { join } from 'node:path';
 import { ipcMain } from 'electron';
 import type { BrowserWindow, BrowserWindowConstructorOptions, IpcMainInvokeEvent, MenuItemConstructorOptions, WebContents } from 'electron';
-import { chatShortcutFromKey, defaultChatShortcut, switcherShortcut, validateChatShortcut, workspaceShellChannels } from '../shared/workspace-shell';
-import type { ChatShortcutResult, WorkspaceToggle } from '../shared/workspace-shell';
+import {
+  defaultShortcuts, matchesShortcut, settingsShortcut, shortcutActions, shortcutFromKey, shortcutNames,
+  validateShortcut, workspaceShellChannels,
+} from '../shared/workspace-shell';
+import type { ChatShortcutResult, ShortcutAction, WorkspaceShortcuts, WorkspaceToggle } from '../shared/workspace-shell';
 
 const isMac = process.platform === 'darwin';
 const settingsFilename = 'workspace-shell.json';
+const pageZoomShortcuts = new Set(['CommandOrControl+=', 'CommandOrControl+Plus', 'CommandOrControl+-', 'CommandOrControl+0']);
 
 export const workspaceWindowOptions: BrowserWindowConstructorOptions = isMac ? {
   titleBarStyle: 'hiddenInset',
@@ -16,20 +20,39 @@ export const workspaceWindowOptions: BrowserWindowConstructorOptions = isMac ? {
   simpleFullscreen: false,
 } : {};
 
-function readChatShortcut(userData: string): string {
+function readShortcuts(userData: string): WorkspaceShortcuts {
+  const defaults = { ...defaultShortcuts };
   try {
-    const settings = JSON.parse(readFileSync(join(userData, settingsFilename), 'utf8')) as { chatShortcut?: string } | null;
-    const shortcut = settings?.chatShortcut;
-    if (shortcut && validateChatShortcut(shortcut, isMac).ok) return shortcut;
+    const settings = JSON.parse(readFileSync(join(userData, settingsFilename), 'utf8')) as {
+      chatShortcut?: unknown;
+      shortcuts?: Partial<Record<ShortcutAction, unknown>>;
+    } | null;
+    if (settings?.shortcuts) {
+      const candidate = { ...defaults };
+      for (const action of shortcutActions) {
+        if (!Object.hasOwn(settings.shortcuts, action)) continue;
+        const value = settings.shortcuts[action];
+        if (typeof value !== 'string') return defaults;
+        candidate[action] = value;
+      }
+      return shortcutActions.every((action) => validateShortcut(action, candidate[action], candidate, isMac).ok)
+        ? candidate : defaults;
+    }
+    const legacy = settings?.chatShortcut;
+    if (typeof legacy === 'string' && validateShortcut('chat', legacy, defaults, isMac).ok) {
+      const migrated = { ...defaults, chat: legacy };
+      try { writeShortcuts(userData, migrated); } catch { /* The legacy binding still works if the profile is read-only. */ }
+      return migrated;
+    }
   } catch { /* A missing or invalid preference uses the default. */ }
-  return defaultChatShortcut;
+  return defaults;
 }
 
-function writeChatShortcut(userData: string, chatShortcut: string) {
+function writeShortcuts(userData: string, shortcuts: WorkspaceShortcuts) {
   mkdirSync(userData, { recursive: true });
   const temporary = join(userData, `.workspace-shell-${randomUUID()}.tmp`);
   try {
-    writeFileSync(temporary, JSON.stringify({ chatShortcut }), { flag: 'wx', mode: 0o600 });
+    writeFileSync(temporary, JSON.stringify({ shortcuts }), { flag: 'wx', mode: 0o600 });
     renameSync(temporary, join(userData, settingsFilename));
   } catch (error) {
     try { unlinkSync(temporary); } catch { /* Preserve the original write error. */ }
@@ -45,7 +68,7 @@ interface WorkspaceShellOptions {
 }
 
 export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: WorkspaceShellOptions) {
-  let chatShortcut = readChatShortcut(userData);
+  let shortcuts = readShortcuts(userData);
   let recording: WebContents | null = null;
   const watched = new WeakSet<WebContents>();
 
@@ -61,23 +84,28 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
     target.webContents.send(workspaceShellChannels.toggle, command);
   }
 
-  ipcMain.handle(workspaceShellChannels.getChatShortcut, (event) => {
+  ipcMain.handle(workspaceShellChannels.getShortcuts, (event) => {
     if (!trusted(event)) throw new Error('Whiteboard renderer unavailable.');
-    return chatShortcut;
+    return shortcuts;
   });
 
-  ipcMain.handle(workspaceShellChannels.setChatShortcut, (event, value: unknown): ChatShortcutResult => {
+  ipcMain.handle(workspaceShellChannels.setShortcut, (event, action: unknown, value: unknown): ChatShortcutResult => {
     if (!trusted(event)) throw new Error('Whiteboard renderer unavailable.');
-    const result = validateChatShortcut(value, isMac);
-    if (!result.ok || typeof value !== 'string' || value === chatShortcut) return result;
+    if (typeof action !== 'string' || !Object.hasOwn(shortcutNames, action)) {
+      return { ok: false, error: 'Unknown shortcut action.' };
+    }
+    const binding = action as ShortcutAction;
+    const result = validateShortcut(binding, value, shortcuts, isMac);
+    if (!result.ok || typeof value !== 'string' || value === shortcuts[binding]) return result;
+    const next = { ...shortcuts, [binding]: value };
     try {
-      writeChatShortcut(userData, value);
+      writeShortcuts(userData, next);
     } catch {
       return { ok: false, error: 'Couldn’t save the shortcut. Try again.' };
     }
-    chatShortcut = value;
+    shortcuts = next;
     refreshMenu();
-    event.sender.send(workspaceShellChannels.chatShortcutChanged, value);
+    event.sender.send(workspaceShellChannels.shortcutsChanged, shortcuts);
     return result;
   });
 
@@ -107,32 +135,47 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
     attachShortcuts(target: BrowserWindow, newBoard: () => void) {
       target.webContents.on('before-input-event', (event, key) => {
         if (recording === target.webContents || key.type !== 'keyDown' || key.isComposing) return;
-        const chord = chatShortcutFromKey({
+        const chord = shortcutFromKey({
           key: key.key, code: key.code, metaKey: key.meta, ctrlKey: key.control,
           altKey: key.alt, shiftKey: key.shift,
         }, isMac);
-        const command = chord === chatShortcut ? 'chat' : chord === switcherShortcut ? 'switcher'
-          : chord === 'CommandOrControl+N' ? 'new' : null;
-        if (!command) return;
-        // Consume the matching accelerator once. The native menu remains available
-        // when the window isn't routing keyboard events to its web contents.
+        const command = chord === settingsShortcut ? 'settings'
+          : shortcutActions.find((action) => matchesShortcut(action, shortcuts[action], chord));
+        if (!command && !pageZoomShortcuts.has(chord)) return;
+        // Consume workspace accelerators and keep Chromium's page zoom inactive.
+        // Electron also suppresses the corresponding menu accelerator.
         event.preventDefault();
-        if (key.isAutoRepeat) return;
+        if (!command || key.isAutoRepeat) return;
         if (command === 'new') newBoard();
         else toggle(command);
       });
     },
-    viewItems: (): MenuItemConstructorOptions[] => [{
-      id: 'toggle-codex-sidebar',
-      label: 'Toggle Codex Sidebar',
-      accelerator: chatShortcut,
-      click: () => toggle('chat'),
-    }],
+    viewItems: (): MenuItemConstructorOptions[] => (['chat', 'zoom-in', 'zoom-out'] as const).map((action) => ({
+      id: action === 'chat' ? 'toggle-codex-sidebar' : action,
+      label: shortcutNames[action],
+      accelerator: shortcuts[action],
+      click: () => toggle(action),
+    })),
     switcherItem: (): MenuItemConstructorOptions => ({
       id: 'switch-whiteboard',
-      label: 'Switch Whiteboard',
-      accelerator: switcherShortcut,
+      label: shortcutNames.switcher,
+      accelerator: shortcuts.switcher,
       click: () => toggle('switcher'),
+    }),
+    settingsItem: (): MenuItemConstructorOptions => ({
+      id: 'workspace-settings',
+      label: 'Settings…',
+      accelerator: settingsShortcut,
+      click: () => toggle('settings'),
+    }),
+    newItem: (newBoard: () => void): MenuItemConstructorOptions => ({
+      id: 'new-whiteboard',
+      label: shortcutNames.new,
+      accelerator: shortcuts.new,
+      click: () => {
+        if (recording && recording === window()?.webContents) return;
+        newBoard();
+      },
     }),
   };
 }

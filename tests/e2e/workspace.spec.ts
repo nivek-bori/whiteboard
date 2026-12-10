@@ -1,5 +1,6 @@
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { configureFixtureCodex, openSettings, nativeKey as shortcut } from './settings-helpers';
 import { test, expect, disk, templateFile, type Desktop } from './desktop';
 
 async function nativeAccelerator(desk: Desktop, parent: string, label: string) {
@@ -9,16 +10,6 @@ async function nativeAccelerator(desk: Desktop, parent: string, label: string) {
   }, {parent, label});
 }
 
-// Exercise the actual window key path, independent of menu labels.
-async function shortcut(desk: Desktop, keyCode: string, shift = false) {
-  await desk.app.evaluate(({ BrowserWindow }, {keyCode, shift}) => {
-    const target = BrowserWindow.getAllWindows()[0];
-    target.focus();
-    const modifiers: ('meta' | 'shift')[] = shift ? ['meta', 'shift'] : ['meta'];
-    target.webContents.sendInputEvent({type:'keyDown', keyCode, modifiers});
-    target.webContents.sendInputEvent({type:'keyUp', keyCode, modifiers});
-  }, {keyCode, shift});
-}
 async function switcherMenu(desk: Desktop) { await shortcut(desk,'K'); }
 
 test('floating title, empty focus, selection and native traffic lights',async({desk},info)=>{
@@ -109,15 +100,14 @@ test('right sidebar uses Codex, keeps turns when toggled, stops replies, and rec
   await desk.create('Graph fixture',180,150);
   const file=await desk.save('chat-test.whiteboard');
   const before=await readFile(file,'utf8');
-  const fake=path.resolve('tests/fixtures/codex-chat-fake.cjs');
+  await configureFixtureCodex(desk);
   await page.getByRole('button',{name:'Show Codex Sidebar'}).click();
   const side=page.getByRole('complementary',{name:'Codex chat'});
   await expect(side).toBeVisible();
   const bounds=await side.boundingBox(); const w=await page.evaluate(()=>innerWidth);
   expect(bounds!.x).toBeGreaterThan(w/2); expect(Math.abs(bounds!.x+bounds!.width-w)).toBeLessThan(2);
-  await desk.app.evaluate(({dialog},file)=>{ dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]}); },fake);
-  await side.getByRole('button',{name:/Choose Codex/}).click();
-  await expect(side.getByRole('button',{name:'Use automatic discovery'})).toBeVisible();
+  await expect(side.getByText(/Sends this board’s boxes/)).toHaveCount(0);
+  await expect(side.getByRole('button',{name:/Choose Codex|Reset/i})).toHaveCount(0);
   const input=side.getByRole('textbox',{name:'Message Codex'}); const send=side.getByRole('button',{name:'Send',exact:true});
   await input.fill('What is on the board?'); await send.click();
   await expect(side.getByText(/Boxes: Graph fixture/).first()).toBeVisible();
@@ -131,17 +121,17 @@ test('right sidebar uses Codex, keeps turns when toggled, stops replies, and rec
   await input.fill('Wait'); await send.click();
   await side.getByRole('button',{name:'Stop',exact:true}).click();
   await expect(send).toBeVisible(); await expect(input).toHaveValue('Wait');
-  await side.getByRole('button',{name:'Change sidebar shortcut'}).click();
-  await expect(side.getByRole('button',{name:'Cancel shortcut recording'})).toBeVisible();
-  await expect(side.getByText('Press a shortcut. Escape cancels.',{exact:true})).toBeVisible();
+  const settings=await openSettings(desk);
+  await settings.getByRole('button',{name:/Change Codex Sidebar shortcut/i}).click();
+  await expect(settings.getByText('Press a shortcut. Escape cancels.',{exact:true})).toBeVisible();
   await page.keyboard.press('Meta+k');
   await expect(page.getByRole('dialog',{name:'Switch Whiteboard'})).toHaveCount(0);
   await page.keyboard.press('Meta+Shift+l');
-  await expect.poll(()=>nativeAccelerator(desk,'View','Toggle Codex Sidebar')).toBe('CommandOrControl+Shift+L');
+  await expect.poll(()=>nativeAccelerator(desk,'View','Codex Sidebar')).toBe('CommandOrControl+Shift+L');
+  await expect(settings.getByRole('button',{name:/reset|default/i})).toHaveCount(0);
+  await settings.getByRole('button',{name:'Done'}).click();
   await shortcut(desk,'L',true); await expect(side).toHaveCount(0);
   await shortcut(desk,'L',true); await expect(side).toBeVisible();
-  await side.getByRole('button',{name:'Reset sidebar shortcut'}).click();
-  await expect.poll(()=>nativeAccelerator(desk,'View','Toggle Codex Sidebar')).toBe('CommandOrControl+Shift+J');
   expect(await readFile(file,'utf8')).toBe(before);
   await shortcut(desk,'N');
   await expect(desk.boxes).toHaveCount(0);

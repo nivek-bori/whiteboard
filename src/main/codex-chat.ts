@@ -6,16 +6,24 @@ import { isAbsolute, join } from 'node:path';
 import type { Board } from '../shared/board';
 import { codexChatIpc, maxCodexMessageLength } from '../shared/codex-chat';
 import type { CodexConnection, CodexReply } from '../shared/codex-chat';
+import { applyCodexProposal } from './codex-chat-edits';
 import {
-  isExecutable, makeCodexPrompt, probeCodex, runCodexTurn, unavailableDetail,
+  isExecutable, makeCodexPrompt, probeCodex, runCodexTurn,
   type CodexExchange, type CodexProbe,
 } from './codex-chat-provider';
+
+interface EditBase {
+  token: string;
+  revision: number;
+  generation: number;
+}
 
 interface CodexChatOptions {
   userData: string;
   window: () => BrowserWindow | null;
   trusted: (event: IpcMainInvokeEvent) => boolean;
-  document: () => { token: string; board: Board } | null;
+  document: () => (EditBase & { board: Board; blocked: boolean }) | null;
+  applyEdit: (base: EditBase, board: Board, signal: AbortSignal) => Promise<boolean>;
 }
 
 export function initCodexChat(options: CodexChatOptions): { reset(): void } {
@@ -57,7 +65,7 @@ export function initCodexChat(options: CodexChatOptions): { reset(): void } {
     return { state: 'unavailable', detail, custom: Boolean(custom) };
   }
 
-  function updatePreference(path: string | null): boolean {
+  function updatePreference(path: string): boolean {
     const staged = join(options.userData, `codex-chat-${randomUUID()}.tmp`);
     try {
       mkdirSync(options.userData, { recursive: true });
@@ -116,12 +124,6 @@ export function initCodexChat(options: CodexChatOptions): { reset(): void } {
     }
   });
 
-  ipcMain.handle(codexChatIpc.useDefault, (event, token: unknown) => {
-    if (!sourceFor(event, token) || active || choosing) return errorConnection('Codex connection is busy.');
-    if (!updatePreference(null)) return errorConnection('Whiteboard couldn’t reset the Codex CLI selection.');
-    return connect();
-  });
-
   ipcMain.handle(codexChatIpc.send, async (event, token: unknown, message: unknown): Promise<CodexReply> => {
     const source = sourceFor(event, token);
     if (!source) return { kind: 'stopped' };
@@ -132,6 +134,7 @@ export function initCodexChat(options: CodexChatOptions): { reset(): void } {
     const installation = connection?.installation;
     if (!installation) return { kind: 'error', detail: 'Check the Codex connection and send the message again.', reconnect: true };
 
+    const base = { token: source.token, revision: source.revision, generation: source.generation };
     const question = message.trim();
     const prompt = makeCodexPrompt(source.board, history, question);
     if (!prompt) {
@@ -141,13 +144,41 @@ export function initCodexChat(options: CodexChatOptions): { reset(): void } {
     active = controller;
     try {
       const reply = await runCodexTurn(installation, prompt, controller.signal);
-      if (active !== controller || controller.signal.aborted || !sourceFor(event, token)) return { kind: 'stopped' };
-      if (reply.kind === 'answer') {
-        history.push({ question, answer: reply.text });
-        // Keep enough exchanges for prompt construction without retaining unbounded history.
-        if (history.length > 100) history.shift();
+      const current = sourceFor(event, token);
+      if (active !== controller || controller.signal.aborted || !current) return { kind: 'stopped' };
+      if (reply.kind !== 'proposal') return reply;
+      const { proposal } = reply;
+      if (proposal.operations.length > 0) {
+        if (current.revision !== base.revision || current.generation !== base.generation) {
+          return { kind: 'error', detail: 'The board changed while Codex was responding. Send the message again.' };
+        }
+        if (current.blocked) {
+          return { kind: 'error', detail: 'Finish the active board action or resolve the file conflict, then send the edit again.' };
+        }
+        let updated: Board;
+        try {
+          updated = applyCodexProposal(source.board, question, proposal);
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : 'Codex proposed an invalid board edit.';
+          return { kind: 'error', detail };
+        }
+        let applied = false;
+        try {
+          applied = await options.applyEdit(base, updated, controller.signal);
+        } catch {
+          // The editor could not acknowledge the edit.
+        }
+        if (active !== controller || !sourceFor(event, token) || (!applied && controller.signal.aborted)) {
+          return { kind: 'stopped' };
+        }
+        if (!applied) {
+          return { kind: 'error', detail: 'Whiteboard couldn’t apply the Codex edit. Check the current board and send the edit again.' };
+        }
       }
-      return reply;
+      history.push({ question, answer: proposal.answer });
+      // Keep enough exchanges for prompt construction without retaining unbounded history.
+      if (history.length > 100) history.shift();
+      return { kind: 'answer', text: proposal.answer };
     } finally {
       if (active === controller) active = null;
     }

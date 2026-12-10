@@ -46,11 +46,11 @@ export interface ReloadResponse extends EditorUpdate {
   accepted: boolean;
 }
 
-export interface EditorRequest {
-  id: number;
-  token: string;
-  action: 'finish' | 'allow-use-disk';
-}
+export type EditorCommand =
+  | { action: 'finish' | 'allow-use-disk' }
+  | { action: 'apply-codex'; revision: number; generation: number; board: Board };
+
+export type EditorRequest = EditorCommand & { id: number; token: string; expiresAt: number };
 
 export interface EditorResult {
   id: number;

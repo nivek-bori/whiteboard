@@ -2,7 +2,7 @@ import {
   forwardRef, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
   type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent,
 } from 'react';
-import type { Board } from '../../shared/board';
+import { validateBoard, type Board } from '../../shared/board';
 import { addBox, canConnect, connect, removeEntity, updateBox } from '../../shared/commands';
 import {
   clipArrow, fitCamera, screenToWorld as toWorld, worldToScreen as toScreen, zoomAt,
@@ -28,6 +28,8 @@ export type CanvasHandle = {
   finish(): boolean;
   isPointerActive(): boolean;
   focus(): void;
+  applyCodexEdit(board: Board): boolean;
+  zoomStep(direction: 'in' | 'out'): void;
 };
 
 const emptyBoard: Board = { schemaVersion: 1, boxes: {}, arrows: {} };
@@ -298,6 +300,13 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ on
   useImperativeHandle(ref, () => ({
     load,
     focus: focusViewport,
+    zoomStep,
+    applyCodexEdit(next) {
+      if (gestureRef.current || draftRef.current || composingRef.current) return false;
+      validateBoard(next);
+      commit(next);
+      return true;
+    },
     finish: () => gestureRef.current === null && finishDraft(true),
     isPointerActive: () => gestureRef.current !== null,
   }));
@@ -612,14 +621,17 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ on
     if (event.detail > 0) focusViewport();
   }
 
-  function setMenuZoom(reset: boolean) {
-    if (!finishDraft(false)) return;
+  function zoomStep(direction: 'in' | 'out') {
     const viewport = viewportRef.current;
-    if (reset && viewport) {
-      changeCamera(zoomAt(cameraRef.current, { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 }, 1));
-    } else if (!reset) {
-      fit();
-    }
+    if (!viewport || gestureRef.current) return;
+    const current = cameraRef.current;
+    changeCamera(zoomAt(current, { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 },
+      direction === 'in' ? current.scale * 1.25 : current.scale / 1.25));
+  }
+
+  function menuZoom(action: 'in' | 'out' | 'fit') {
+    if (action === 'fit') fit();
+    else zoomStep(action);
     showZoom(false);
     focusViewport();
   }
@@ -700,7 +712,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ on
       )}
       <CanvasControls active={tool} percent={Math.round(camera.scale * 100)} zoomOpen={zoomOpen}
         onTool={onToolbarTool} onToggleZoom={() => { if (finishDraft(false)) showZoom(!zoomOpenRef.current); }}
-        onFit={() => setMenuZoom(false)} onResetZoom={() => setMenuZoom(true)} />
+        onZoom={menuZoom} />
     </div>
   );
 });

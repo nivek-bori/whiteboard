@@ -140,6 +140,7 @@ export class BoardFile {
   get currentPath() { return this.path; }
   get retryDestination() { return this.failedDestination; }
   get dirty() { return this.generation !== this.savedGeneration; }
+  get blocksCodexEdits() { return this.closed || this.active || !!this.pendingReload || !!this.diskIssue; }
   get hasConflict() { return this.diskIssue?.kind === 'conflict'; }
 
   snapshot(): DocumentState {

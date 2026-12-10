@@ -26,11 +26,10 @@ type ControlsProps = {
   zoomOpen: boolean;
   onTool(tool: Tool, event: MouseEvent<HTMLButtonElement>): void;
   onToggleZoom(): void;
-  onFit(event: MouseEvent<HTMLButtonElement>): void;
-  onResetZoom(event: MouseEvent<HTMLButtonElement>): void;
+  onZoom(action: 'in' | 'out' | 'fit'): void;
 };
 
-export function CanvasControls({ active, percent, zoomOpen, onTool, onToggleZoom, onFit, onResetZoom }: ControlsProps) {
+export function CanvasControls({ active, percent, zoomOpen, onTool, onToggleZoom, onZoom }: ControlsProps) {
   return (
     <>
       <div className="wb-tool-tray" role="group" aria-label="Canvas tools">
@@ -44,8 +43,9 @@ export function CanvasControls({ active, percent, zoomOpen, onTool, onToggleZoom
       <div className="wb-zoom-control" data-canvas-zoom>
         {zoomOpen && (
           <div className="wb-zoom-actions" role="group" aria-label="Zoom actions">
-            <button type="button" onClick={onFit}>Fit</button>
-            <button type="button" onClick={onResetZoom}>100%</button>
+            <button type="button" onClick={() => onZoom('in')}>Zoom In</button>
+            <button type="button" onClick={() => onZoom('out')}>Zoom Out</button>
+            <button type="button" onClick={() => onZoom('fit')}>Fit</button>
           </div>
         )}
         <button type="button" aria-expanded={zoomOpen} aria-label={'Zoom ' + percent + '%'}

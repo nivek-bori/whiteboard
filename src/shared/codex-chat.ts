@@ -1,7 +1,6 @@
 export const codexChatIpc = {
   connect: 'codex-chat:connect',
   chooseBinary: 'codex-chat:choose-binary',
-  useDefault: 'codex-chat:use-default',
   send: 'codex-chat:send',
   stop: 'codex-chat:stop',
 } as const;
@@ -22,7 +21,6 @@ export type CodexReply =
 export interface CodexChatBridge {
   connect(token: string): Promise<CodexConnection>;
   chooseBinary(token: string): Promise<CodexConnection | null>;
-  useDefault(token: string): Promise<CodexConnection>;
   send(token: string, message: string): Promise<CodexReply>;
   stop(token: string): Promise<void>;
 }

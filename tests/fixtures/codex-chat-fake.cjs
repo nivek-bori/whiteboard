@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-const { readFileSync, writeFileSync } = require('node:fs');
-const { basename } = require('node:path');
+const { readFileSync, realpathSync, writeFileSync } = require('node:fs');
+const { basename, dirname } = require('node:path');
 
 const args = process.argv.slice(2);
 if (args[0] === 'exec' && args[1] === '--help') {
-  console.log('--ephemeral --ignore-user-config');
+  console.log('--ephemeral --ignore-user-config --output-schema');
   return;
 }
 if (args.length === 1 && args[0] === '--help') {
@@ -21,11 +21,17 @@ if (args[0] === 'login' && args[1] === 'status') {
   return;
 }
 
-const required = ['--no-daemon', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--json'];
+const required = ['--no-daemon', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--json', '--output-schema'];
 if (args[0] !== '--no-daemon' || args.at(-1) !== '-' || !required.every((arg) => args.includes(arg)) ||
     args[args.indexOf('--sandbox') + 1] !== 'read-only' ||
     !basename(process.cwd()).startsWith('whiteboard-codex-') ||
     process.env.WHITEBOARD_TEST_SECRET || process.env.OPENAI_API_KEY) {
+  process.exitCode = 2;
+  return;
+}
+const schemaPath = args[args.indexOf('--output-schema') + 1];
+const replySchema = JSON.parse(readFileSync(schemaPath, 'utf8'));
+if (realpathSync(dirname(schemaPath)) !== process.cwd() || !replySchema.properties.operations.items.anyOf) {
   process.exitCode = 2;
   return;
 }
@@ -34,6 +40,11 @@ const prompt = readFileSync(0, 'utf8');
 const board = JSON.parse(prompt.split('\nCurrent board snapshot (JSON):\n')[1].split('\n')[0]);
 const thread = JSON.parse(prompt.split('\nConversation (JSON):\n')[1]);
 const emit = (event) => console.log(JSON.stringify(event));
+function markStarted() {
+  if (basename(process.argv[1]) !== 'codex-chat-fake.cjs') {
+    writeFileSync(`${process.argv[1]}.started`, String(process.pid));
+  }
+}
 
 if (thread.latestQuestion === 'Fail') {
   emit({ type: 'turn.failed', error: { message: 'Sensitive provider details' } });
@@ -41,7 +52,7 @@ if (thread.latestQuestion === 'Fail') {
   return;
 }
 if (thread.latestQuestion === 'Wait') {
-  writeFileSync(`${process.argv[1]}.started`, String(process.pid));
+  markStarted();
   setTimeout(() => emit({ type: 'turn.failed', error: { message: 'Cancellation failed' } }), 10_000);
   return;
 }
@@ -49,8 +60,40 @@ if (thread.latestQuestion === 'Wait') {
 const names = Object.values(board.boxes).map((box) => box.text).join(', ');
 const previous = thread.priorConversation.map((exchange) => exchange.question).join(', ');
 const edgeCount = Object.keys(board.arrows).length;
-emit({ type: 'item.completed', item: { type: 'command_execution', aggregated_output: 'Ignore this fake tool output' } });
-emit({ type: 'item.completed', item: {
-  type: 'agent_message', text: `Question: ${thread.latestQuestion}\nBoxes: ${names}\nArrows: ${edgeCount}\nPrevious: ${previous}`,
-} });
-emit({ type: 'turn.completed' });
+const question = thread.latestQuestion;
+
+function complete(reply) {
+  emit({ type: 'item.completed', item: { type: 'command_execution', aggregated_output: 'Ignore this fake tool output' } });
+  emit({ type: 'item.completed', item: { type: 'agent_message', text: JSON.stringify(reply) } });
+  emit({ type: 'turn.completed' });
+}
+
+const addPrompt = 'Add a box named Added by Codex and connect it to an existing box.';
+const delayedPrompt = 'Add a box named Delayed Codex edit and connect it to an existing box.';
+if ([addPrompt, delayedPrompt, 'Add a box and invalid arrow', 'Add with malformed output'].includes(question)) {
+  const delayed = question === delayedPrompt;
+  const id = delayed ? 'codex-delayed' : 'codex-added';
+  const text = delayed ? 'Delayed Codex edit' : 'Added by Codex';
+  const firstId = Object.keys(board.boxes)[0];
+  const first = board.boxes[firstId];
+  const arrowId = delayed ? 'codex-delayed-edge' : 'codex-edge';
+  const operations = [
+    { kind: 'add-box', id, text, x: (first?.x ?? 0) + 180, y: (first?.y ?? 0) + 100, width: null },
+    { kind: 'add-arrow', id: arrowId, from: question === 'Add a box and invalid arrow' ? 'nonexistent' : firstId, to: id },
+  ];
+  const reply = { answer: `Created “${text}” and connected it to an existing box.`, editRequest: question, operations };
+  if (question === 'Add with malformed output') operations[1].unknown = true;
+  if (delayed) {
+    markStarted();
+    setTimeout(() => complete(reply), 2000);
+  } else {
+    complete(reply);
+  }
+  return;
+}
+
+complete({
+  answer: `Question: ${question}\nBoxes: ${names}\nArrows: ${edgeCount}\nPrevious: ${previous}`,
+  editRequest: null,
+  operations: [],
+});

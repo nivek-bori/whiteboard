@@ -11,9 +11,9 @@ function subscribe<T>(channel: string, callback: (value: T) => void) {
 
 const bridge: WorkspaceShellBridge = {
   onToggle: (callback) => subscribe(workspaceShellChannels.toggle, callback),
-  getChatShortcut: () => ipcRenderer.invoke(workspaceShellChannels.getChatShortcut),
-  setChatShortcut: (accelerator) => ipcRenderer.invoke(workspaceShellChannels.setChatShortcut, accelerator),
-  onChatShortcut: (callback) => subscribe(workspaceShellChannels.chatShortcutChanged, callback),
+  getShortcuts: () => ipcRenderer.invoke(workspaceShellChannels.getShortcuts),
+  setShortcut: (action, accelerator) => ipcRenderer.invoke(workspaceShellChannels.setShortcut, action, accelerator),
+  onShortcuts: (callback) => subscribe(workspaceShellChannels.shortcutsChanged, callback),
   setShortcutRecording: (recording) => ipcRenderer.invoke(workspaceShellChannels.setShortcutRecording, recording),
 };
 

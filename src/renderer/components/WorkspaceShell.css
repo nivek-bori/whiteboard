@@ -10,7 +10,7 @@
 
 .wb-workspace-drag {
   position: absolute;
-  inset: 0 92px auto 82px;
+  inset: 0 108px auto 82px;
   height: 36px;
   pointer-events: auto;
   app-region: drag;
@@ -22,7 +22,7 @@
   top: 12px;
   left: 50%;
   transform: translateX(-50%);
-  max-width: max(0px, calc(100% - 192px));
+  max-width: max(0px, calc(100% - 224px));
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -46,8 +46,7 @@
   box-shadow: var(--wb-floating-shadow);
 }
 
-.wb-workspace-actions button,
-.wb-shortcut-control button {
+.wb-workspace-actions button {
   appearance: none;
   color: var(--wb-ink);
   cursor: pointer;
@@ -69,53 +68,7 @@
   background: var(--wb-hover);
 }
 
-.wb-workspace-actions button:focus-visible,
-.wb-shortcut-control button:focus-visible {
+.wb-workspace-actions button:focus-visible {
   outline: 2px solid var(--wb-selection);
   outline-offset: 2px;
 }
-
-.wb-shortcut-control {
-  font: 12px/1.35 system-ui, sans-serif;
-  color: color-mix(in srgb, var(--wb-ink) 78%, var(--wb-surface));
-}
-
-.wb-shortcut-status:not(:empty) { margin-block-start: 4px; }
-
-.wb-shortcut-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.wb-shortcut-label { margin-inline-end: auto; }
-
-.wb-shortcut-control button {
-  min-height: 27px;
-  padding: 3px 7px;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  background: transparent;
-}
-
-.wb-shortcut-control .wb-shortcut-key {
-  min-width: 40px;
-  border-color: var(--wb-panel-border);
-  background: var(--wb-button-surface);
-}
-
-.wb-shortcut-key kbd { font: inherit; font-weight: 600; }
-
-.wb-shortcut-control button:where(:enabled):not([aria-disabled='true']):hover {
-  background: var(--wb-hover);
-}
-
-.wb-shortcut-control button:disabled,
-.wb-shortcut-control button[aria-disabled='true'] {
-  color: var(--wb-disabled-ink);
-  opacity: var(--wb-disabled-opacity);
-  cursor: default;
-}
-
-.wb-shortcut-status[data-error='true'] { color: var(--wb-warning-ink); }

@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import type { FormEvent, ReactNode } from 'react';
-import { maxCodexMessageLength } from '../../shared/codex-chat';
-import type { CodexConnection, CodexReply } from '../../shared/codex-chat';
+import type { FormEvent } from 'react';
+import { maxCodexMessageLength, type CodexReply } from '../../shared/codex-chat';
+import type { CodexConnectionControls } from './useCodexConnection';
 import './CodexSidebar.css';
 
 interface CodexSidebarProps {
   token: string;
   visible: boolean;
   onClose(): void;
-  shortcutControl: ReactNode;
+  onSettings(): void;
+  connection: CodexConnectionControls;
 }
 
 interface Exchange {
@@ -16,48 +17,20 @@ interface Exchange {
   reply?: CodexReply;
 }
 
-const unavailable: CodexConnection = {
-  state: 'unavailable',
-  detail: 'Codex connection is unavailable. Try again.',
-  custom: false,
-};
-
-export function CodexSidebar({ token, visible, onClose, shortcutControl }: CodexSidebarProps) {
-  const [connection, setConnection] = useState<CodexConnection | null>(null);
-  const [checking, setChecking] = useState(false);
+export function CodexSidebar({ token, visible, onClose, onSettings, connection }: CodexSidebarProps) {
   const [draft, setDraft] = useState('');
   const [exchanges, setExchanges] = useState<Exchange[]>([]);
   const [waiting, setWaiting] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState(false);
-  const initialCheck = useRef(false);
   const pending = useRef(false);
-  const checkingRef = useRef(false);
   const composer = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
-
-  async function check(action: 'connect' | 'chooseBinary' | 'useDefault') {
-    if (checkingRef.current || pending.current) return;
-    checkingRef.current = true;
-    setChecking(true);
-    try {
-      const status = await window.codexChat[action](token);
-      if (status) setConnection(status);
-    } catch {
-      setConnection({ ...unavailable, custom: connection?.custom ?? false });
-    } finally {
-      checkingRef.current = false;
-      setChecking(false);
-    }
-  }
+  const { status, checking } = connection;
+  const ready = status?.state === 'ready';
 
   useEffect(() => {
-    if (!visible) return;
-    if (!initialCheck.current) {
-      initialCheck.current = true;
-      void check('connect');
-    }
-    composer.current?.focus();
+    if (visible) composer.current?.focus();
   }, [visible]);
 
   useEffect(() => {
@@ -68,7 +41,7 @@ export function CodexSidebar({ token, visible, onClose, shortcutControl }: Codex
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const question = draft.trim();
-    if (!question || pending.current || checkingRef.current || connection?.state !== 'ready') return;
+    if (!question || pending.current || checking || !ready) return;
     pending.current = true;
     setWaiting(true);
     setStopError(false);
@@ -76,15 +49,7 @@ export function CodexSidebar({ token, visible, onClose, shortcutControl }: Codex
     setExchanges((prior) => [...prior, { question }]);
     composer.current?.focus();
 
-    let reply: CodexReply;
-    try {
-      reply = await window.codexChat.send(token, question);
-    } catch {
-      reply = { kind: 'error', detail: 'Couldn’t send the message. Check the connection and try again.', reconnect: true };
-    }
-    if (reply.kind === 'error' && reply.reconnect) {
-      setConnection({ ...unavailable, detail: reply.detail, custom: connection.custom });
-    }
+    const reply = await connection.send(question);
     if (reply.kind !== 'answer') setDraft((current) => current || question);
     setExchanges((prior) => [...prior.slice(0, -1), { question, reply }]);
     pending.current = false;
@@ -104,49 +69,30 @@ export function CodexSidebar({ token, visible, onClose, shortcutControl }: Codex
     }
   }
 
-  const ready = connection?.state === 'ready';
-  const status = checking || connection === null ? 'Checking connection…' : ready ? 'Connected' : connection.detail;
+  const statusLabel = checking || status === null ? 'Checking connection…' : ready ? 'Connected' : status.detail;
+
   return (
-    <aside
-      className="codex-sidebar"
-      hidden={!visible}
-      aria-label="Codex chat"
-      onKeyDown={(event) => event.stopPropagation()}
-    >
+    <aside className="codex-sidebar" hidden={!visible} aria-label="Codex chat"
+      onKeyDown={(event) => event.stopPropagation()}>
       <header className="codex-sidebar-header">
         <div>
           <h2>Codex</h2>
           <p className={`codex-sidebar-connection${ready && !checking ? ' is-connected' : ''}`} role="status">
-            {status}
+            {statusLabel}
           </p>
+          {status && !ready && !checking && (
+            <button type="button" className="codex-sidebar-open-settings" onClick={onSettings}>
+              Open Codex Settings
+            </button>
+          )}
         </div>
         <button type="button" aria-label="Close Codex" className="codex-sidebar-close" onClick={onClose}>
           <span aria-hidden="true">×</span>
         </button>
       </header>
-      <div className="codex-sidebar-settings">
-        <div className="codex-sidebar-actions">
-          {!ready || connection?.custom ? (
-            <button type="button" onClick={() => { void check('connect'); }} disabled={checking || waiting}>
-              {ready ? 'Check connection' : 'Retry connection'}
-            </button>
-          ) : null}
-          <button type="button" onClick={() => { void check('chooseBinary'); }} disabled={checking || waiting}>
-            Choose Codex…
-          </button>
-          {connection?.custom && (
-            <button type="button" onClick={() => { void check('useDefault'); }} disabled={checking || waiting}>
-              Use automatic discovery
-            </button>
-          )}
-        </div>
-        {shortcutControl}
-      </div>
-
-      <div className="codex-sidebar-transcript" ref={log} role="log" aria-label="Codex messages" tabIndex={0}>
-        {exchanges.length === 0 ? (
-          <p className="codex-sidebar-empty">Ask about the boxes and arrows on this whiteboard.</p>
-        ) : (
+      <div className="codex-sidebar-transcript" ref={log} role="log" aria-label="Codex messages"
+        tabIndex={exchanges.length ? 0 : undefined}>
+        {exchanges.length > 0 && (
           <ol className="codex-sidebar-messages">
             {exchanges.map(({ question, reply }, index) => (
               <li className="codex-sidebar-exchange" key={index}>
@@ -170,13 +116,8 @@ export function CodexSidebar({ token, visible, onClose, shortcutControl }: Codex
       </p>
 
       <form className="codex-sidebar-composer" onSubmit={(event) => { void send(event); }}>
-        <textarea
-          aria-label="Message Codex"
-          aria-describedby="codex-send-context"
-          placeholder="Message Codex"
-          ref={composer}
-          maxLength={maxCodexMessageLength}
-          value={draft}
+        <textarea aria-label="Message Codex" placeholder="Message Codex" ref={composer}
+          maxLength={maxCodexMessageLength} value={draft}
           onChange={(event) => setDraft(event.currentTarget.value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
@@ -186,7 +127,6 @@ export function CodexSidebar({ token, visible, onClose, shortcutControl }: Codex
           }}
         />
         <div className="codex-sidebar-composer-footer">
-          <p id="codex-send-context">Sends this board’s boxes, arrows, and recent chat to Codex.</p>
           {waiting ? (
             <button type="button" disabled={stopping} onClick={() => { void stop(); }}>Stop</button>
           ) : (

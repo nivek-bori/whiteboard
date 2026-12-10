@@ -11,7 +11,6 @@ declare global {
 const bridge: CodexChatBridge = {
   connect: (token) => ipcRenderer.invoke(codexChatIpc.connect, token),
   chooseBinary: (token) => ipcRenderer.invoke(codexChatIpc.chooseBinary, token),
-  useDefault: (token) => ipcRenderer.invoke(codexChatIpc.useDefault, token),
   send: (token, message) => ipcRenderer.invoke(codexChatIpc.send, token, message),
   stop: (token) => ipcRenderer.invoke(codexChatIpc.stop, token),
 };

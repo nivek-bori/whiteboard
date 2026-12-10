@@ -3,7 +3,7 @@ import type { IpcMainEvent, IpcMainInvokeEvent, MenuItemConstructorOptions } fro
 import { stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileActions, ipc } from '../shared/ipc';
-import type { EditorRequest, EditorResult, EditorUpdate, FileAction, ReloadResponse, WindowState } from '../shared/ipc';
+import type { EditorCommand, EditorRequest, EditorResult, EditorUpdate, FileAction, ReloadResponse, WindowState } from '../shared/ipc';
 import { readAppearance, writeAppearance } from './appearance';
 import type { Appearance } from './appearance';
 import { initWorkspaceShell, workspaceWindowOptions } from './workspace-shell';
@@ -69,15 +69,19 @@ function trusted(event: IpcMainEvent | IpcMainInvokeEvent) {
     event.senderFrame === window.webContents.mainFrame;
 }
 
-function requestEditor(source: BoardFile, action: EditorRequest['action']): Promise<boolean> {
+function requestEditor(source: BoardFile, command: EditorCommand | 'finish' | 'allow-use-disk'): Promise<boolean> {
   const target = window;
   if (!target || target.isDestroyed() || !rendererReady || source !== document) return Promise.resolve(false);
-  const request: EditorRequest = { id: ++nextRequest, token: source.token, action };
+  const timeoutMs = 5000;
+  const request: EditorRequest = {
+    ...(typeof command === 'string' ? { action: command } : command),
+    id: ++nextRequest, token: source.token, expiresAt: Date.now() + timeoutMs,
+  };
   return new Promise((fulfill) => {
     const timer = setTimeout(() => {
       editorRequests.delete(request.id);
       fulfill(false);
-    }, 5000);
+    }, timeoutMs);
     editorRequests.set(request.id, {
       token: source.token,
       resolve: (allowed) => {
@@ -343,7 +347,7 @@ function installMenu() {
     {
       label: 'File',
       submenu: [
-        { label: 'New', accelerator: 'CommandOrControl+N', click: menuAction('new') },
+        workspaceShell.newItem(menuAction('new')),
         { label: 'Open…', accelerator: 'CommandOrControl+O', click: menuAction('open') },
         workspaceShell.switcherItem(),
         { type: 'separator' },
@@ -376,7 +380,14 @@ function installMenu() {
       }],
     },
   ];
-  if (process.platform === 'darwin') template.unshift({ role: 'appMenu' });
+  if (process.platform === 'darwin') template.unshift({
+    role: 'appMenu',
+    submenu: [
+      { role: 'about' }, { type: 'separator' }, workspaceShell.settingsItem(), { type: 'separator' },
+      { role: 'services' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' },
+      { role: 'unhide' }, { type: 'separator' }, { role: 'quit' },
+    ],
+  });
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
@@ -476,11 +487,23 @@ app.whenReady().then(() => {
   const host = { userData: app.getPath('userData'), window: () => window, trusted };
   workspaceShell = initWorkspaceShell({ ...host, refreshMenu: installMenu });
   library = initBoardLibrary({ ...host, open: async path => (await enqueue(() => openPath(path))) === true });
-  chat = initCodexChat({ ...host, document: () => {
-    if (!document) return null;
-    const { token, board } = document.snapshot();
-    return { token, board };
-  } });
+  chat = initCodexChat({
+    ...host,
+    document: () => {
+      if (!document) return null;
+      const { token, board, generation, revision } = document.snapshot();
+      return { token, board, generation, revision, blocked: document.blocksCodexEdits };
+    },
+    applyEdit: async (base, board, signal) => {
+      const source = document;
+      if (!source || source.token !== base.token || signal.aborted) return false;
+      await source.observe();
+      const { revision, generation } = source.snapshot();
+      if (signal.aborted || source !== document || source.blocksCodexEdits ||
+          revision !== base.revision || generation !== base.generation) return false;
+      return requestEditor(source, { action: 'apply-codex', revision, generation, board });
+    },
+  });
   appearance = readAppearance(host.userData);
   nativeTheme.themeSource = appearance;
   nativeTheme.on('updated', () => {
