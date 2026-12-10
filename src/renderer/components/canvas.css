@@ -21,10 +21,6 @@
   outline: none;
 }
 
-.wb-viewport:focus-visible {
-  outline: 2px solid var(--wb-selection);
-  outline-offset: -2px;
-}
 
 .wb-world {
   position: absolute;

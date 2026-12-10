@@ -6,6 +6,9 @@ import { fileActions, ipc } from '../shared/ipc';
 import type { EditorRequest, EditorResult, EditorUpdate, FileAction, ReloadResponse, WindowState } from '../shared/ipc';
 import { readAppearance, writeAppearance } from './appearance';
 import type { Appearance } from './appearance';
+import { initWorkspaceShell, workspaceWindowOptions } from './workspace-shell';
+import { initBoardLibrary } from './board-library';
+import { initCodexChat } from './codex-chat';
 import { BoardFile, errorMessage, readBoardFile } from './board-file';
 
 declare const MAIN_WINDOW_WEBPACK_ENTRY: string;
@@ -22,6 +25,10 @@ let quitting = false;
 let quitRequested = false;
 let initialized = false;
 let appearance: Appearance = 'system';
+let workspaceShell: ReturnType<typeof initWorkspaceShell>;
+let library: ReturnType<typeof initBoardLibrary>;
+let chat: ReturnType<typeof initCodexChat>;
+let cataloguedPath: string | null = null;
 
 const pendingOpens: string[] = [];
 const editorRequests = new Map<number, { token: string; resolve: (allowed: boolean) => void }>();
@@ -37,6 +44,10 @@ function state(source: BoardFile): WindowState {
 function publish(source: BoardFile) {
   const target = window;
   if (!target || target.isDestroyed() || source !== document) return;
+  if (source.currentPath && source.currentPath !== cataloguedPath) {
+    cataloguedPath = source.currentPath;
+    library.remember(source.currentPath);
+  }
   sequence += 1;
   const view = state(source);
   target.setTitle(`${view.filename ?? 'Untitled'}${view.dirty ? ' — Edited' : ''}`);
@@ -45,6 +56,8 @@ function publish(source: BoardFile) {
 }
 
 function setDocument(next: BoardFile) {
+  chat.reset();
+  cataloguedPath = null;
   document?.close();
   document = next;
   next.startWatching();
@@ -81,15 +94,15 @@ function releaseEditorRequests() {
   editorRequests.clear();
 }
 
-function enqueue(operation: () => Promise<void>) {
+function enqueue<T>(operation: () => Promise<T>): Promise<T | undefined> {
   const current = actionQueue.then(operation);
-  actionQueue = current.catch((error: unknown) => {
+  actionQueue = current.then(() => {}, (error: unknown) => {
     const target = window;
     if (target && !target.isDestroyed()) {
       dialog.showErrorBox('Whiteboard', errorMessage(error));
     }
   });
-  return actionQueue;
+  return current.catch(() => undefined);
 }
 
 function drainOpenEvents() {
@@ -185,13 +198,13 @@ async function prepareLeave(source: BoardFile): Promise<boolean> {
   return !source.dirty || prepareLeave(source);
 }
 
-async function openPath(path: string) {
+async function openPath(path: string): Promise<boolean> {
   const source = document;
-  if (!source) return;
+  if (!source) return false;
   const absolute = resolve(path);
-  if (source.currentPath === absolute) {
+  if (source.currentPath && await isSameFile(source.currentPath, absolute)) {
     await source.observe();
-    return;
+    return true;
   }
 
   const resumeAutosave = source.pauseAutosave();
@@ -200,13 +213,15 @@ async function openPath(path: string) {
       await readBoardFile(absolute);
     } catch (error) {
       await showOpenError(absolute, error);
-      return;
+      return false;
     }
-    if (!await prepareLeave(source)) return;
+    if (!await prepareLeave(source)) return false;
     try {
       setDocument(new BoardFile(await readBoardFile(absolute), publish));
+      return true;
     } catch (error) {
       await showOpenError(absolute, error);
+      return false;
     }
   } finally {
     resumeAutosave();
@@ -252,8 +267,7 @@ async function perform(action: FileAction, token?: string) {
       break;
     case 'open': {
       const choice = await dialog.showOpenDialog(target, { filters, properties: ['openFile'] });
-      if (!choice.canceled && choice.filePaths[0]) await openPath(choice.filePaths[0]);
-      break;
+      return !choice.canceled && Boolean(choice.filePaths[0]) && await openPath(choice.filePaths[0]);
     }
     case 'close':
       await leave(source, () => {
@@ -331,6 +345,7 @@ function installMenu() {
       submenu: [
         { label: 'New', accelerator: 'CommandOrControl+N', click: menuAction('new') },
         { label: 'Open…', accelerator: 'CommandOrControl+O', click: menuAction('open') },
+        workspaceShell.switcherItem(),
         { type: 'separator' },
         { label: 'Save', accelerator: 'CommandOrControl+S', click: menuAction('save') },
         { label: 'Save As…', accelerator: 'CommandOrControl+Shift+S', click: menuAction('save-as') },
@@ -349,7 +364,7 @@ function installMenu() {
     },
     {
       label: 'View',
-      submenu: [{
+      submenu: [...workspaceShell.viewItems(), { type: 'separator' }, {
         label: 'Appearance',
         submenu: (['system', 'light', 'dark'] as const).map((choice): MenuItemConstructorOptions => ({
           id: `appearance-${choice}`,
@@ -369,7 +384,9 @@ function createWindow() {
   rendererReady = false;
   closingWindow = false;
   const target = new BrowserWindow({
+    ...workspaceWindowOptions,
     width: 1080,
+    minWidth: 580,
     height: 760,
     show: false,
     backgroundColor: windowBackground(),
@@ -382,6 +399,7 @@ function createWindow() {
     },
   });
   window = target;
+  workspaceShell.attachShortcuts(target, menuAction('new'));
   setDocument(new BoardFile(null, publish));
 
   target.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -399,6 +417,7 @@ function createWindow() {
     void enqueue(() => perform('close'));
   });
   target.on('closed', () => {
+    chat.reset();
     releaseEditorRequests();
     rendererReady = false;
     document?.close();
@@ -454,7 +473,15 @@ app.on('open-file', (event, path) => {
   drainOpenEvents();
 });
 app.whenReady().then(() => {
-  appearance = readAppearance(app.getPath('userData'));
+  const host = { userData: app.getPath('userData'), window: () => window, trusted };
+  workspaceShell = initWorkspaceShell({ ...host, refreshMenu: installMenu });
+  library = initBoardLibrary({ ...host, open: async path => (await enqueue(() => openPath(path))) === true });
+  chat = initCodexChat({ ...host, document: () => {
+    if (!document) return null;
+    const { token, board } = document.snapshot();
+    return { token, board };
+  } });
+  appearance = readAppearance(host.userData);
   nativeTheme.themeSource = appearance;
   nativeTheme.on('updated', () => {
     if (window && !window.isDestroyed()) window.setBackgroundColor(windowBackground());

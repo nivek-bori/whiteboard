@@ -1,0 +1,225 @@
+.codex-sidebar {
+  --codex-muted: color-mix(in srgb, var(--wb-ink) 72%, var(--wb-surface));
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: min(350px, 46vw);
+  height: 100%;
+  min-height: 0;
+  padding-top: 44px;
+  border-inline-start: 1px solid var(--wb-panel-border);
+  background: var(--wb-surface);
+  color: var(--wb-ink);
+  font: 13px/1.45 system-ui, sans-serif;
+}
+
+.codex-sidebar[hidden] {
+  display: none;
+}
+
+.codex-sidebar-header {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 12px 8px;
+}
+
+.codex-sidebar h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.codex-sidebar-connection {
+  margin: 2px 0 0;
+  color: var(--codex-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.codex-sidebar-connection.is-connected::before {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-inline-end: 6px;
+  border-radius: 50%;
+  background: var(--wb-selection);
+  vertical-align: 1px;
+  content: '';
+}
+
+.codex-sidebar-settings {
+  display: grid;
+  gap: 8px;
+  padding: 0 12px 10px;
+  border-bottom: 1px solid var(--wb-panel-border);
+}
+
+.codex-sidebar-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.codex-sidebar button {
+  box-sizing: border-box;
+  min-height: 26px;
+  padding: 3px 8px;
+  border: 1px solid var(--wb-panel-border);
+  border-radius: 6px;
+  color: var(--wb-ink);
+  background: var(--wb-button-surface);
+  font-size: 12px;
+}
+
+.codex-sidebar button:enabled {
+  cursor: pointer;
+}
+
+.codex-sidebar button:enabled:hover {
+  background: var(--wb-hover);
+}
+
+.codex-sidebar button:disabled {
+  color: var(--wb-disabled-ink);
+  background: var(--wb-disabled-surface);
+  opacity: var(--wb-disabled-opacity);
+}
+
+.codex-sidebar button.codex-sidebar-close {
+  display: grid;
+  place-content: center;
+  flex: 0 0 26px;
+  height: 26px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--codex-muted);
+  font-size: 20px;
+  line-height: 1;
+}
+
+.codex-sidebar :is(button, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--wb-selection);
+  outline-offset: 1px;
+}
+
+.codex-sidebar-transcript {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.codex-sidebar-transcript:focus-visible {
+  outline-offset: -2px;
+}
+
+.codex-sidebar-empty {
+  margin: 0;
+  color: var(--codex-muted);
+}
+
+.codex-sidebar-messages {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.codex-sidebar-exchange {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.codex-sidebar-message {
+  padding: 6px 8px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.codex-sidebar-question {
+  background: var(--wb-hover);
+}
+
+.codex-sidebar-message.is-error {
+  background: var(--wb-warning-surface);
+  color: var(--wb-warning-ink);
+}
+
+.codex-sidebar-message strong {
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.codex-sidebar-message p {
+  margin: 3px 0 0;
+  white-space: pre-wrap;
+}
+
+.codex-sidebar-waiting {
+  min-height: 0;
+  margin: 0;
+  padding: 0 12px;
+  color: var(--codex-muted);
+  font-size: 12px;
+}
+
+.codex-sidebar-waiting:not(:empty) {
+  padding-block: 6px;
+}
+
+.codex-sidebar-composer {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--wb-panel-border);
+}
+
+.codex-sidebar textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 64px;
+  max-height: min(180px, 25vh);
+  padding: 7px 8px;
+  resize: vertical;
+  border: 1px solid var(--wb-button-border);
+  border-radius: 8px;
+  background: var(--wb-button-surface);
+  color: var(--wb-ink);
+  font: inherit;
+}
+
+.codex-sidebar textarea::placeholder {
+  color: var(--codex-muted);
+}
+
+.codex-sidebar-composer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.codex-sidebar-composer-footer p {
+  margin: 0;
+  color: var(--codex-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.codex-sidebar button.codex-sidebar-send:enabled {
+  border-color: transparent;
+  background: var(--wb-selection);
+  color: var(--wb-active-ink);
+  font-weight: 650;
+}
+
+.codex-sidebar button.codex-sidebar-send:enabled:hover {
+  filter: brightness(.91);
+}

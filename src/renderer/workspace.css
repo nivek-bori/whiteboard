@@ -1,0 +1,9 @@
+.workspace-root, .workspace-content { width: 100%; height: 100%; }
+.workspace-root { position: relative; overflow: hidden; }
+.workspace-content { display: flex; }
+.workspace-board { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; }
+.workspace-header-layer { position: absolute; inset: 0 0 auto; z-index: 12; }
+.workspace-chat-host { flex: 0 0 auto; min-width: 0; max-width: 48%; }
+.workspace-chat-host[hidden] { display: none; }
+.workspace-switcher-host { position: absolute; inset: 0; z-index: 20; }
+.workspace-board .file-status { top: 48px; }

@@ -1,0 +1,236 @@
+.wb-library {
+  --wb-library-muted: color-mix(in srgb, var(--wb-ink) 69%, var(--wb-canvas));
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  background: var(--wb-canvas);
+  color: var(--wb-ink);
+  font: 13px system-ui, sans-serif;
+}
+
+.wb-library-inner {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 1020px);
+  min-height: 0;
+  padding-top: 44px;
+  box-sizing: border-box;
+}
+
+.wb-library-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  flex: none;
+  gap: 8px;
+  padding: 0 20px 12px;
+}
+
+.wb-library-search {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.wb-library-search input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--wb-button-border);
+  border-radius: 8px;
+  background: var(--wb-surface);
+  color: inherit;
+  font: inherit;
+}
+
+.wb-library-search input::placeholder {
+  color: var(--wb-library-muted);
+  opacity: 1;
+}
+
+.wb-library-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wb-library button {
+  appearance: none;
+  min-height: 34px;
+  border: 1px solid var(--wb-panel-border);
+  border-radius: 8px;
+  padding: 4px 10px;
+  background: var(--wb-surface);
+  color: var(--wb-ink);
+  cursor: pointer;
+}
+
+.wb-library button:hover:enabled:not([aria-disabled="true"]) {
+  background: var(--wb-hover);
+}
+
+.wb-library button:disabled {
+  color: var(--wb-disabled-ink);
+  background: var(--wb-disabled-surface);
+  opacity: var(--wb-disabled-opacity);
+  cursor: default;
+}
+
+.wb-library .wb-library-close {
+  width: 34px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  font-size: 20px;
+  line-height: 1;
+}
+
+.wb-library :where(button, input):focus-visible {
+  outline: 2px solid var(--wb-selection);
+  outline-offset: 1px;
+}
+
+.wb-library-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 3px 20px 22px;
+  overflow: auto;
+  scroll-padding: 4px;
+  overscroll-behavior: contain;
+}
+
+.wb-library-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 166px), 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wb-library-grid li {
+  min-width: 0;
+}
+
+.wb-library .wb-library-card {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px;
+  text-align: start;
+}
+
+.wb-library-card[aria-disabled="true"] {
+  cursor: default;
+}
+
+.wb-library-card[data-active="true"] {
+  border-color: var(--wb-selection);
+}
+
+.wb-library-preview {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 5 / 3;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--wb-canvas);
+}
+
+.wb-library-preview-graph {
+  display: block;
+  width: 100%;
+  height: 100%;
+  color: var(--wb-ink);
+}
+
+.wb-library-preview-arrow {
+  stroke: currentColor;
+  stroke-width: 1.2px;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.wb-library-preview-arrow {
+  fill: none;
+}
+
+.wb-library-preview-graph text {
+  fill: currentColor;
+  font-family: 'Shantell Sans', sans-serif;
+  font-variation-settings: 'INFM' 100, 'BNCE' 0, 'SPAC' 0;
+}
+
+.wb-library-filename,
+.wb-library-folder {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-library-filename {
+  padding: 6px 2px 2px;
+  font-weight: 600;
+  text-align: start;
+}
+
+.wb-library-folder {
+  padding: 0 2px 2px;
+  direction: rtl;
+  font-size: 11px;
+  text-align: left;
+}
+
+.wb-library-folder,
+.wb-library-empty,
+.wb-library-preview-notice {
+  color: var(--wb-library-muted);
+}
+
+.wb-library-preview-notice {
+  padding: 5px;
+  font-size: 11px;
+  text-align: center;
+}
+
+.wb-library-empty {
+  margin: 56px 0 0;
+  text-align: center;
+}
+
+.wb-library-notice {
+  border: 1px solid var(--wb-warning-border);
+  border-radius: 8px;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  background: var(--wb-warning-surface);
+  color: var(--wb-warning-ink);
+}
+
+.wb-library-more {
+  margin-top: 12px;
+  text-align: center;
+}
+
+.wb-library-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+  .wb-library-header {
+    padding-inline: 12px;
+  }
+
+  .wb-library-scroll {
+    padding-inline: 12px;
+  }
+}

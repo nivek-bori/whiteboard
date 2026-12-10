@@ -60,7 +60,7 @@ export interface EditorResult {
 
 export interface BoardBridge {
   start(): Promise<WindowState>;
-  action(action: FileAction, token: string): Promise<void>;
+  action(action: FileAction, token: string): Promise<void | boolean>;
   update(update: EditorUpdate): void;
   acknowledgeReload(response: ReloadResponse): void;
   editorResult(result: EditorResult): void;

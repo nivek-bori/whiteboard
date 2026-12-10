@@ -3,6 +3,10 @@ import type { Board } from '../shared/board';
 import type { EditorUpdate, FileAction, WindowState } from '../shared/ipc';
 import { Canvas, type CanvasHandle } from './components/Canvas';
 import { FileStatus } from './components/FileStatus';
+import { BoardSwitcher } from './components/BoardSwitcher';
+import { WorkspaceHeader, ShortcutControl } from './components/WorkspaceShell';
+import { CodexSidebar } from './components/CodexSidebar';
+import './workspace.css';
 
 interface LocalDocument extends EditorUpdate {
   board: Board;
@@ -17,6 +21,24 @@ export default function App() {
   const [pointerActive, setPointerActive] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
   const actionRunning = useRef(false);
+  const [switching, setSwitching] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const focusCanvas = useCallback(() => requestAnimationFrame(() => canvas.current?.focus()), []);
+  const dismissSwitcher = useCallback(() => { setSwitching(false); focusCanvas(); }, [focusCanvas]);
+  const closeChat = useCallback(() => { setChatOpen(false); focusCanvas(); }, [focusCanvas]);
+  const toggleSurface = useCallback((target: 'chat' | 'switcher') => {
+    if (!canvas.current?.finish()) return;
+    if (target === 'switcher') {
+      if (switching) dismissSwitcher();
+      else setSwitching(true);
+    } else {
+      setSwitching(false);
+      if (chatOpen && !switching) closeChat();
+      else setChatOpen(true);
+    }
+  }, [switching, chatOpen, dismissSwitcher, closeChat]);
+
+  useEffect(() => window.workspaceShell.onToggle(toggleSurface), [toggleSurface]);
 
   const onCommit = useCallback((board: Board) => {
     if (!local.current) return;
@@ -49,6 +71,7 @@ export default function App() {
           activityVersion: next.activityVersion, active: false, board: next.board,
         };
         canvas.current?.load(next.board, true);
+        setSwitching(false);
         setRequestError(null);
       } else if (next.revision > current.revision) {
         const preserveLocal = next.loadKind === 'external' &&
@@ -108,19 +131,40 @@ export default function App() {
     actionRunning.current = true;
     setInAction(true);
     setRequestError(null);
-    void window.boards.action(operation, token).catch((error: unknown) => {
+    void window.boards.action(operation, token).then((opened) => {
+      if (operation === 'open' && opened === true) dismissSwitcher();
+    }).catch((error: unknown) => {
       setRequestError(error instanceof Error ? error.message : String(error));
     }).finally(() => {
       actionRunning.current = false;
       setInAction(false);
     });
-  }, []);
+  }, [dismissSwitcher]);
 
   return (
-    <>
-      <Canvas ref={canvas} onCommit={onCommit} onActivity={onActivity} />
-      <FileStatus state={state} blocked={pointerActive || inAction || Boolean(state?.saving)}
-        requestError={requestError} onAction={action} />
-    </>
+    <main className="workspace-root">
+      <div className="workspace-header-layer" data-workspace-controls inert={switching}>
+        <WorkspaceHeader filename={state?.filename ?? 'Untitled'} chatOpen={chatOpen}
+          onChat={() => toggleSurface('chat')} onSwitcher={() => toggleSurface('switcher')} />
+      </div>
+      <div className="workspace-content" inert={switching}>
+        <div className="workspace-board">
+          <Canvas ref={canvas} onCommit={onCommit} onActivity={onActivity} />
+          <FileStatus state={state} blocked={pointerActive || inAction || Boolean(state?.saving)}
+            requestError={requestError} onAction={action} />
+        </div>
+        {state && (
+          <div className="workspace-chat-host" data-workspace-controls hidden={!chatOpen}>
+            <CodexSidebar key={state.token} token={state.token} visible={chatOpen && !switching}
+              onClose={closeChat} shortcutControl={<ShortcutControl />} />
+          </div>
+        )}
+      </div>
+      {switching && (
+        <div className="workspace-switcher-host" data-workspace-controls>
+          <BoardSwitcher onDismiss={dismissSwitcher} onNew={() => action('new')} onOpenFile={() => action('open')} />
+        </div>
+      )}
+    </main>
   );
 }

@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest';
+import { emptyBoard } from '../../src/shared/board';
+import { makeBoardMiniature } from '../../src/shared/board-library-preview';
+import { previewSize } from '../../src/shared/board-library';
+
+describe('board miniature', () => {
+  it('centers and fits real boxes across extreme coordinates and clips the edge to them', () => {
+    const board = emptyBoard();
+    board.boxes.start = { x: -1_000_000, y: 100, text: 'Start', width: 80 };
+    board.boxes.end = { x: 1_000_000, y: 100, text: 'End', width: 80 };
+    board.arrows.edge = { from: 'start', to: 'end' };
+
+    const { boxes, arrows } = makeBoardMiniature(board);
+    const start = boxes.find(({ id }) => id === 'start')!;
+    const end = boxes.find(({ id }) => id === 'end')!;
+    expect(start.x).toBeCloseTo(14);
+    expect(end.x + end.w).toBeCloseTo(previewSize.width - 14);
+    expect(start.y + start.h / 2).toBeCloseTo(previewSize.height / 2);
+    expect(arrows[0].start.x).toBeCloseTo(start.x + start.w);
+    expect(arrows[0].end.x).toBeCloseTo(end.x);
+    expect(arrows[0].left.x).toBeLessThan(arrows[0].end.x);
+  });
+
+  it('keeps layer order, estimates wrapped boxes, and omits overlapping edges', () => {
+    const board = emptyBoard();
+    board.boxes.a = { x: 0, y: 0, text: 'A long line that wraps', width: 32, z: 2 };
+    board.boxes.b = { x: 0, y: 0, text: 'B', width: 32, z: 1 };
+    board.arrows.edge = { from: 'a', to: 'b' };
+
+    const { boxes, arrows } = makeBoardMiniature(board);
+    expect(boxes.map(({ id }) => id)).toEqual(['b', 'a']);
+    expect(boxes[1].h).toBeGreaterThan(boxes[0].h);
+    expect(arrows).toEqual([]);
+  });
+
+  it('returns no fabricated shapes for a blank board and bounds dense previews', () => {
+    const board = emptyBoard();
+    expect(makeBoardMiniature(board)).toEqual({ boxes: [], arrows: [] });
+
+    for (let index = 0; index < 170; index += 1) {
+      board.boxes[`box${index}`] = { x: index * 100, y: -index * 50, text: 'Long label '.repeat(30) };
+      for (let end = 0; end < index; end += 1) {
+        board.arrows[`edge${index}-${end}`] = { from: `box${index}`, to: `box${end}` };
+      }
+    }
+    const { boxes, arrows } = makeBoardMiniature(board);
+    const allIds = new Set(boxes.map(({ id }) => id));
+    expect(boxes).toHaveLength(80);
+    expect(arrows.length).toBeLessThanOrEqual(120);
+    expect(boxes.every(({ label }) => label.length <= 24)).toBe(true);
+    for (const { id } of arrows) {
+      const { from, to } = board.arrows[id];
+      expect(allIds.has(from) && allIds.has(to)).toBe(true);
+    }
+  });
+});

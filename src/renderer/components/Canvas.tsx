@@ -27,6 +27,7 @@ export type CanvasHandle = {
   load(board: Board, fit: boolean): void;
   finish(): boolean;
   isPointerActive(): boolean;
+  focus(): void;
 };
 
 const emptyBoard: Board = { schemaVersion: 1, boxes: {}, arrows: {} };
@@ -296,6 +297,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ on
 
   useImperativeHandle(ref, () => ({
     load,
+    focus: focusViewport,
     finish: () => gestureRef.current === null && finishDraft(true),
     isPointerActive: () => gestureRef.current !== null,
   }));
@@ -434,6 +436,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ on
   }
 
   function keyDown(event: KeyboardEvent) {
+    if (rootRef.current?.closest('[inert]') || (event.target instanceof Element && event.target.closest('[data-workspace-controls]'))) return;
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || composingRef.current) return;
     const key = event.key.toLowerCase();
     const command = event.metaKey || event.ctrlKey;
@@ -501,9 +504,10 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ on
   function editHistory(action: 'undo' | 'redo') {
     if (gestureRef.current || composingRef.current) return;
     const focused = document.activeElement;
+    if (focused?.closest('[data-workspace-shortcut-recording]')) return;
     if (focused instanceof HTMLElement && (focused.isContentEditable || focused.matches('textarea, input'))) {
       window.boards?.nativeEdit(action);
-    } else if (!draftRef.current) {
+    } else if (!draftRef.current && !rootRef.current?.closest('[inert]') && !focused?.closest('[data-workspace-controls]')) {
       if (action === 'undo') stepHistory(undo.current, redo.current);
       else stepHistory(redo.current, undo.current);
     }

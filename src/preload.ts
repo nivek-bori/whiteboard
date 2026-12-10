@@ -1,3 +1,6 @@
+import './preload-workspace-shell';
+import './preload-board-library';
+import './preload-codex-chat';
 import { contextBridge, ipcRenderer } from 'electron';
 import type { IpcRendererEvent } from 'electron';
 import { ipc } from './shared/ipc';
