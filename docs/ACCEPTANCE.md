@@ -1,5 +1,21 @@
 # Whiteboard acceptance report
 
+## Whiteboard 1.2.0 — workspace, switcher and Codex
+
+**Release result.** A clean checkout of `b91e914` passed strict TypeScript, the example-board validator, 118 model, file, preference, shortcut, catalog and chat tests, and all 20 packaged desktop tests. **138 passed, zero failed or skipped** in the final suite. Tested on Apple Silicon with macOS 15.7.4. The build uses the same ad-hoc local signing and offline drawing support as 1.1.
+
+| Workflow | Verification |
+| --- | --- |
+| Native window | Electron’s hidden-inset title bar keeps the macOS traffic lights. The packaged window reports the configured button position and supports close, minimize and full screen. The filename sits within 2 CSS pixels of the whole-window center. Focusing the blank canvas and deselecting a box show no perimeter outline; selecting a box still shows its outline. |
+| Shortcuts | Native window key events opened the switcher with ⌘K, toggled chat with ⌘⇧J and a recorded replacement, and started a new board with ⌘N. The recorder rejected a reserved binding. Reset restored the default. Preference unit tests covered persistence. |
+| Switcher | Filename filtering is case-insensitive. Tested recent boards, opt-in folder discovery, distinct paths with matching filenames, drawing thumbnails, keyboard opening, dismissal, new boards, and cancellation of an unsaved-document prompt. |
+| Sidebar | Packaged tests selected an executable through the normal chooser, exercised multi-turn messages, Stop, toggling, and document isolation. Feature tests covered missing/signed-out/invalid providers and CLI failures. Additional live checks used the installed ChatGPT-authenticated Codex CLI 0.175.0 with synthetic data. Asked which label pointed to Question; actual answer: **Marigold**. A follow-up recalled that answer. Checked that board bytes stayed identical. |
+| Regression | The existing drawing, external edits, recovery, undo, light/dark appearance, and Finder-open scenarios all passed. |
+
+**Boundaries.** Renderer screenshots show the app content; macOS draws the native traffic lights outside that capture. File previews approximate text layout and sample large diagrams. Codex receives the board and recent turns on Send. This release provides conversational replies; file editing by external agents remains supported separately.
+
+[Window](acceptance/workspace-window.png) · [Board switcher](acceptance/workspace-switcher.png) · [Codex in Dark](acceptance/workspace-codex.png) · [Codex in Light](acceptance/workspace-codex-light.png) · [Implementation plan](WORKSPACE_PLAN.md)
+
 ## Whiteboard 1.1.0 — appearance
 
 **Release result.** All 90 checks passed in the final run on Apple Silicon, macOS 15.7.4 (24G517): 74 unit/filesystem cases and 16 packaged desktop cases. The new coverage accounts for 16 preference cases and six desktop scenarios. The release app was built from `cbd2f5f` and tested with suite revision `d1cd2cf`. The TypeScript check, example-board validator, package build, and strict local bundle signature verification passed.
