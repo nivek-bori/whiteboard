@@ -130,7 +130,7 @@ test('live appearance preserves graph geometry, camera, selected tool, focused d
 
   await desk.tool('a');
   const active = page.getByRole('button', { name: 'Arrow', exact: true });
-  const zoom = page.getByRole('button', { name: /^Zoom / });
+  const zoom = page.getByRole('button', { name: /^Zoom \d+%$/ });
   const zoomLabel = await zoom.textContent();
   await zoom.click();
   await zoom.focus();
@@ -255,7 +255,7 @@ test('both palettes render the connected board and dark controls meet contrast t
   const handle = page.locator('[data-resize-handle="right"]');
   await expect(handle).toHaveCSS('background-color', rgb(color.dark.panel));
   await expectContrast(handle, shell, 3, 'border-top-color');
-  const zoom = page.getByRole('button', { name: /^Zoom / });
+  const zoom = page.getByRole('button', { name: /^Zoom \d+%$/ });
   await zoom.click();
   const zoomActions = page.getByRole('group', { name: 'Zoom actions' });
   await expect(zoomActions).toHaveCSS('background-color', rgb(color.dark.panel));

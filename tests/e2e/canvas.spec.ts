@@ -70,7 +70,7 @@ test('editing, IME, text undo, trailing lines, pan/zoom and fixed width', async(
   await drag(page,{x:200,y:200},{x:280,y:230});
   const canvas=page.getByTestId('canvas');
   await canvas.dispatchEvent('wheel',{deltaY:-Math.log(2)*100,ctrlKey:true,clientX:400,clientY:240,bubbles:true,cancelable:true});
-  await expect(page.getByRole('button',{name:/^Zoom /})).toHaveAccessibleName('Zoom 200%');
+  await expect(page.getByRole('button',{name:/^Zoom \d+%$/})).toHaveAccessibleName('Zoom 200%');
   await desk.tool('t');
   await drag(page,{x:460,y:210},{x:300,y:215});
   await expect(desk.draft).toBeFocused();

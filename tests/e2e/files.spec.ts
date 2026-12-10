@@ -11,7 +11,7 @@ test('external agent replacements update the open graph twice, preserving its ca
   board.boxes.claim.text='Why did it change?'; board.boxes.evidence.x=560;
   board.boxes.next={x:720,y:100,text:'What changed?'};
   board.arrows.followup={from:'claim',to:'next'};
-  const zoom=await desk.page.getByRole('button',{name:/^Zoom /}).textContent();
+  const zoom=await desk.page.getByRole('button',{name:/^Zoom \d+%$/}).textContent();
   await replaceFile(file,JSON.stringify(board));
   await expect(desk.boxes).toHaveCount(3); await expect(desk.arrows).toHaveCount(2);
   await expect(desk.box('Why did it change?')).toHaveCount(1);
@@ -19,7 +19,7 @@ test('external agent replacements update the open graph twice, preserving its ca
   const bytes=JSON.stringify(board,null,4)+'\n';
   await replaceFile(file,bytes);
   await expect(desk.box('Two observations')).toHaveCount(2);
-  expect(await desk.page.getByRole('button',{name:/^Zoom /}).textContent()).toBe(zoom);
+  expect(await desk.page.getByRole('button',{name:/^Zoom \d+%$/}).textContent()).toBe(zoom);
   expect(await readFile(file,'utf8')).toBe(bytes);
   expect((await disk(file)).arrows.supports).toEqual(original.arrows.supports);
   await desk.menu('New'); await expect(desk.boxes).toHaveCount(0);
