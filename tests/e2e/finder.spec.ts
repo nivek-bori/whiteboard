@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { appBundle, binary, disk, templateFile, interior } from './desktop';
+import { appBundle, binary, disk, templateFile } from './desktop';
 
 const exec = promisify(execFile);
 
@@ -35,8 +35,11 @@ test('macOS LaunchServices opens documents cold and warm, saves and reopens offl
     await exec('/usr/bin/open',['-a',appBundle,second]);
     const claim=page.locator('[data-box-id="claim"]');
     await expect(claim).toHaveText(/Opened in a running window/);
-    const p=await interior(claim); await page.mouse.dblclick(p.x,p.y);
-    await page.getByRole('textbox',{name:'Edit text'}).fill('Saved offline');
+    // Finder activation and fitting the incoming graph can finish after the
+    // first label appears. Target its stable bounds in the foreground window.
+    await page.bringToFront();
+    await claim.dblclick({timeout:5000});
+    await page.getByRole('textbox',{name:'Edit text'}).fill('Saved offline',{timeout:5000});
     await page.keyboard.press('Meta+Enter');
     await expect.poll(async()=> (await disk(second)).boxes.claim.text).toBe('Saved offline');
     await exec('/usr/bin/open',['-a',appBundle,first]);
