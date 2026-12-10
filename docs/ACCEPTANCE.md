@@ -1,5 +1,21 @@
 # Whiteboard acceptance report
 
+## Whiteboard 1.3.0 — Codex edits, Settings and canvas zoom
+
+**Release result.** Application source `273d13a`, tested on Apple Silicon with macOS 15.7.4 and Codex CLI 0.175.0. Strict TypeScript, the example-board validator and the ad-hoc signed packaged build passed. The final suite passed **146 unit/filesystem tests and 23 packaged desktop tests (169 total)**.
+
+| Workflow | Evidence |
+| --- | --- |
+| Codex graph editing | In the actual packaged sidebar, the signed-in Codex CLI created a Follow-up box at (350, 260) with a directed arrow from the existing Evidence box. Confirmed the new box coordinates and edge IDs in the saved JSON. One canvas undo restored the entire original graph; redo restored the complete edit. |
+| Questions and conflicts | The real CLI answered which box points to Follow-up without changing a byte of the saved file. Deterministic tests rejected invalid operation batches and stale replies, including an external replacement during an edit request. Unit tests cover canceled turns, active gestures, document switches, box deletion and incident arrows, stable IDs, and arrow redirects. |
+| Settings and shortcuts | Opened Settings using the gear and Command-comma, checked both sections, selected a CLI, saved a custom shortcut, and checked native routing and collision handling. The previous sidebar binding migrates. Settings and the sidebar contain no reset-to-default button or composer caption. |
+| Zoom | Tested ⌘=, ⌘+, ⌘− and popover commands against the canvas camera. The visible viewport center stayed fixed. Zooming during text editing preserved the caret focus and draft value. The percentage has a transparent background, zero border and no box shadow, including hover. |
+| Regression | Passed the existing drawing, file observation, conflict recovery, native appearance, Finder document opening, board switching and chat lifecycle scenarios. |
+
+**Test adjustments.** The zoom tests now distinguish the percentage from the new Zoom In and Zoom Out menu items. The Finder test activates the window and waits for a stable label before editing it after an open. The release suite uses disposable documents and profiles.
+
+[Settings, Light](acceptance/settings-light.png) · [Settings, Dark](acceptance/settings-dark.png) · [Live Codex edit](acceptance/codex-edit.png) · [Implementation plan](CODEX_EDITS_SETTINGS_PLAN.md)
+
 ## Whiteboard 1.2.0 — workspace, switcher and Codex
 
 **Release result.** A clean checkout of `b91e914` passed strict TypeScript, the example-board validator, 118 model, file, preference, shortcut, catalog and chat tests, and all 20 packaged desktop tests. **138 passed, zero failed or skipped** in the final suite. Tested on Apple Silicon with macOS 15.7.4. The build uses the same ad-hoc local signing and offline drawing support as 1.1.
