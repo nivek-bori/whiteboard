@@ -110,8 +110,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ on
   const selectedIds = useMemo(() => new Set(selection), [selection]);
   const selectedBox = tool === 'select' && selection.length === 1 ? layout.find(({ id }) => selectedIds.has(id)) : undefined;
   const menuBoxes = menu?.ids.filter((id) => Object.hasOwn(board.boxes, id)) ?? [];
-  const menuMembership = menuBoxes.length > 0 ? treeMembership(board) : undefined;
-  const menuTrees = new Set(menuBoxes.map((id) => menuMembership?.get(id)));
+  const membership = useMemo(() => treeMembership(board), [board]);
+  const menuTrees = new Set(menuBoxes.map((id) => membership.get(id)));
   const menuHasStandalone = menuTrees.delete(undefined);
   const canTree = menuHasStandalone || menuTrees.size > 1;
   const canUntree = !canTree && menuTrees.size === 1;
@@ -857,7 +857,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ on
 
   return (
     <div className="wb-canvas-shell" ref={rootRef}>
-      <div className="wb-viewport" data-testid="canvas" aria-label="Whiteboard canvas" role="region" tabIndex={0}
+      <div className="wb-viewport" data-has-trees={membership.size > 0 || undefined} data-testid="canvas" aria-label="Whiteboard canvas" role="region" tabIndex={0}
         ref={viewportRef} style={{ cursor: activeCursor }}
         onPointerDown={pointerDown} onDoubleClick={doubleClick} onContextMenu={contextMenu}
         onLostPointerCapture={(event) => pointerCancel(event.nativeEvent)}>
@@ -884,7 +884,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ on
             {previewPath && <path d={previewPath} className="wb-connector wb-preview" />}
           </svg>
           {layout.map(({ id, box, rect }) => {
-            const className = 'wb-text wb-label' + (box.width !== undefined ? ' wb-text-fixed' : '');
+            const className = 'wb-text wb-label' + (box.width !== undefined ? ' wb-text-fixed' : '')
+              + (membership.has(id) ? ' wb-tree-member' : '');
             return id === draftId && draft ? (
               <textarea key={id} className={className + ' wb-editor'} ref={editorRef} aria-label="Edit text"
                 aria-invalid={draftTooLong || undefined} aria-describedby={draftTooLong ? 'wb-text-error' : undefined}
