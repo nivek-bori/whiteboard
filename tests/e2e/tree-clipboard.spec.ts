@@ -97,19 +97,13 @@ test('Tree groups selected nodes; edges set depths, selection stays individual a
     const m=new DOMPoint((v[0]+v[2])/2,(v[1]+v[3])/2).matrixTransform(path.getScreenCTM()!);
     return {x:m.x,y:m.y};
   });
-  // The longer parent→child arrow may share a shaft, so select via the wing
-  // of the middle→child head when the shaft has the same x-coordinate.
-  const hit=await page.locator('[data-arrow-id="'+edge+'"]').evaluate((el)=>{
-    const p=el as SVGPathElement, v=p.getAttribute('d')!.match(/-?(?:\d*\.)?\d+(?:e[+-]?\d+)?/gi)!.map(Number);
-    return {overlap:Math.abs(v[0]-v[2])<0.01};
-  });
-  if(hit.overlap) {
-    // Detach the redundant parent→child chord externally and exercise deletion
-    // through the UI with two independently hit-testable edges.
-    const redundant=Object.entries(moved.arrows).find(([,e])=>e.from==='parent'&&e.to==='child')![0];
-    delete moved.arrows[redundant];
-    await writeFile(file,JSON.stringify(moved));await expect(desk.arrows).toHaveCount(2);
-  }
+  // Remove the redundant parent→child edge externally. This leaves the same
+  // three levels and makes the middle→child shaft independently selectable.
+  const redundant = Object.entries(moved.arrows).find(([,e])=>e.from==='parent' && e.to==='child')![0];
+  delete moved.arrows[redundant];
+  await writeFile(file,JSON.stringify(moved));
+  await expect(desk.arrows).toHaveCount(2);
+  await expect(guides).toHaveCount(3);
   await page.mouse.click(mid.x,mid.y); await desk.tool('Backspace');
   await expect(guides).toHaveCount(2);
   await desk.tool('Meta+z');await expect(guides).toHaveCount(3);
@@ -117,7 +111,7 @@ test('Tree groups selected nodes; edges set depths, selection stays individual a
   await expect.poll(async()=>Object.values((await disk(file)).trees??{})[0]?.members.includes('middle')).toBe(false);
   await desk.menu('New');await expect(desk.boxes).toHaveCount(0);
   await desk.open(file);await expect(desk.boxes).toHaveCount(4);
-  await expect(guides).toHaveCount(hit.overlap?1:2);
+  await expect(guides).toHaveCount(1);
 });
 
 test('right-click and configured keys share structured, plain, cut and cursor-paste behavior',async({desk},info)=>{
@@ -211,11 +205,11 @@ test('cut failure preserves the board, and remapped clipboard shortcuts leave na
   expect(await readFile(file,'utf8')).toBe(saved);
   // Observe the native text command without touching the personal pasteboard.
   await desk.app.evaluate(({BrowserWindow})=>{
-    const web=BrowserWindow.getAllWindows()[0].webContents;
-    web.copy=()=>{web.send('test:text-was-copied'); web.setUserAgent('whiteboard-native-copy-observed');};
+    const web=Object.assign(BrowserWindow.getAllWindows()[0].webContents,{testCopyCount:0});
+    web.copy=()=>{web.testCopyCount++;};
   });
   await page.locator('[data-box-id="parent"]').dblclick();await expect(desk.draft).toBeFocused();
   await nativeKey(desk,'C');
-  await expect.poll(()=>desk.app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.getUserAgent())).toBe('whiteboard-native-copy-observed');
+  await expect.poll(()=>desk.app.evaluate(({BrowserWindow})=>Reflect.get(BrowserWindow.getAllWindows()[0].webContents,'testCopyCount'))).toBe(1);
   await expect(desk.draft).toHaveValue('Parent');
 });
