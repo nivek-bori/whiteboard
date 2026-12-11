@@ -1,5 +1,20 @@
 # Whiteboard acceptance report
 
+## Whiteboard 1.5.0 — branch spacing, pointer selection and quiet chat
+
+**Release result.** Build `068b15b` passed strict TypeScript and the complete suite: **182 unit/filesystem tests and 33 packaged desktop tests, 215 total**. Tested on Apple Silicon with macOS 15.7.4.
+
+| Workflow | Observed result |
+| --- | --- |
+| Tree layout | Parent positions follow their children's measured spans. Independent subtrees occupy separate horizontal intervals, shared children have one placement, long chains stay aligned, and a busy parent gets extra vertical clearance. The 25-node field study fixture retained every arrow and all longest-parent ranks. Reviewed Light/Dark screenshots. Rank guide geometry was removed from canvas and previews. |
+| Pointer selection and panning | Two-axis trackpad-style wheel events panned the viewport. A drag from empty space selected two partially touched labels after pan and zoom. Dragging across just a connector selected the arrow. Shift-drag added to the baseline; Escape restored that baseline and the marquee disappeared. Selected object/tree movement and drawing connectors still worked. Geometry cases covered every drag direction, touching edges, diagonal strokes and chevrons. |
+| Keyboard | Native window input for Command-T grouped a multi-selection. Command-T with the context menu open released the members. Undo restored the tree; the shortcut left an active text draft alone. Settings supports rebinding and retains existing user assignments. |
+| Chat | A connected empty pane had no visible text. A delayed probe produced no interim status. Signed-out and failed connections displayed exactly one **Error: no Codex connection** message. A successful retry cleared the error. Neutral controls retained keyboard and screen-reader labels. |
+| Live connection | Opened the packaged app with a disposable board and the installed, signed-in Codex CLI. The blank pane accepted a message and added an Observation box and a directed arrow from the existing Sample node; both were saved on disk. |
+| Regression | Existing persistence, undo/redo, native Finder open, appearance, external edits, Codex operations, tree movement and clipboard tests passed. Trackpad movement was exercised via wheel events; the test did not operate physical trackpad hardware. |
+
+[Branch layout in Dark](acceptance/branches-dark.png) · [Branch layout in Light](acceptance/branches-light.png) · [Overlap selection](acceptance/pointer-marquee.png) · [Empty chat](acceptance/empty-chat.png) · [Example board](../examples/field-study.whiteboard) · [Implementation plan](BRANCH_SELECTION_PLAN.md)
+
 ## Whiteboard 1.4.0 — tree layout and clipboard
 
 **Release result.** Source `ff918b6` passed strict TypeScript, validation of the branching example, the signed Apple Silicon package build, **173 unit/filesystem tests** and **27 packaged desktop tests**. All 200 passed on macOS 15.7.4. Existing board files without trees retained their canonical serialization.
