@@ -25,18 +25,18 @@ The Apple Silicon bundle is **out/Whiteboard-darwin-arm64/Whiteboard.app**. Open
 - Double-click blank space, type a label and press **⌘ Enter**. Return inserts a newline. **T**, then a drag, sets a fixed wrapping width.
 - Press **A** once. Drag anywhere inside a source label to anywhere inside a destination label. Continue dragging to connect more labels. **V** or **Esc** returns to Select.
 - Drag a label to move it. Selected side handles resize it. Delete removes a label and its incident arrows in one undoable step.
-- Two-finger scroll pans. Pinch zooms around the pointer. Click the lower-left percentage for Zoom In, Zoom Out, and Fit.
+- With the Select pointer, scroll with two fingers to pan. Click and drag from empty space to select any label or arrow the rectangle touches. Shift-drag adds to the selection. Escape cancels. Pinch zooms around the pointer. Click the lower-left percentage for Zoom In, Zoom Out, and Fit.
 - **⌘ S** chooses the first save location. Subsequent committed edits autosave. During conflicting edits, **Save My Copy** preserves the local draft separately, and **Use Disk Version** loads the external version.
 
 ## Trees and clipboard
 
-**Select** — click one node, or Shift-click to add and remove individual objects from a selection. Right-click a selected object and choose **Tree**. **A** draws parent → child arrows. Roots sit on the first guide, and a node with multiple parents sits one row below its deepest parent. Within a row, more direct children move a node closer to the center.
+**Tree / Untree** — select nodes and press **⌘T**, or use the right-click menu. **A** draws parent → child arrows. Each child sits one level below its deepest parent. A branch reserves room for its descendants, parents sit over their children, and wider families get extra clearance. Shared children appear once and keep their arrows from all parents.
 
-**Move or release** — dragging any member moves the group. Clicking one member selects only that member. Right-click it and choose **Untree** to release it at its current position. To extend or combine trees, select eligible nodes from the groups and choose Tree. External connectors follow their endpoints. A cycle inside a tree is rejected.
+**Move or release** — dragging any member moves the group. Clicking one member selects only that member. Press **⌘T** on a member to release it at its current position. To extend or combine trees, select eligible nodes from the groups and choose Tree. External connectors follow their endpoints. A cycle inside a tree is rejected.
 
 **Clipboard** — Copy preserves selected nodes, connections and complete tree groups in readable Whiteboard JSON. Plain Copy writes text in reading order, with a newline between nodes. Cut removes the selection after a successful Copy. Paste inserts at the right-click position or the last canvas pointer position; the initial fallback is the viewport center. Pasted graphs receive fresh IDs. Partial trees paste as ordinary nodes; copying an arrow includes its endpoint boxes. Plain text pastes as one text box.
 
-The [branching example](examples/research-tree.whiteboard) shows multiple parents and centered high-child-count nodes. Tree layout accepts a generic object with stable identity and measured bounds. Text is the current drawable type; arrows participate only as edges.
+The [field study example](examples/field-study.whiteboard) shows four branches and shared descendants; the [smaller example](examples/research-tree.whiteboard) is easier to edit by hand. Tree layout accepts a generic object with stable identity and measured bounds. Text is the current drawable type; arrows participate only as edges.
 
 ## Workspace shortcuts
 
@@ -44,14 +44,15 @@ The [branching example](examples/research-tree.whiteboard) shows multiple parent
 | --- | --- | --- |
 | New whiteboard | **⌘N** | Starts an untitled document. A modified board goes through the usual Save, Discard, or Cancel prompt. |
 | Switch whiteboard | **⌘K** | Opens the preview screen with filename search focused. Arrow keys move between results. Return opens and Escape returns. |
-| Toggle Codex | **⌘⇧J** | Shows or hides the right sidebar. The sidebar keeps the current conversation when hidden. |
+| Toggle Chat | **⌘⇧J** | Shows or hides the right sidebar. The sidebar keeps the current conversation when hidden. |
+| Tree / Untree | **⌘T** | Groups the selected shapes, or releases the selected members of one tree. |
 | Zoom in / out | **⌘+** or **⌘=** / **⌘−** | Changes canvas scale in 1.25× steps around the center of the visible board. |
 | Copy / Plain Copy | **⌘C** / **⌘⇧C** | Copies the selection as a Whiteboard fragment or as text. |
 | Cut / Paste | **⌘X** / **⌘V** | Cuts selected objects or pastes at the canvas cursor. |
 | Open Settings | **⌘,** | Shows Shortcuts and Codex connection. |
 | Send a chat message | **⌘Return** | Sends your question, the current committed board graph and recent conversation to Codex. Return alone inserts a line break. |
 
-Open **Whiteboard → Settings** or click the gear. Select a shortcut to record a new binding for a workspace, zoom, or canvas clipboard command. Escape cancels recording. Duplicate or reserved shortcuts are identified inline.
+Open **Whiteboard → Settings** or click the gear. Select a shortcut to record a new binding for a workspace, tree, zoom, or canvas clipboard command. Escape cancels recording. Duplicate or reserved shortcuts are identified inline.
 
 The other top-right controls open the switcher and sidebar. The filename floats at the center of the window; the native traffic lights and transparent drag area sit above the canvas.
 
@@ -61,7 +62,7 @@ Recently opened or saved files appear automatically. **Add Folder…** includes 
 
 ### Connect Codex
 
-Install and sign in to the Codex CLI on this Mac. Open **Settings → Codex connection** to check the connection or choose the executable. Whiteboard can automatically find common CLI installations. It uses the CLI’s own authentication and requires support for `exec --ephemeral`, `--ignore-user-config` and `--output-schema` (tested on 0.175.0).
+Chat opens with an empty conversation and composer. A missing connection is shown as **Error: no Codex connection**. Install and sign in to the Codex CLI on this Mac. Open **Settings → Codex connection** to check the connection or choose the executable. Whiteboard can automatically find common CLI installations. It uses the CLI’s own authentication and requires support for `exec --ephemeral`, `--ignore-user-config` and `--output-schema` (tested on 0.175.0).
 
 **Ask a question** to get a text answer. **Request an edit** to change the open board. For example: “Add a box called Follow-up below Evidence and draw an arrow from Evidence to Follow-up.” Whiteboard validates the entire set of box and arrow operations, applies it as one edit, and autosaves a named board. Focus the canvas and press **⌘Z** to undo or **⌘⇧Z** to redo the entire request. Unsaved boards use the regular first Save dialog.
 
@@ -90,6 +91,6 @@ npm run package
 npm run test:e2e
 ```
 
-The desktop suite launches the packaged app with temporary boards and profiles. It exercises live JSON replacements, conflict recovery, and macOS document-open events. The release run and screenshots are in [the acceptance report](docs/ACCEPTANCE.md). The drawing and file contracts are in [the original implementation plan](docs/WHITEBOARD_IMPLEMENTATION_PLAN.md), with [appearance](docs/DARK_MODE_PLAN.md), [window, chat, and switcher](docs/WORKSPACE_PLAN.md), and [Codex edits, Settings, and zoom](docs/CODEX_EDITS_SETTINGS_PLAN.md), and [trees and clipboard](docs/TREE_CLIPBOARD_PLAN.md) covered separately.
+The desktop suite launches the packaged app with temporary boards and profiles. It exercises live JSON replacements, conflict recovery, and macOS document-open events. The release run and screenshots are in [the acceptance report](docs/ACCEPTANCE.md). The drawing and file contracts are in [the original implementation plan](docs/WHITEBOARD_IMPLEMENTATION_PLAN.md), with [appearance](docs/DARK_MODE_PLAN.md), [window, chat, and switcher](docs/WORKSPACE_PLAN.md), and [Codex edits, Settings, and zoom](docs/CODEX_EDITS_SETTINGS_PLAN.md), [trees and clipboard](docs/TREE_CLIPBOARD_PLAN.md), and [branch spacing, pointer selection and chat](docs/BRANCH_SELECTION_PLAN.md) covered separately.
 
 Shantell Sans is bundled under the [SIL Open Font License](src/renderer/assets/OFL.txt).

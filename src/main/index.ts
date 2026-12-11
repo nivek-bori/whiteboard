@@ -365,6 +365,7 @@ function installMenu() {
         { label: 'Redo', accelerator: 'CommandOrControl+Shift+Z', click: () => sendEdit('redo') },
         { type: 'separator' },
         ...workspaceShell.clipboardItems(), { role: 'selectAll' },
+        { type: 'separator' }, workspaceShell.treeItem(),
       ],
     },
     {

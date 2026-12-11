@@ -190,7 +190,7 @@ test('both palettes render the connected board and dark controls meet contrast t
   const shell = page.locator('.wb-canvas-shell');
   const toolbar = page.getByRole('group', { name: 'Canvas tools' });
   const active = page.getByRole('button', { name: 'Arrow', exact: true });
-  const hand = page.getByRole('button', { name: 'Hand', exact: true });
+  const pointer = page.getByRole('button', { name: 'Select', exact: true });
   const claim = desk.box('What changed?');
   const evidence = desk.box('Two observations');
   const arrow = desk.arrows.first();
@@ -238,15 +238,14 @@ test('both palettes render the connected board and dark controls meet contrast t
   await desk.tool('a');
   await expectContrast(active.locator('svg'), active, 3, 'stroke');
   await expectContrast(active, toolbar, 3, 'background-color');
-  await hand.hover();
-  await expect(hand).toHaveCSS('background-color', rgb('#36363b'));
-  await expectContrast(hand.locator('svg'), hand, 3, 'stroke');
+  await pointer.hover();
+  await expect(pointer).toHaveCSS('background-color', rgb('#36363b'));
+  await expectContrast(pointer.locator('svg'), pointer, 3, 'stroke');
   await canvas.focus();
   await page.keyboard.press('Tab');
-  await page.keyboard.press('Tab');
-  await expect(hand).toBeFocused();
-  await expect(hand).toHaveCSS('outline-style', 'solid');
-  await expectContrast(hand, toolbar, 3, 'outline-color');
+  await expect(pointer).toBeFocused();
+  await expect(pointer).toHaveCSS('outline-style', 'solid');
+  await expectContrast(pointer, toolbar, 3, 'outline-color');
 
   await canvas.focus();
   await desk.tool('v');

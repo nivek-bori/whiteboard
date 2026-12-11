@@ -66,8 +66,8 @@ test('chain deletion and undo restore original identities; cancelled connections
 
 test('editing, IME, text undo, trailing lines, pan/zoom and fixed width', async({desk}) => {
   const {page}=desk;
-  await desk.tool('h');
-  await drag(page,{x:200,y:200},{x:280,y:230});
+  await desk.tool('v');
+  await page.getByTestId('canvas').dispatchEvent('wheel', {deltaX:-80,deltaY:-30,bubbles:true,cancelable:true});
   const canvas=page.getByTestId('canvas');
   await canvas.dispatchEvent('wheel',{deltaY:-Math.log(2)*100,ctrlKey:true,clientX:400,clientY:240,bubbles:true,cancelable:true});
   await expect(page.getByRole('button',{name:/^Zoom \d+%$/})).toHaveAccessibleName('Zoom 200%');

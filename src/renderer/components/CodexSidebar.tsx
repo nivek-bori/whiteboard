@@ -8,7 +8,6 @@ interface CodexSidebarProps {
   token: string;
   visible: boolean;
   onClose(): void;
-  onSettings(): void;
   connection: CodexConnectionControls;
 }
 
@@ -17,7 +16,16 @@ interface Exchange {
   reply?: CodexReply;
 }
 
-export function CodexSidebar({ token, visible, onClose, onSettings, connection }: CodexSidebarProps) {
+function chatError(detail: string) {
+  if (detail.startsWith('Codex board operation ')) {
+    // The operation error may quote a board ID. Keep it verbatim.
+    return detail.replace(/^Codex board operation /, 'Board operation ');
+  }
+  return detail.replace(/\bCodex (?=connection|reply|edit|plan)/g, '')
+    .replace(/\b(?:the )?Codex\b/gi, (_, offset: number) => offset === 0 ? 'The assistant' : 'the assistant');
+}
+
+export function CodexSidebar({ token, visible, onClose, connection }: CodexSidebarProps) {
   const [draft, setDraft] = useState('');
   const [exchanges, setExchanges] = useState<Exchange[]>([]);
   const [waiting, setWaiting] = useState(false);
@@ -69,41 +77,30 @@ export function CodexSidebar({ token, visible, onClose, onSettings, connection }
     }
   }
 
-  const statusLabel = checking || status === null ? 'Checking connection…' : ready ? 'Connected' : status.detail;
+  const connectionFailed = !checking && status !== null && !ready;
 
   return (
-    <aside className="codex-sidebar" hidden={!visible} aria-label="Codex chat"
+    <aside className="codex-sidebar" hidden={!visible} aria-label="Chat"
       onKeyDown={(event) => event.stopPropagation()}>
-      <header className="codex-sidebar-header">
-        <div>
-          <h2>Codex</h2>
-          <p className={`codex-sidebar-connection${ready && !checking ? ' is-connected' : ''}`} role="status">
-            {statusLabel}
-          </p>
-          {status && !ready && !checking && (
-            <button type="button" className="codex-sidebar-open-settings" onClick={onSettings}>
-              Open Codex Settings
-            </button>
-          )}
-        </div>
-        <button type="button" aria-label="Close Codex" className="codex-sidebar-close" onClick={onClose}>
-          <span aria-hidden="true">×</span>
-        </button>
-      </header>
-      <div className="codex-sidebar-transcript" ref={log} role="log" aria-label="Codex messages"
+      <button type="button" aria-label="Close Chat" title="Close Chat" className="codex-sidebar-close" onClick={onClose}>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
+          strokeLinecap="round" aria-hidden="true">
+          <path d="m4 4 8 8m0-8-8 8" />
+        </svg>
+      </button>
+      <div className="codex-sidebar-transcript" ref={log} role="log" aria-label="Chat messages"
         tabIndex={exchanges.length ? 0 : undefined}>
         {exchanges.length > 0 && (
           <ol className="codex-sidebar-messages">
             {exchanges.map(({ question, reply }, index) => (
               <li className="codex-sidebar-exchange" key={index}>
-                <div className="codex-sidebar-message codex-sidebar-question">
-                  <strong>You</strong>
+                <div className="codex-sidebar-message codex-sidebar-question" role="group" aria-label="You">
                   <p>{question}</p>
                 </div>
-                {reply && (
-                  <div className={`codex-sidebar-message${reply.kind === 'error' ? ' is-error' : ''}`}>
-                    <strong>Codex</strong>
-                    <p>{reply.kind === 'answer' ? reply.text : reply.kind === 'error' ? reply.detail : 'Stopped.'}</p>
+                {reply && !(reply.kind === 'error' && reply.reconnect) && (
+                  <div className={`codex-sidebar-message${reply.kind === 'error' ? ' is-error' : ''}`}
+                    role="group" aria-label="Assistant">
+                    <p>{reply.kind === 'answer' ? reply.text : reply.kind === 'error' ? chatError(reply.detail) : 'Stopped.'}</p>
                   </div>
                 )}
               </li>
@@ -111,12 +108,13 @@ export function CodexSidebar({ token, visible, onClose, onSettings, connection }
           </ol>
         )}
       </div>
-      <p className="codex-sidebar-waiting" role="status">
-        {stopError ? 'Couldn’t stop Codex. Try Stop again.' : waiting ? (stopping ? 'Stopping…' : 'Waiting for Codex…') : ''}
+      <p className={`codex-sidebar-status${connectionFailed ? ' is-error' : ''}`} role="status">
+        {connectionFailed ? 'Error: no Codex connection' : stopError ? 'Couldn’t stop the reply. Try Stop again.' :
+          waiting ? (stopping ? 'Stopping…' : 'Waiting for a reply…') : ''}
       </p>
 
       <form className="codex-sidebar-composer" onSubmit={(event) => { void send(event); }}>
-        <textarea aria-label="Message Codex" placeholder="Message Codex" ref={composer}
+        <textarea aria-label="Message" ref={composer}
           maxLength={maxCodexMessageLength} value={draft}
           onChange={(event) => setDraft(event.currentTarget.value)}
           onKeyDown={(event) => {
@@ -130,8 +128,12 @@ export function CodexSidebar({ token, visible, onClose, onSettings, connection }
           {waiting ? (
             <button type="button" disabled={stopping} onClick={() => { void stop(); }}>Stop</button>
           ) : (
-            <button type="submit" className="codex-sidebar-send" disabled={!ready || checking || !draft.trim()}>
-              Send
+            <button type="submit" aria-label="Send" title="Send" className="codex-sidebar-send"
+              disabled={!ready || checking || !draft.trim()}>
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
+                strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M8 12V4m-4 4 4-4 4 4" />
+              </svg>
             </button>
           )}
         </div>

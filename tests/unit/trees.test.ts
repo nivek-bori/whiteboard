@@ -60,52 +60,90 @@ describe('generic tree layout', () => {
     return new TreeNode(id, { paint: Symbol(id) }, { x: 0, y: 0, w, h });
   }
 
-  it('keeps the highest-degree center fixed next to a much wider lower-degree member', () => {
-    const first = genericNode('first', 16);
-    const other = genericNode('other', 300);
-    const child = genericNode('child', 50);
+  const center = (rect: Rect) => rect.x + rect.w / 2;
+  const rightEdge = (rect: Rect) => rect.x + rect.w;
+
+  it('packs unequal branch spans, centers parents, and separates disconnected roots', () => {
+    const root = genericNode('root', 90, 34);
+    const nodes = [
+      root, genericNode('left', 120, 100), genericNode('right', 70),
+      genericNode('short', 32), genericNode('wide', 360), genericNode('tip1', 54), genericNode('tip2', 72),
+      genericNode('isolated', 200), genericNode('isolatedTip', 260),
+    ];
+    const edges = [
+      { from: 'root', to: 'left' }, { from: 'root', to: 'right' },
+      { from: 'left', to: 'short' }, { from: 'left', to: 'wide' },
+      { from: 'right', to: 'tip1' }, { from: 'right', to: 'tip2' },
+      { from: 'isolated', to: 'isolatedTip' },
+    ];
     const anchor = { x: 500, y: 300 };
-    const { placements, guides } = layoutTree([other, first, child], [{ from: 'first', to: 'child' }], anchor);
-    const [highest, lowest] = placements;
-    expect(highest.node).toBe(first);
-    expect(highest.rect.x + highest.rect.w / 2).toBe(anchor.x);
-    expect(lowest.node).toBe(other);
-    expect(lowest.rect.x + lowest.rect.w).toBeLessThan(highest.rect.x);
-    expect(guides[0].x1 + guides[0].x2).toBe(anchor.x * 2);
-    expect(guides[0].x1).toBeLessThan(lowest.rect.x);
+    const layout = layoutTree(nodes, edges, anchor);
+    const { placements } = layout;
+    const rects = Object.fromEntries(placements.map(({ node, rect }) => [node.id, rect]));
+    const { left, right, short, wide, tip1, tip2, isolated, isolatedTip } = rects;
+    expect(placements[0].node).toBe(root);
+    expect(rects.root).toMatchObject({ w: 90, h: 34, y: anchor.y });
+    expect(left.h).toBe(100);
+    expect(wide.w).toBe(360);
+    expect(center(left)).toBeCloseTo((short.x + rightEdge(wide)) / 2);
+    expect(center(right)).toBeCloseTo((tip1.x + rightEdge(tip2)) / 2);
+    expect(center(rects.root)).toBeCloseTo((short.x + rightEdge(tip2)) / 2);
+    expect(center(isolated)).toBeCloseTo(center(isolatedTip));
+    expect((short.x + rightEdge(isolatedTip)) / 2).toBeCloseTo(anchor.x);
+
+    const leafGap = wide.x - rightEdge(short);
+    const branchGap = tip1.x - rightEdge(wide);
+    const rootGap = isolatedTip.x - rightEdge(tip2);
+    expect(leafGap).toBeGreaterThan(36);
+    expect(branchGap).toBeGreaterThan(leafGap);
+    expect(rootGap).toBeGreaterThan(branchGap);
+    expect(rootGap).toBeLessThan(200);
+    expect(short.y - (left.y + left.h)).toBeGreaterThan(36);
+    expect(layoutTree(nodes, [...edges].reverse(), anchor)).toEqual(layout);
+    expect(Object.keys(layout)).toEqual(['placements']);
   });
 
-  it('preserves degree ranking and tie order by center distance across a wide five-member row', () => {
-    const members = [
-      genericNode('lowest', 32),
-      genericNode('middle', 400),
-      genericNode('firstTie', 16, 120),
-      genericNode('highest', 24),
-      genericNode('secondTie', 16),
-    ];
-    const children = ['a', 'b', 'c'].map((id) => genericNode(id, 64));
+  it('puts the busiest sibling near the middle and gives fan-out more clearance', () => {
+    const ids = ['root', 'left', 'right', 'busy', 'a', 'b', 'c'];
+    const nodes = ids.map((id) => genericNode(id, 64));
     const edges = [
-      ...children.map(({ id }) => ({ from: 'highest', to: id })),
-      { from: 'middle', to: 'a' },
-      { from: 'middle', to: 'b' },
-      { from: 'firstTie', to: 'a' },
-      { from: 'secondTie', to: 'c' },
+      ...['left', 'right', 'busy'].map((to) => ({ from: 'root', to })),
+      ...['a', 'b', 'c'].map((to) => ({ from: 'busy', to })),
     ];
     const anchor = { x: 73, y: 114 };
-    const { placements, guides } = layoutTree([...members, ...children], edges, anchor);
-    const root = placements.filter(({ rect }) => rect.y === anchor.y);
-    expect(root.map(({ node }) => node.id)).toEqual(['highest', 'middle', 'firstTie', 'secondTie', 'lowest']);
-    const distances = root.map(({ rect }) => Math.abs(rect.x + rect.w / 2 - anchor.x));
-    expect(distances[0]).toBe(0);
-    expect(distances[2]).toBeGreaterThan(distances[1]);
-    expect(distances[4]).toBeGreaterThan(distances[3]);
-    expect(distances).toEqual([...distances].sort((a, b) => a - b));
-    const leftToRight = root.map(({ rect }) => rect).sort((a, b) => a.x - b.x);
-    for (let i = 1; i < leftToRight.length; i++) {
-      expect(leftToRight[i].x).toBeGreaterThan(leftToRight[i - 1].x + leftToRight[i - 1].w);
-    }
-    expect(guides[0].y).toBeGreaterThan(anchor.y + 120);
-    expect(guides[0].y).toBeLessThan(placements.find(({ node }) => node.id === 'a')!.rect.y);
+    const { placements } = layoutTree(nodes, edges, anchor);
+    const { root, left, right, busy, a } = Object.fromEntries(placements.map(({ node, rect }) => [node.id, rect]));
+    expect(center(busy)).toBeCloseTo(center(root));
+    expect(center(left)).toBeLessThan(center(busy));
+    expect(center(right)).toBeGreaterThan(center(busy));
+
+    const chain = layoutTree(nodes.slice(0, 2), [edges[0]], anchor).placements;
+    const chainStep = chain[1].rect.y - chain[0].rect.y;
+    expect(busy.y - root.y).toBeGreaterThan(chainStep);
+    expect(a.y - busy.y).toBeGreaterThan(chainStep);
+  });
+
+  it('draws a shared target once and pulls it toward its other parent within its family', () => {
+    const nodes = [
+      genericNode('root', 40), genericNode('left', 60), genericNode('right', 1500),
+      genericNode('shared', 60), genericNode('sibling', 60),
+    ];
+    const edges = [
+      { from: 'root', to: 'left' }, { from: 'root', to: 'right' },
+      { from: 'left', to: 'shared' }, { from: 'left', to: 'sibling' },
+    ];
+    const anchor = { x: 0, y: 0 };
+    const unshared = Object.fromEntries(layoutTree(nodes, edges, anchor).placements.map(({ node, rect }) => [node.id, rect]));
+    const dagEdges = [...edges, { from: 'right', to: 'shared' }];
+    const dag = layoutTree(nodes, dagEdges, anchor);
+    const rects = Object.fromEntries(dag.placements.map(({ node, rect }) => [node.id, rect]));
+    expect(dag.placements).toHaveLength(nodes.length);
+    expect(dag).toEqual(layoutTree(nodes, [...dagEdges].reverse(), anchor));
+    expect(center(unshared.shared)).toBeLessThan(center(unshared.sibling));
+    expect(center(rects.shared)).toBeGreaterThan(center(rects.sibling));
+    expect(center(rects.right) - center(rects.shared)).toBeLessThan(center(unshared.right) - center(unshared.shared));
+    expect(rightEdge(rects.shared)).toBeLessThan(rects.right.x);
+    expect(center(rects.left)).toBeCloseTo((rects.sibling.x + rightEdge(rects.shared)) / 2);
   });
 
   it('uses the deepest parent, preserves isolated roots, and ignores arrows outside the tree', () => {
@@ -119,14 +157,15 @@ describe('generic tree layout', () => {
 
     const bounds = boxBounds(board);
     bounds.set('c', { ...bounds.get('c')!, h: 150 });
-    const { positions, guides } = layoutTrees(board, bounds);
+    const layout = layoutTrees(board, bounds);
+    const { positions } = layout;
     expect(positions.has('outside')).toBe(false);
-    expect(guides.map(({ row }) => row)).toEqual([0, 1, 2, 3]);
-    expect(new Set(guides.map(({ x1, x2 }) => x1 + x2))).toEqual(new Set([200]));
+    expect(Object.keys(layout)).toEqual(['positions']);
     expect(positions.get('a')!.y).toBe(positions.get('isolated')!.y);
     expect(positions.get('b')!.y).toBe(positions.get('c')!.y);
     expect(positions.get('e')!.y).toBeGreaterThan(positions.get('c')!.y + 150);
     expect(positions.get('d')!.y).toBeGreaterThan(positions.get('e')!.y);
+    expect(center(positions.get('d')!)).toBe(center(positions.get('e')!));
     const fewerEdges = removeEntity(board, 'ed');
     expect(layoutTrees(fewerEdges, bounds).positions.get('d')!.y).toBe(positions.get('e')!.y);
   });
@@ -139,7 +178,33 @@ describe('generic tree layout', () => {
     board.trees = { diagram: branch(ids) };
     validateBoard(board);
     expect(canConnect(board, ids.at(-1)!, ids[0])).toBe(false);
-    expect(layoutTrees(board, boxBounds(board)).guides.at(-1)?.row).toBe(ids.length - 1);
+    const { positions } = layoutTrees(board, boxBounds(board));
+    expect(positions.size).toBe(ids.length);
+    expect(new Set(Array.from(positions.values(), center))).toEqual(new Set([100]));
+    const first = positions.get(ids[0])!;
+    const step = positions.get(ids[1])!.y - first.y;
+    expect(positions.get(ids.at(-1)!)!.y).toBe(first.y + step * (ids.length - 1));
+  });
+
+  it('keeps width linear when one side branches repeatedly', () => {
+    const count = 500;
+    const nodes = [genericNode('root', 40)];
+    const edges: Arrow[] = [];
+    for (let i = 0; i < count; i++) {
+      const from = i === 0 ? 'root' : `stem${i - 1}`;
+      nodes.push(genericNode(`stem${i}`, 40), genericNode(`leaf${i}`, 40));
+      edges.push({ from, to: `stem${i}` }, { from, to: `leaf${i}` });
+    }
+    const { placements } = layoutTree(nodes, edges, { x: 0, y: 0 });
+    const right = Math.max(...placements.map(({ rect }) => rightEdge(rect)));
+    const left = Math.min(...placements.map(({ rect }) => rect.x));
+    expect(right - left).toBeLessThan(150 * (count + 1));
+  });
+
+  it('rejects a cycle in a direct generic layout call', () => {
+    const nodes = [genericNode('a', 40), genericNode('b', 40)];
+    expect(() => layoutTree(nodes, [{ from: 'a', to: 'b' }, { from: 'b', to: 'a' }], { x: 0, y: 0 }))
+      .toThrow(/cannot form a cycle/);
   });
 });
 

@@ -95,7 +95,7 @@ Check that the result has three boxes and two edges. `supports` still points fro
 
 A tree in `trees` records an ordered list of drawable IDs, its world-space center `x`, and the top of its first row `y`. A drawable may belong to one tree. Arrows are separate records. Internal arrows point from parent to child and must form an acyclic graph. Cross-tree and standalone arrows keep their ordinary bindings.
 
-- Add or remove an internal arrow in the document to reflow its tree on the open canvas. A node occupies the row below its deepest parent. Rows place the most highly connected parents nearest the group's horizontal center.
+- Add or remove an internal arrow in the document to reflow its tree on the open canvas. A node occupies the row below its deepest parent. Each family reserves the width its descendants need. Parents center over their branches; a shared child uses one deepest parent for horizontal placement and keeps every incoming arrow.
 - Move a whole tree in a raw JSON edit by changing its anchor. Members' stored x/y coordinates are useful fallback positions; the editor derives exact positions from this anchor, arrows and measured extents. A UI edit materializes current positions in the next committed snapshot.
 - To detach a node in a raw edit, remove its ID from the membership list and preserve its last displayed position. Remove an empty group. Never place an arrow ID in the member list. Older 1.3 and earlier editors can open ordinary files without a trees section; use 1.4 or newer for grouped boards.
-- The Codex sidebar can use `group-tree` and `ungroup-node` alongside the existing box and arrow operations. See [the branching fixture](../examples/research-tree.whiteboard).
+- The Codex sidebar can use `group-tree` and `ungroup-node` alongside the existing box and arrow operations. See [the branching fixture](../examples/field-study.whiteboard).

@@ -159,7 +159,7 @@ export function WorkspaceSettings({ onDismiss, connection }: WorkspaceSettingsPr
             <h2 id={shortcutsTitle}>Shortcuts</h2>
             <dl className="wb-settings-shortcuts">
               {shortcutActions.map((action) => {
-                const name = action === 'chat' ? 'Codex Sidebar' : shortcutNames[action];
+                const name = action === 'chat' ? 'Chat Sidebar' : shortcutNames[action];
                 const value = shortcuts?.[action];
                 const active = recording?.action === action;
                 const key = value ? formatWorkspaceShortcut(value, isMac) : '';

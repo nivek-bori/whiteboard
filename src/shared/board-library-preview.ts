@@ -14,7 +14,7 @@ export function makeBoardMiniature(board: Board): BoardMiniature {
   let right = -Infinity;
   let bottom = -Infinity;
   const boxes: PreviewBox[] = [];
-  const { bounds, guides } = estimateBoardLayout(board);
+  const { bounds } = estimateBoardLayout(board);
   const sampleCount = Math.min(ordered.length, 80);
   const sampleInterval = (ordered.length - 1) / Math.max(1, sampleCount - 1);
 
@@ -65,10 +65,5 @@ export function makeBoardMiniature(board: Board): BoardMiniature {
     if (arrow) arrows.push({ id, ...arrow });
   }
 
-  const lines = guides.length ? guides.slice(0, 120).map(guide => ({
-    x1: (guide.x1 - left) * scale + offsetX,
-    x2: (guide.x2 - left) * scale + offsetX,
-    y: (guide.y - top) * scale + offsetY,
-  })) : undefined;
-  return { boxes: positioned, arrows, ...(lines && { lines }) };
+  return { boxes: positioned, arrows };
 }

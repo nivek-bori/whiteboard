@@ -33,6 +33,25 @@ describe('board miniature', () => {
     expect(arrows).toEqual([]);
   });
 
+  it('shows grouped branches and their arrows without rank lines', () => {
+    const board = emptyBoard();
+    board.boxes.root = { x: 0, y: 0, text: 'Root' };
+    board.boxes.left = { x: 0, y: 0, text: 'A wider child' };
+    board.boxes.right = { x: 0, y: 0, text: 'Other child' };
+    board.trees = { branch: { x: 0, y: 0, members: ['root', 'left', 'right'] } };
+    board.arrows.first = { from: 'root', to: 'left' };
+    board.arrows.second = { from: 'root', to: 'right' };
+
+    const miniature = makeBoardMiniature(board);
+    expect(Object.keys(miniature)).toEqual(['boxes', 'arrows']);
+    const { root, left, right } = Object.fromEntries(miniature.boxes.map((box) => [box.id, box]));
+    expect(root.y + root.h).toBeLessThan(left.y);
+    expect(left.y).toBeCloseTo(right.y);
+    expect(left.x + left.w).toBeLessThan(right.x);
+    expect(root.x + root.w / 2).toBeCloseTo((left.x + right.x + right.w) / 2);
+    expect(miniature.arrows.map(({ id }) => id)).toEqual(['first', 'second']);
+  });
+
   it('returns no fabricated shapes for a blank board and bounds dense previews', () => {
     const board = emptyBoard();
     expect(makeBoardMiniature(board)).toEqual({ boxes: [], arrows: [] });

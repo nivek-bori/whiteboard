@@ -37,10 +37,12 @@ function readShortcuts(userData: string): WorkspaceShortcuts {
       if (typeof value !== 'string') return defaults;
       candidate[action] = value;
     }
-    const missingClipboard = clipboardActions.filter((action) => !Object.hasOwn(stored, action));
-    for (const action of missingClipboard) {
+    // Only these defaults were introduced after the original workspace bindings.
+    const addedActions = [...clipboardActions, 'tree'] as const;
+    const missingActions = addedActions.filter((action) => !Object.hasOwn(stored, action));
+    for (const action of missingActions) {
       if (validateShortcut(action, candidate[action], candidate, isMac).ok) continue;
-      // Preserve older bindings when they already use a newly added clipboard default.
+      // Preserve older bindings when they already use a newly added shortcut default.
       const fallbackKeys = [defaultShortcuts[action].slice(-1), ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
       const fallback = fallbackKeys.map((key) => `CommandOrControl+Alt+Shift+${key}`)
         .find((value) => validateShortcut(action, value, candidate, isMac).ok);
@@ -49,7 +51,7 @@ function readShortcuts(userData: string): WorkspaceShortcuts {
     if (!shortcutActions.every((action) => validateShortcut(action, candidate[action], candidate, isMac).ok)) {
       return defaults;
     }
-    if (missingClipboard.length) {
+    if (missingActions.length) {
       try { writeShortcuts(userData, candidate); } catch { /* Use the migrated bindings for this session. */ }
     }
     return candidate;
@@ -167,6 +169,12 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
         else if (nativeEdit) toggle('native-edit', nativeEdit);
       });
     },
+    treeItem: (): MenuItemConstructorOptions => ({
+      id: 'tree-toggle',
+      label: shortcutNames.tree,
+      accelerator: shortcuts.tree,
+      click: () => toggle('tree'),
+    }),
     clipboardItems: (): MenuItemConstructorOptions[] => clipboardActions.map((action) => ({
       id: action,
       label: shortcutNames[action],

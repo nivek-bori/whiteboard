@@ -13,12 +13,12 @@ async function openFixture(desk: Desktop) {
   await desk.open(file);
   await expect(desk.arrows).toHaveCount(1);
   await configureFixtureCodex(desk);
-  await desk.page.getByRole('button',{name:'Show Codex Sidebar'}).click();
+  await desk.page.getByRole('button',{name:'Show Chat Sidebar'}).click();
   return file;
 }
 
 async function ask(desk: Desktop, message: string) {
-  await desk.page.getByRole('textbox',{name:'Message Codex'}).fill(message);
+  await desk.page.getByRole('textbox',{name:'Message'}).fill(message);
   await desk.page.getByRole('button',{name:'Send',exact:true}).click();
 }
 
@@ -47,10 +47,10 @@ test('external replacement invalidates an in-flight Codex edit',async({desk})=>{
   const raw=JSON.stringify(current,null,4)+'\n';
   await replaceFile(file,raw);await expect(desk.box('Externally revised')).toBeVisible();
   await expect(desk.page.getByRole('button',{name:'Stop'})).toHaveCount(0);
-  await expect(desk.page.getByRole('log',{name:'Codex messages'})).toContainText(/board changed/i);
+  await expect(desk.page.getByRole('log',{name:'Chat messages'})).toContainText(/board changed/i);
   expect(await readFile(file,'utf8')).toBe(raw);
   await expect(desk.boxes).toHaveCount(2);
-  await expect(desk.page.getByRole('textbox',{name:'Message Codex'})).toHaveValue(delayedRequest);
+  await expect(desk.page.getByRole('textbox',{name:'Message'})).toHaveValue(delayedRequest);
 });
 
 test('Settings hosts both sections; zoom keys preserve draft, center, and plain percentage',async({desk},info)=>{

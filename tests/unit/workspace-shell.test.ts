@@ -18,6 +18,7 @@ const customShortcuts: WorkspaceShortcuts = {
   new: 'CommandOrControl+Shift+L',
   switcher: 'Alt+Shift+K',
   chat: 'CommandOrControl+Shift+G',
+  tree: 'CommandOrControl+Shift+T',
   'zoom-in': 'CommandOrControl+Alt+Plus',
   'zoom-out': 'CommandOrControl+Alt+-',
   copy: 'CommandOrControl+Alt+C',
@@ -154,15 +155,20 @@ describe('workspace shell IPC and menu', () => {
     }
     const menu = setup();
     expect(invoke(channels.getShortcuts)).toEqual(defaultShortcuts);
-    const items = [menu.newItem(newBoard), menu.switcherItem(), ...menu.viewItems(), ...menu.clipboardItems(), menu.settingsItem()];
-    expect(items.map(({ accelerator }) => accelerator)).toEqual([...Object.values(defaultShortcuts), settingsShortcut]);
+    const items = [menu.newItem(newBoard), menu.switcherItem(), ...menu.viewItems(), ...menu.clipboardItems(), menu.treeItem(), menu.settingsItem()];
+    expect(items.map(({ accelerator }) => accelerator)).toEqual([
+      defaultShortcuts.new, defaultShortcuts.switcher, defaultShortcuts.chat,
+      defaultShortcuts['zoom-in'], defaultShortcuts['zoom-out'], defaultShortcuts.copy,
+      defaultShortcuts['plain-copy'], defaultShortcuts.cut, defaultShortcuts.paste,
+      defaultShortcuts.tree, settingsShortcut,
+    ]);
     for (const item of items) Reflect.apply(item.click!, undefined, []);
     expect(newBoard).toHaveBeenCalledTimes(1);
     expect(webContents.send.mock.calls).toEqual(
       [
         [channels.toggle, 'switcher'], [channels.toggle, 'chat'], [channels.toggle, 'zoom-in'],
         [channels.toggle, 'zoom-out'], [channels.toggle, 'copy', 'copy'], [channels.toggle, 'plain-copy'],
-        [channels.toggle, 'cut', 'cut'], [channels.toggle, 'paste', 'paste'], [channels.toggle, 'settings'],
+        [channels.toggle, 'cut', 'cut'], [channels.toggle, 'paste', 'paste'], [channels.toggle, 'tree'], [channels.toggle, 'settings'],
       ],
     );
   });
@@ -175,6 +181,7 @@ describe('workspace shell IPC and menu', () => {
     expect(refreshMenu).toHaveBeenCalledTimes(shortcutActions.length);
     expect(menu.newItem(newBoard).accelerator).toBe(customShortcuts.new);
     expect(menu.switcherItem().accelerator).toBe(customShortcuts.switcher);
+    expect(menu.treeItem().accelerator).toBe(customShortcuts.tree);
     expect(menu.viewItems().map(({ accelerator }) => accelerator)).toEqual([
       customShortcuts.chat, customShortcuts['zoom-in'], customShortcuts['zoom-out'],
     ]);
@@ -233,6 +240,18 @@ describe('workspace shell IPC and menu', () => {
     expect(menu.viewItems()[0].accelerator).toBe(customShortcuts.chat);
     expect(invoke(channels.getShortcuts)).toEqual({ ...defaultShortcuts, chat: customShortcuts.chat });
     expect(readSettings()).toEqual({ shortcuts: { ...defaultShortcuts, chat: customShortcuts.chat } });
+  });
+
+  it('keeps an existing assignment to Command-T when upgrading a 1.4 profile', () => {
+    const {tree: _newAction, ...old} = defaultShortcuts;
+    writeFileSync(join(profile, 'workspace-shell.json'), JSON.stringify({shortcuts:{...old,chat:defaultShortcuts.tree}}));
+    const menu = setup();
+    expect(menu.viewItems()[0].accelerator).toBe(defaultShortcuts.tree);
+    expect(menu.treeItem().accelerator).not.toBe(defaultShortcuts.tree);
+    const migrated = invoke(channels.getShortcuts) as WorkspaceShortcuts;
+    expect(migrated.chat).toBe(defaultShortcuts.tree);
+    expect(validateShortcut('tree',migrated.tree,migrated,isMac).ok).toBe(true);
+    expect(readSettings()).toEqual({shortcuts:migrated});
   });
 
   it('retains old bindings when a new clipboard default is already used', () => {

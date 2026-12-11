@@ -8,6 +8,7 @@ import type { PositionedBox } from './layout';
 export type VisibleArrow = { id: string; geometry: NonNullable<ReturnType<typeof clipArrow>> };
 
 const ARROW_HIT_RADIUS = 6;
+export const ARROW_STROKE_WIDTH = 3.5;
 
 export const initialCamera: Camera = { x: 0, y: 0, scale: 1 };
 

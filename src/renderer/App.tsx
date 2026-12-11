@@ -44,6 +44,12 @@ export default function App() {
       }
       return;
     }
+    if (target === 'tree') {
+      const focus = document.activeElement;
+      if (!overlayOpen && !(focus instanceof HTMLElement && (focus.isContentEditable ||
+          focus.closest('textarea, input, select, [data-workspace-controls]')))) canvas.current?.toggleTree();
+      return;
+    }
     if (target === 'zoom-in' || target === 'zoom-out') {
       if (!overlayOpen) canvas.current?.zoomStep(target === 'zoom-in' ? 'in' : 'out');
       return;
@@ -187,7 +193,7 @@ export default function App() {
         {state && (
           <div className="workspace-chat-host" data-workspace-controls hidden={!chatOpen}>
             <CodexSidebar key={state.token} token={state.token} visible={chatOpen && !overlayOpen}
-              onClose={closeChat} onSettings={() => toggleSurface('settings')} connection={connection} />
+              onClose={closeChat} connection={connection} />
           </div>
         )}
       </div>

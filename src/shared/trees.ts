@@ -12,78 +12,170 @@ export class TreeNode<T> {
   ) {}
 }
 
-type RowGuide = { row: number; x1: number; x2: number; y: number };
+const SIBLING_GAP = 56;
+const BRANCH_GAP = 96;
+const ROOT_GAP = 144;
+const ROW_GAP = 64;
+const FAN_OUT_GAP = 8;
+const MAX_FAN_OUT_GAP = 56;
 
-const COLUMN_GAP = 36;
-const ROW_GAP = 36;
-const GUIDE_OVERHANG = 12;
-const GUIDE_OFFSET = 8;
+interface LayoutBranch<T> {
+  node: TreeNode<T>;
+  degree: number;
+  parents: LayoutBranch<T>[];
+  primaryParent?: LayoutBranch<T>;
+  children: LayoutBranch<T>[];
+  childSpan: number;
+  width: number;
+  offset: number;
+  center: number;
+}
+
+function siblingGap<T>(left: LayoutBranch<T>, right: LayoutBranch<T>) {
+  return left.children.length || right.children.length ? BRANCH_GAP : SIBLING_GAP;
+}
+
+/** Build outward from the busiest sibling, filling the shorter side first. */
+function centerBusyBranches<T>(siblings: LayoutBranch<T>[]) {
+  if (siblings.length < 3 || siblings.every(({ degree }) => degree === siblings[0].degree)) return;
+  const [center, ...ranked] = [...siblings].sort((a, b) => b.degree - a.degree);
+  const left: LayoutBranch<T>[] = [];
+  const right: LayoutBranch<T>[] = [];
+  let leftWidth = 0;
+  let rightWidth = 0;
+  for (const branch of ranked) {
+    if (leftWidth <= rightWidth) {
+      leftWidth += siblingGap(left.at(-1) ?? center, branch) + branch.width;
+      left.push(branch);
+    } else {
+      rightWidth += siblingGap(right.at(-1) ?? center, branch) + branch.width;
+      right.push(branch);
+    }
+  }
+
+  let index = 0;
+  for (let i = left.length - 1; i >= 0; i--) siblings[index++] = left[i];
+  siblings[index++] = center;
+  for (const branch of right) siblings[index++] = branch;
+}
+
+function measureFamily<T>(family: LayoutBranch<T>[], roots: boolean): number {
+  let width = 0;
+  for (const [index, branch] of family.entries()) {
+    if (index > 0) width += roots ? ROOT_GAP : siblingGap(family[index - 1], branch);
+    branch.offset = width + branch.width / 2;
+    width += branch.width;
+  }
+  return width;
+}
+
+function positionBranches<T>(branches: LayoutBranch<T>[], roots: LayoutBranch<T>[], orderByDegree: boolean) {
+  // Each branch gets the greater of its own width and its packed children's full span.
+  // Reverse topological order computes that span once, even on deep chains.
+  for (let i = branches.length - 1; i >= 0; i--) {
+    const branch = branches[i];
+    if (orderByDegree) centerBusyBranches(branch.children);
+    branch.childSpan = measureFamily(branch.children, false);
+    branch.width = Math.max(branch.node.bounds.w, branch.childSpan);
+  }
+  const forestWidth = measureFamily(roots, true);
+  for (const root of roots) root.center = root.offset - forestWidth / 2;
+  for (const parent of branches) {
+    const left = parent.center - parent.childSpan / 2;
+    for (const child of parent.children) child.center = left + child.offset;
+  }
+}
+
+/** Let shared edges pull their endpoints toward one another within each sibling family. */
+function orderSharedBranches<T>(branches: LayoutBranch<T>[]): boolean {
+  const neighbors = new Map<LayoutBranch<T>, { sum: number; count: number }>();
+  function include(branch: LayoutBranch<T>, neighbor: LayoutBranch<T>) {
+    const entry = neighbors.get(branch) ?? { sum: branch.center, count: 1 };
+    entry.sum += neighbor.center;
+    entry.count++;
+    neighbors.set(branch, entry);
+  }
+  for (const branch of branches) {
+    for (const parent of branch.parents) {
+      if (parent === branch.primaryParent) continue;
+      include(branch, parent);
+      include(parent, branch);
+    }
+  }
+  if (neighbors.size === 0) return false;
+
+  function barycenter(branch: LayoutBranch<T>) {
+    const entry = neighbors.get(branch);
+    return entry ? entry.sum / entry.count : branch.center;
+  }
+  let reordered = false;
+  for (const { children } of branches) {
+    if (children.length < 2 || !children.some((child) => neighbors.has(child))) continue;
+    children.sort((a, b) => barycenter(a) - barycenter(b));
+    reordered = true;
+  }
+  return reordered;
+}
 
 export function layoutTree<T>(
   nodes: readonly TreeNode<T>[],
   edges: readonly Arrow[],
   anchor: Point,
-): { placements: { node: TreeNode<T>; rect: Rect }[]; guides: RowGuide[] } {
+): { placements: { node: TreeNode<T>; rect: Rect }[] } {
   const placements: { node: TreeNode<T>; rect: Rect }[] = [];
-  const guides: RowGuide[] = [];
-  if (nodes.length === 0) return { placements, guides };
+  if (nodes.length === 0) return { placements };
 
   const children = treeChildren(nodes.map(({ id }) => id), edges);
   const depths = treeDepths(children);
   if (depths.size !== nodes.length) throw new Error('Arrows within a tree cannot form a cycle.');
 
-  const rows: TreeNode<T>[][] = [];
-  for (const node of nodes) (rows[depths.get(node.id)!] ??= []).push(node);
-
-  let treeRadius = 0;
-  let y = anchor.y;
-  for (const [row, members] of rows.entries()) {
-    // Stable sort keeps the declared member order when child counts match.
-    members.sort((a, b) => children.get(b.id)!.size - children.get(a.id)!.size);
-    const [center, ...remaining] = members;
-    const { w: centerWidth, h: centerHeight } = center.bounds;
-    placements.push({ node: center, rect: { x: anchor.x - centerWidth / 2, y, w: centerWidth, h: centerHeight } });
-    let leftExtent = centerWidth / 2;
-    let rightExtent = centerWidth / 2;
-    let rankRadius = 0;
-    let previousDegree = children.get(center.id)!.size;
-    let height = centerHeight;
-    for (const node of remaining) {
-      const { w, h } = node.bounds;
-      const onLeft = leftExtent <= rightExtent;
-      const sideExtent = onLeft ? leftExtent : rightExtent;
-      // A wide, higher-ranked member can set a larger radius than the opposite side needs for clearance.
-      const degree = children.get(node.id)!.size;
-      const rankGap = degree < previousDegree ? 8 : 0;
-      rankRadius = Math.max(rankRadius + rankGap, sideExtent + COLUMN_GAP + w / 2);
-      previousDegree = degree;
-      const extent = rankRadius + w / 2;
-      if (onLeft) leftExtent = extent;
-      else rightExtent = extent;
-      const x = anchor.x + (onLeft ? -rankRadius : rankRadius) - w / 2;
-      placements.push({ node, rect: { x, y, w, h } });
-      height = Math.max(height, h);
+  const byId = new Map<string, LayoutBranch<T>>();
+  for (const node of nodes) {
+    byId.set(node.id, {
+      node, degree: children.get(node.id)!.size, parents: [], children: [],
+      childSpan: 0, width: 0, offset: 0, center: 0,
+    });
+  }
+  for (const [id, parent] of byId) {
+    for (const child of children.get(id)!) byId.get(child)!.parents.push(parent);
+  }
+  const rows: LayoutBranch<T>[][] = [];
+  for (const [id, branch] of byId) {
+    const depth = depths.get(id)!;
+    (rows[depth] ??= []).push(branch);
+    // At least one parent is on the preceding rank. Use member order to break ties.
+    const primary = branch.parents.find(({ node }) => depths.get(node.id) === depth - 1);
+    if (primary) {
+      branch.primaryParent = primary;
+      primary.children.push(branch);
     }
-    treeRadius = Math.max(treeRadius, leftExtent, rightExtent);
-    guides.push({ row, x1: 0, x2: 0, y: y + height + GUIDE_OFFSET });
-    y += height + ROW_GAP;
   }
+  const branches = Array.from(depths.keys(), (id) => byId.get(id)!);
+  positionBranches(branches, rows[0], true);
+  if (orderSharedBranches(branches)) positionBranches(branches, rows[0], false);
 
-  for (const guide of guides) {
-    guide.x1 = anchor.x - treeRadius - GUIDE_OVERHANG;
-    guide.x2 = anchor.x + treeRadius + GUIDE_OVERHANG;
+  let y = anchor.y;
+  for (const members of rows) {
+    let height = 0;
+    let fanOut = 0;
+    for (const { node, center, degree } of members) {
+      const { w, h } = node.bounds;
+      placements.push({ node, rect: { x: anchor.x + center - w / 2, y, w, h } });
+      height = Math.max(height, h);
+      fanOut = Math.max(fanOut, degree);
+    }
+    y += height + ROW_GAP + Math.min(MAX_FAN_OUT_GAP, Math.max(0, fanOut - 1) * FAN_OUT_GAP);
   }
-  return { placements, guides };
+  return { placements };
 }
 
 /** Returns effective bounds for grouped members, as overrides for the measured bounds. */
 export function layoutTrees(
   board: Board,
   bounds: ReadonlyMap<string, Rect>,
-): { positions: Map<string, Rect>; guides: (RowGuide & { treeId: string })[] } {
+): { positions: Map<string, Rect> } {
   const positions = new Map<string, Rect>();
-  const guides: (RowGuide & { treeId: string })[] = [];
-  if (!board.trees) return { positions, guides };
+  if (!board.trees) return { positions };
 
   const edges = internalTreeEdges(board, treeMembership(board));
   for (const treeId of Object.keys(board.trees).sort()) {
@@ -95,11 +187,10 @@ export function layoutTrees(
     }
     // A partial measurement would reorder or overlap members while the caller measures them.
     if (nodes.length !== tree.members.length) continue;
-    const layout = layoutTree(nodes, edges.get(treeId) ?? [], tree);
-    for (const { node, rect } of layout.placements) positions.set(node.id, rect);
-    for (const guide of layout.guides) guides.push({ treeId, ...guide });
+    const { placements } = layoutTree(nodes, edges.get(treeId) ?? [], tree);
+    for (const { node, rect } of placements) positions.set(node.id, rect);
   }
-  return { positions, guides };
+  return { positions };
 }
 
 /** Checks the tree-specific cycle rule. General arrow rules are checked in canConnect. */

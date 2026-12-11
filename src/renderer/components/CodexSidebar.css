@@ -17,39 +17,6 @@
   display: none;
 }
 
-.codex-sidebar-header {
-  display: flex;
-  align-items: start;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 0 12px 8px;
-  border-bottom: 1px solid var(--wb-panel-border);
-}
-
-.codex-sidebar h2 {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 650;
-}
-
-.codex-sidebar-connection {
-  margin: 2px 0 0;
-  color: var(--codex-muted);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-
-.codex-sidebar-connection.is-connected::before {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-inline-end: 6px;
-  border-radius: 50%;
-  background: var(--wb-selection);
-  vertical-align: 1px;
-  content: '';
-}
-
 .codex-sidebar button {
   box-sizing: border-box;
   min-height: 26px;
@@ -75,21 +42,21 @@
   opacity: var(--wb-disabled-opacity);
 }
 
-.codex-sidebar button.codex-sidebar-open-settings {
-  margin-top: 7px;
+.codex-sidebar button:is(.codex-sidebar-close, .codex-sidebar-send) {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
 }
 
 .codex-sidebar button.codex-sidebar-close {
-  display: grid;
-  place-content: center;
-  flex: 0 0 26px;
-  height: 26px;
-  padding: 0;
+  flex: none;
+  align-self: flex-end;
+  margin-inline-end: 12px;
   border-color: transparent;
   background: transparent;
   color: var(--codex-muted);
-  font-size: 20px;
-  line-height: 1;
 }
 
 .codex-sidebar :is(button, textarea, [tabindex]):focus-visible {
@@ -138,26 +105,25 @@
   color: var(--wb-warning-ink);
 }
 
-.codex-sidebar-message strong {
-  font-size: 12px;
-  font-weight: 650;
-}
-
 .codex-sidebar-message p {
-  margin: 3px 0 0;
+  margin: 0;
   white-space: pre-wrap;
 }
 
-.codex-sidebar-waiting {
-  min-height: 0;
-  margin: 0;
-  padding: 0 12px;
+.codex-sidebar-status {
+  margin: 0 12px;
   color: var(--codex-muted);
   font-size: 12px;
 }
 
-.codex-sidebar-waiting:not(:empty) {
-  padding-block: 6px;
+.codex-sidebar-status:not(:empty) {
+  padding: 6px 8px;
+}
+
+.codex-sidebar-status.is-error {
+  border-radius: 8px;
+  background: var(--wb-warning-surface);
+  color: var(--wb-warning-ink);
 }
 
 .codex-sidebar-composer {
@@ -165,7 +131,6 @@
   gap: 8px;
   margin: 0;
   padding: 10px 12px 12px;
-  border-top: 1px solid var(--wb-panel-border);
 }
 
 .codex-sidebar textarea {
@@ -182,10 +147,6 @@
   font: inherit;
 }
 
-.codex-sidebar textarea::placeholder {
-  color: var(--codex-muted);
-}
-
 .codex-sidebar-composer-footer {
   display: flex;
   justify-content: flex-end;
@@ -195,7 +156,6 @@
   border-color: transparent;
   background: var(--wb-selection);
   color: var(--wb-active-ink);
-  font-weight: 650;
 }
 
 .codex-sidebar button.codex-sidebar-send:enabled:hover {

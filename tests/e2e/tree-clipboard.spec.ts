@@ -56,6 +56,13 @@ async function worldAt(desk:Desktop,x:number,y:number) {
   },{x,y});
 }
 
+async function rankCount(desk: Desktop, ids?: readonly string[]) {
+  return desk.boxes.evaluateAll((elements, wanted) => {
+    const nodes = elements.filter(el => !wanted || wanted.includes(el.getAttribute('data-box-id')!));
+    return new Set(nodes.map(el => Math.round(el.getBoundingClientRect().top * 10))).size;
+  }, ids);
+}
+
 test('Tree groups selected nodes; edges set depths, selection stays individual and one drag moves the group',async({desk},info)=>{
   const {page}=desk;const file=await loadExample(desk);
   const ids=['parent','middle','child'];
@@ -63,11 +70,11 @@ test('Tree groups selected nodes; edges set depths, selection stays individual a
   const menu=await menuOn(desk,'middle');
   await expect(menu.getByRole('menuitem',{name:'Tree',exact:true})).toBeEnabled();
   await menu.getByRole('menuitem',{name:'Tree',exact:true}).click();
-  const guides=page.locator('[data-tree-guide]');
-  await expect(guides).toHaveCount(1);
+  await expect(page.locator('[data-tree-guide], .wb-tree-guide')).toHaveCount(0);
+  await expect.poll(()=>rankCount(desk,ids)).toBe(1);
   await desk.tool('a');
-  await link(desk,'parent','middle');await expect(guides).toHaveCount(2);
-  await link(desk,'middle','child');await expect(guides).toHaveCount(3);
+  await link(desk,'parent','middle');await expect.poll(()=>rankCount(desk,ids)).toBe(2);
+  await link(desk,'middle','child');await expect.poll(()=>rankCount(desk,ids)).toBe(3);
   await link(desk,'parent','child');await expect(desk.arrows).toHaveCount(3);
   await link(desk,'child','parent');
   await expect(page.getByRole('alert')).toContainText(/cycl|hierarch/i);
@@ -103,15 +110,15 @@ test('Tree groups selected nodes; edges set depths, selection stays individual a
   delete moved.arrows[redundant];
   await writeFile(file,JSON.stringify(moved));
   await expect(desk.arrows).toHaveCount(2);
-  await expect(guides).toHaveCount(3);
+  await expect.poll(()=>rankCount(desk,ids)).toBe(3);
   await page.mouse.click(mid.x,mid.y); await desk.tool('Backspace');
-  await expect(guides).toHaveCount(2);
-  await desk.tool('Meta+z');await expect(guides).toHaveCount(3);
+  await expect.poll(()=>rankCount(desk,ids)).toBe(2);
+  await desk.tool('Meta+z');await expect.poll(()=>rankCount(desk,ids)).toBe(3);
   await middle.click();const detach=await menuOn(desk,'middle');await detach.getByRole('menuitem',{name:'Untree',exact:true}).click();
   await expect.poll(async()=>Object.values((await disk(file)).trees??{})[0]?.members.includes('middle')).toBe(false);
   await desk.menu('New');await expect(desk.boxes).toHaveCount(0);
   await desk.open(file);await expect(desk.boxes).toHaveCount(4);
-  await expect(guides).toHaveCount(1);
+  await expect.poll(()=>rankCount(desk,['child','parent'])).toBe(1);
 });
 
 test('right-click and configured keys share structured, plain, cut and cursor-paste behavior',async({desk},info)=>{
@@ -146,17 +153,18 @@ test('right-click and configured keys share structured, plain, cut and cursor-pa
   }
 });
 
-test('multi-parent levels, degree-centered rows and a full tree copied across boards',async({desk},info)=>{
+test('multi-parent levels, line-free branching and a full tree copied across boards',async({desk},info)=>{
   await nativeTestClipboard(desk);
   const {page}=desk, file=path.join(desk.dir,'Research tree.whiteboard');
   await copyFile(path.resolve('examples/research-tree.whiteboard'),file);await desk.open(file);
-  await expect(page.locator('[data-tree-guide]')).toHaveCount(4);
+  await expect.poll(()=>rankCount(desk)).toBe(4);
+  await expect(page.locator('.wb-tree-guide,[data-tree-guide]')).toHaveCount(0);
   const center=(id:string)=>interior(page.locator('[data-box-id="'+id+'"]'),0.5,0.5);
   const [root,model,evidence,prediction,measure,finding]=await Promise.all(
     ['question','model','evidence','prediction','measure','finding'].map(center));
   expect(model.y).toBeCloseTo(evidence.y);expect(prediction.y).toBeCloseTo(evidence.y);
-  expect(evidence.x).toBeCloseTo(root.x);
-  expect(Math.abs(evidence.x-root.x)).toBeLessThan(Math.abs(model.x-root.x));
+  expect(root.x).toBeGreaterThan(Math.min(model.x,evidence.x,prediction.x));
+  expect(root.x).toBeLessThan(Math.max(model.x,evidence.x,prediction.x));
   expect(measure.y).toBeGreaterThan(model.y); expect(finding.y).toBeGreaterThan(measure.y);
   await mkdir(info.outputDir,{recursive:true});
   for(const mode of ['dark','light'] as const) {
@@ -171,7 +179,8 @@ test('multi-parent levels, degree-centered rows and a full tree copied across bo
   await desk.menu('New');await expect(desk.boxes).toHaveCount(0);
   await page.mouse.move(300,220);await nativeKey(desk,'V');
   await expect(desk.boxes).toHaveCount(8);await expect(desk.arrows).toHaveCount(9);
-  await expect(page.locator('[data-tree-guide]')).toHaveCount(4);
+  await expect.poll(()=>rankCount(desk)).toBe(4);
+  await expect(page.locator('.wb-tree-guide,[data-tree-guide]')).toHaveCount(0);
   const pasted=await disk(await desk.save('pasted.whiteboard'));
   expect(Object.keys(pasted.trees!)).toHaveLength(1);
   expect(pasted.trees?.research).toBeUndefined();

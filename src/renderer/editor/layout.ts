@@ -9,8 +9,6 @@ export const MAX_BOX_WIDTH = 16_384;
 export const MAX_TEXT_LENGTH = 32_768;
 
 export type PositionedBox = { id: string; box: Box; rect: Rect };
-type TreeLayout = ReturnType<typeof layoutTrees>;
-export type CanvasLayout = { boxes: PositionedBox[]; guides: TreeLayout['guides'] };
 type Measurement = { text: string; fixedWidth?: number; w: number; h: number };
 export type BoxLayoutCache = Map<string, Measurement>;
 
@@ -50,13 +48,10 @@ export function boxBounds(boxes: readonly PositionedBox[]): ReadonlyMap<string, 
   return new Map(boxes.map(({ id, rect }) => [id, rect]));
 }
 
-export function positionBoxes(board: Board, boxes: PositionedBox[]): CanvasLayout {
-  if (!board.trees) return { boxes, guides: [] };
-  const { positions, guides } = layoutTrees(board, boxBounds(boxes));
-  return {
-    boxes: boxes.map((box) => ({ ...box, rect: positions.get(box.id) ?? box.rect })),
-    guides,
-  };
+export function positionBoxes(board: Board, boxes: PositionedBox[]): PositionedBox[] {
+  if (!board.trees) return boxes;
+  const { positions } = layoutTrees(board, boxBounds(boxes));
+  return boxes.map((box) => ({ ...box, rect: positions.get(box.id) ?? box.rect }));
 }
 
 export function isValidDraftLength(text: string): boolean {

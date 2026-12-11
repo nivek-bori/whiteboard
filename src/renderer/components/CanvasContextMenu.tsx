@@ -80,8 +80,14 @@ export function CanvasContextMenu({ position, selectionCount, hasText, canTree, 
           {label}<span className="wb-context-key" aria-hidden="true">{formatWorkspaceShortcut(keys[action], navigator.platform.startsWith('Mac'))}</span>
         </button>
       ))}
-      {canTree && <button type="button" role="menuitem" tabIndex={-1} onClick={() => onAction('tree')}>Tree</button>}
-      {canUntree && <button type="button" role="menuitem" tabIndex={-1} onClick={() => onAction('untree')}>Untree</button>}
+      {(canTree || canUntree) && (
+        <button type="button" role="menuitem" tabIndex={-1} aria-label={canTree ? 'Tree' : 'Untree'}
+          onClick={() => onAction(canTree ? 'tree' : 'untree')}>
+          {canTree ? 'Tree' : 'Untree'}<span className="wb-context-key" aria-hidden="true">
+            {formatWorkspaceShortcut(keys.tree, navigator.platform.startsWith('Mac'))}
+          </span>
+        </button>
+      )}
     </div>
   );
 }

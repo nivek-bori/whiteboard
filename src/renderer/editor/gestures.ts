@@ -2,7 +2,7 @@ import type { Board, Box } from '../../shared/board';
 import type { Camera, Point, Rect } from '../../shared/geometry';
 import { BOX_COORDINATE_LIMIT, clamp, MAX_BOX_WIDTH, MIN_BOX_WIDTH } from './layout';
 
-export type Tool = 'select' | 'hand' | 'arrow' | 'text';
+export type Tool = 'select' | 'arrow' | 'text';
 export type HandleSide = 'left' | 'right';
 
 export type Draft = {
@@ -23,6 +23,7 @@ export type Gesture = {
 } & (
   | ResizeGesture
   | { kind: 'move'; id: string; ids: readonly string[]; current?: Board }
+  | { kind: 'marquee'; originalSelection: readonly string[]; additive: boolean; rect?: Rect }
   | { kind: 'pan' }
   | { kind: 'text'; current?: Point }
   | { kind: 'arrow'; source: string; cursor?: Point; target?: string }

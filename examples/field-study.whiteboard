@@ -1,0 +1,279 @@
+{
+  "schemaVersion": 1,
+  "boxes": {
+    "study": {
+      "x": 0,
+      "y": 0,
+      "text": "Field study"
+    },
+    "design": {
+      "x": 160,
+      "y": 0,
+      "text": "Study design"
+    },
+    "field": {
+      "x": 320,
+      "y": 0,
+      "text": "Fieldwork"
+    },
+    "analysis": {
+      "x": 480,
+      "y": 0,
+      "text": "Analysis"
+    },
+    "report": {
+      "x": 640,
+      "y": 0,
+      "text": "Reporting"
+    },
+    "question": {
+      "x": 800,
+      "y": 0,
+      "text": "Question"
+    },
+    "sampling": {
+      "x": 0,
+      "y": 100,
+      "text": "Sampling plan"
+    },
+    "collect": {
+      "x": 160,
+      "y": 100,
+      "text": "Collection"
+    },
+    "instruments": {
+      "x": 320,
+      "y": 100,
+      "text": "Instruments"
+    },
+    "quality": {
+      "x": 480,
+      "y": 100,
+      "text": "Quality checks"
+    },
+    "model": {
+      "x": 640,
+      "y": 100,
+      "text": "Model"
+    },
+    "draft": {
+      "x": 800,
+      "y": 100,
+      "text": "Draft"
+    },
+    "figures": {
+      "x": 0,
+      "y": 200,
+      "text": "Figures"
+    },
+    "sites": {
+      "x": 160,
+      "y": 200,
+      "text": "Sites"
+    },
+    "replicates": {
+      "x": 320,
+      "y": 200,
+      "text": "Replicates"
+    },
+    "observations": {
+      "x": 480,
+      "y": 200,
+      "text": "Observations"
+    },
+    "samples": {
+      "x": 640,
+      "y": 200,
+      "text": "Samples"
+    },
+    "calibration": {
+      "x": 800,
+      "y": 200,
+      "text": "Calibration"
+    },
+    "notes": {
+      "x": 0,
+      "y": 300,
+      "text": "Field notes"
+    },
+    "outliers": {
+      "x": 160,
+      "y": 300,
+      "text": "Outlier review"
+    },
+    "fit": {
+      "x": 320,
+      "y": 300,
+      "text": "Fit"
+    },
+    "evaluation": {
+      "x": 480,
+      "y": 300,
+      "text": "Evaluation"
+    },
+    "results": {
+      "x": 640,
+      "y": 300,
+      "text": "Results"
+    },
+    "limits": {
+      "x": 800,
+      "y": 300,
+      "text": "Limitations"
+    },
+    "map": {
+      "x": 0,
+      "y": 400,
+      "text": "Map"
+    },
+    "plot": {
+      "x": 160,
+      "y": 400,
+      "text": "Plot"
+    }
+  },
+  "arrows": {
+    "study_design": {
+      "from": "study",
+      "to": "design"
+    },
+    "study_field": {
+      "from": "study",
+      "to": "field"
+    },
+    "study_analysis": {
+      "from": "study",
+      "to": "analysis"
+    },
+    "study_report": {
+      "from": "study",
+      "to": "report"
+    },
+    "design_question": {
+      "from": "design",
+      "to": "question"
+    },
+    "design_sampling": {
+      "from": "design",
+      "to": "sampling"
+    },
+    "sampling_sites": {
+      "from": "sampling",
+      "to": "sites"
+    },
+    "sampling_replicates": {
+      "from": "sampling",
+      "to": "replicates"
+    },
+    "field_collect": {
+      "from": "field",
+      "to": "collect"
+    },
+    "field_instruments": {
+      "from": "field",
+      "to": "instruments"
+    },
+    "collect_observations": {
+      "from": "collect",
+      "to": "observations"
+    },
+    "collect_samples": {
+      "from": "collect",
+      "to": "samples"
+    },
+    "instruments_calibration": {
+      "from": "instruments",
+      "to": "calibration"
+    },
+    "instruments_notes": {
+      "from": "instruments",
+      "to": "notes"
+    },
+    "analysis_quality": {
+      "from": "analysis",
+      "to": "quality"
+    },
+    "analysis_model": {
+      "from": "analysis",
+      "to": "model"
+    },
+    "quality_outliers": {
+      "from": "quality",
+      "to": "outliers"
+    },
+    "model_fit": {
+      "from": "model",
+      "to": "fit"
+    },
+    "model_evaluation": {
+      "from": "model",
+      "to": "evaluation"
+    },
+    "samples_quality": {
+      "from": "samples",
+      "to": "quality"
+    },
+    "report_draft": {
+      "from": "report",
+      "to": "draft"
+    },
+    "report_figures": {
+      "from": "report",
+      "to": "figures"
+    },
+    "draft_results": {
+      "from": "draft",
+      "to": "results"
+    },
+    "draft_limits": {
+      "from": "draft",
+      "to": "limits"
+    },
+    "evaluation_results": {
+      "from": "evaluation",
+      "to": "results"
+    },
+    "figures_map": {
+      "from": "figures",
+      "to": "map"
+    },
+    "figures_plot": {
+      "from": "figures",
+      "to": "plot"
+    }
+  },
+  "trees": {
+    "fieldStudy": {
+      "members": [
+        "study",
+        "design",
+        "field",
+        "analysis",
+        "report",
+        "question",
+        "sampling",
+        "collect",
+        "instruments",
+        "quality",
+        "model",
+        "draft",
+        "figures",
+        "sites",
+        "replicates",
+        "observations",
+        "samples",
+        "calibration",
+        "notes",
+        "outliers",
+        "fit",
+        "evaluation",
+        "results",
+        "limits",
+        "map",
+        "plot"
+      ],
+      "x": 850,
+      "y": 100
+    }
+  }
+}

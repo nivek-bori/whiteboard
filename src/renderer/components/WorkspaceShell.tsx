@@ -40,7 +40,7 @@ export interface WorkspaceHeaderProps {
 
 export function WorkspaceHeader({ filename, chatOpen, onChat, onSwitcher, onSettings }: WorkspaceHeaderProps) {
   const { shortcuts } = useWorkspaceShortcuts();
-  const chatLabel = chatOpen ? 'Hide Codex Sidebar' : 'Show Codex Sidebar';
+  const chatLabel = chatOpen ? 'Hide Chat Sidebar' : 'Show Chat Sidebar';
   const switcherLabel = 'Switch Whiteboard';
 
   return (

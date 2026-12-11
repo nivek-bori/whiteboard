@@ -10,7 +10,8 @@ export const workspaceShellChannels = {
 export const shortcutNames = {
   new: 'New',
   switcher: 'Switch Whiteboard',
-  chat: 'Toggle Codex Sidebar',
+  chat: 'Toggle Chat Sidebar',
+  tree: 'Tree / Untree',
   'zoom-in': 'Zoom In',
   'zoom-out': 'Zoom Out',
   copy: 'Copy',
@@ -32,6 +33,7 @@ export const defaultShortcuts: Readonly<WorkspaceShortcuts> = {
   new: 'CommandOrControl+N',
   switcher: 'CommandOrControl+K',
   chat: 'CommandOrControl+Shift+J',
+  tree: 'CommandOrControl+T',
   'zoom-in': 'CommandOrControl+=',
   'zoom-out': 'CommandOrControl+-',
   copy: 'CommandOrControl+C',

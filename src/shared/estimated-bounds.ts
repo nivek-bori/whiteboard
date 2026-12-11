@@ -28,7 +28,7 @@ function estimateBox(box: Box) {
 export function estimateBoardLayout(board: Board) {
   const bounds = new Map<string, Rect>();
   for (const [id, box] of Object.entries(board.boxes)) bounds.set(id, estimateBox(box));
-  const { positions, guides } = layoutTrees(board, bounds);
+  const { positions } = layoutTrees(board, bounds);
   for (const [id, rect] of positions) bounds.set(id, rect);
-  return { bounds, guides };
+  return { bounds };
 }
