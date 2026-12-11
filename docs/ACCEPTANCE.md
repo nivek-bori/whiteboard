@@ -1,5 +1,22 @@
 # Whiteboard acceptance report
 
+## Whiteboard 1.4.0 — tree layout and clipboard
+
+**Release result.** Source `ff918b6` passed strict TypeScript, validation of the branching example, the signed Apple Silicon package build, **173 unit/filesystem tests** and **27 packaged desktop tests**. All 200 passed on macOS 15.7.4. Existing board files without trees retained their canonical serialization.
+
+| Workflow | Observed result |
+| --- | --- |
+| Tree membership and rows | Shift-selected separate nodes, grouped from the right-click menu, and created a hierarchy by dragging arrows. Verified roots, shared children, and placement one row below the deepest parent. A cycle was rejected. Strict center-distance ranking held for unequal widths and differing direct-child counts. |
+| Editing and movement | Selecting one member highlighted it alone. One drag translated every member by the same world displacement and left an outside node fixed. Removing a hierarchy arrow reflowed the tree and a single undo restored it. Releasing a selected member retained the remaining tree after reopening. |
+| Formatted clipboard | Verified the custom format and readable JSON, fresh pasted IDs, internal edge remapping, complete groups, cursor placement, grouped undo, and a cross-document paste of an eight-node tree with nine arrows. A failed clipboard write preserved the cut selection and its original file. A coordinate-boundary test covered trees whose visible layout extends beyond persisted fallback positions. |
+| Plain clipboard and shortcuts | Verified top-to-bottom, left-to-right text extraction, preserving embedded newlines. Pasted plain text as a single box. Remapped a clipboard command through Settings and verified that ordinary Command-C in a text editor still invoked native text editing. |
+| Desktop and native pasteboard | Packaged tests isolated the final clipboard storage operation while exercising the real Electron IPC and ClipboardItem format. A separate smoke test routed the interchange to a private named AppKit pasteboard. It round-tripped native Whiteboard data plus UTF-8 JSON, pasted an intact graph, and confirmed Plain Copy replaced both formats with ordered Unicode text. The user's general pasteboard was untouched throughout testing. |
+| External and Codex edits | The file watcher reflowed a tree after an outside arrow edit. A live signed-in Codex session grouped three existing boxes using two existing arrows, persisted the result, and canvas Undo/Redo reversed and restored the tree. |
+
+**Implemented interaction choices.** Parent arrows point toward children. Multi-parent hierarchies are valid. Guides are visible in both appearances. Tree membership is explicit, and Untree releases the selected members. New drawable types can supply their ID and measured bounds to `TreeNode<T>`; the current canvas exposes text boxes as nodes.
+
+[Branching tree in Light](acceptance/tree-light.png) · [Branching tree in Dark](acceptance/tree-dark.png) · [Context menu](acceptance/tree-menu.png) · [Example board](../examples/research-tree.whiteboard) · [Implementation plan](TREE_CLIPBOARD_PLAN.md)
+
 ## Whiteboard 1.3.0 — Codex edits, Settings and canvas zoom
 
 **Release result.** Application source `273d13a`, tested on Apple Silicon with macOS 15.7.4 and Codex CLI 0.175.0. Strict TypeScript, the example-board validator and the ad-hoc signed packaged build passed. The final suite passed **146 unit/filesystem tests and 23 packaged desktop tests (169 total)**.
