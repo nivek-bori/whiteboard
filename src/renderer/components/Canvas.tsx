@@ -464,7 +464,10 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ on
     focus: focusViewport,
     zoomStep,
     toggleTree() {
-      if (!clipboardBlocked() && !menuRef.current && !zoomOpenRef.current) runTreeCommand(selectionRef.current);
+      if (clipboardBlocked() || zoomOpenRef.current) return;
+      const members = menuRef.current?.ids ?? selectionRef.current;
+      dismissMenu(true);
+      runTreeCommand(members);
     },
     clipboard(action) {
       if (clipboardBlocked()) return;

@@ -42,7 +42,12 @@ test('pointer pans and selects on partial overlap; Command-T uses the menu trans
   await nativeKey(desk,'T');await expect.poll(async()=>Object.keys((await disk(file)).trees??{}).length).toBe(1);
   await expect(page.locator('.wb-tree-guide,[data-tree-guide]')).toHaveCount(0);
   await expect(selected(desk)).toHaveCount(2);
-  await nativeKey(desk,'T');await expect.poll(async()=>Object.keys((await disk(file)).trees??{}).length).toBe(0);
+  await desk.box('First label').click({button:'right'});
+  const menu=page.getByRole('menu',{name:'Canvas actions'});
+  await expect(menu.getByRole('menuitem',{name:'Untree'})).toBeVisible();
+  await nativeKey(desk,'T');
+  await expect(menu).toHaveCount(0);
+  await expect.poll(async()=>Object.keys((await disk(file)).trees??{}).length).toBe(0);
   await canvas.focus();await desk.tool('Meta+z');
   await expect.poll(async()=>Object.values((await disk(file)).trees??{})[0]?.members.length).toBe(2);
   await desk.box('First label').dblclick();await expect(desk.draft).toBeFocused();
