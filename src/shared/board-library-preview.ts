@@ -1,30 +1,9 @@
-import type { Board, Box } from './board';
+import type { Board } from './board';
+import { estimateBoardLayout } from './estimated-bounds';
 import { orderedBoxes } from './commands';
 import { clipArrow } from './geometry';
 
 import { previewSize, type BoardMiniature, type PreviewBox } from './board-library';
-
-function lineColumns(line: string) {
-  let columns = 0;
-  for (const character of line) {
-    columns += character === '\t' ? 4 - columns % 4 : 1;
-  }
-  return columns;
-}
-
-function estimateBox(box: Box) {
-  const columns = box.text.split(/\r\n?|\n/).map(lineColumns);
-  const characterWidth = 13;
-  const lineHeight = 32.4;
-  const wrapAt = box.width === undefined ? Infinity : Math.max(1, Math.floor(box.width / characterWidth));
-  let width = 16;
-  let lines = 0;
-  for (const count of columns) {
-    width = Math.max(width, count * characterWidth);
-    lines += Math.max(1, Math.ceil(count / wrapAt));
-  }
-  return { x: box.x, y: box.y, w: box.width ?? width, h: lines * lineHeight };
-}
 
 export function makeBoardMiniature(board: Board): BoardMiniature {
   const ordered = orderedBoxes(board);
@@ -35,11 +14,12 @@ export function makeBoardMiniature(board: Board): BoardMiniature {
   let right = -Infinity;
   let bottom = -Infinity;
   const boxes: PreviewBox[] = [];
+  const { bounds, guides } = estimateBoardLayout(board);
   const sampleCount = Math.min(ordered.length, 80);
   const sampleInterval = (ordered.length - 1) / Math.max(1, sampleCount - 1);
 
   for (const [index, [id, box]] of ordered.entries()) {
-    const rect = estimateBox(box);
+    const rect = bounds.get(id)!;
     left = Math.min(left, rect.x);
     top = Math.min(top, rect.y);
     right = Math.max(right, rect.x + rect.w);
@@ -85,5 +65,10 @@ export function makeBoardMiniature(board: Board): BoardMiniature {
     if (arrow) arrows.push({ id, ...arrow });
   }
 
-  return { boxes: positioned, arrows };
+  const lines = guides.length ? guides.slice(0, 120).map(guide => ({
+    x1: (guide.x1 - left) * scale + offsetX,
+    x2: (guide.x2 - left) * scale + offsetX,
+    y: (guide.y - top) * scale + offsetY,
+  })) : undefined;
+  return { boxes: positioned, arrows, ...(lines && { lines }) };
 }

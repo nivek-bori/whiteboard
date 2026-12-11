@@ -1,4 +1,5 @@
-import { hasOwn, validateBoard, type Board, type Box } from './board';
+import { hasOwn, treeMembership, validateBoard, type Board, type Box } from './board';
+import { canTreeConnect, moveNodes, ungroupNodes } from './trees';
 
 function copyMap<T>(records: Record<string, T>): Record<string, T> {
   return Object.assign(Object.create(null), records);
@@ -12,7 +13,9 @@ export function orderedBoxes(board: Board): [string, Box][] {
 }
 
 export function addBox(board: Board, id: string, box: Box): Board {
-  if (hasOwn(board.boxes, id) || hasOwn(board.arrows, id)) return board;
+  if (hasOwn(board.boxes, id) || hasOwn(board.arrows, id) || (board.trees && hasOwn(board.trees, id))) {
+    return board;
+  }
 
   const boxes = copyMap(board.boxes);
   let topLayer = 0;
@@ -43,16 +46,29 @@ export function updateBox(board: Board, id: string, patch: Partial<Box>): Board 
     updated.text === previous.text && updated.width === previous.width &&
     updated.z === previous.z
   ) return board;
+  // A left-handle resize can include x as well as width. The tree anchor stays at its original position.
+  if (board.trees && !hasOwn(patch, 'width') && (updated.x !== previous.x || updated.y !== previous.y)
+    && treeMembership(board).has(id)) {
+    const moved = moveNodes(board, [id], updated.x - previous.x, updated.y - previous.y);
+    if (updated.text === previous.text && updated.z === previous.z) return moved;
+
+    const { x, y } = moved.boxes[id];
+    const movedBoxes = moved === board ? boxes : moved.boxes;
+    movedBoxes[id] = { ...updated, x, y };
+    return { ...moved, boxes: movedBoxes };
+  }
   return next;
 }
 
 export function canConnect(board: Board, from: string, to: string): boolean {
   return from !== to && hasOwn(board.boxes, from) && hasOwn(board.boxes, to)
-    && !Object.values(board.arrows).some((arrow) => arrow.from === from && arrow.to === to);
+    && !Object.values(board.arrows).some((arrow) => arrow.from === from && arrow.to === to)
+    && canTreeConnect(board, from, to);
 }
 
 export function connect(board: Board, id: string, from: string, to: string): Board {
-  if (hasOwn(board.boxes, id) || hasOwn(board.arrows, id) || !canConnect(board, from, to)) {
+  if (hasOwn(board.boxes, id) || hasOwn(board.arrows, id) || (board.trees && hasOwn(board.trees, id))
+    || !canConnect(board, from, to)) {
     return board;
   }
 
@@ -78,7 +94,8 @@ export function removeEntity(board: Board, id: string): Board {
   } else {
     delete arrows[id];
   }
-  const next = { ...board, boxes, arrows };
+  const detached = isBox && board.trees ? ungroupNodes(board, [id], new Map()) : board;
+  const next = { ...detached, boxes, arrows };
   validateBoard(next);
   return next;
 }

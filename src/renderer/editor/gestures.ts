@@ -11,9 +11,9 @@ export type Draft = {
   isNew: boolean;
 };
 
-export type BoxGesture =
-  | { kind: 'move'; id: string; original: Box; current?: Box }
-  | { kind: 'resize'; id: string; original: Box; rect: Rect; side: HandleSide; current?: Box };
+type ResizeGesture = {
+  kind: 'resize'; id: string; original: Box; rect: Rect; side: HandleSide; grouped: boolean; current?: Box;
+};
 
 export type Gesture = {
   pointerId: number;
@@ -21,7 +21,8 @@ export type Gesture = {
   camera: Camera;
   dragging: boolean;
 } & (
-  | BoxGesture
+  | ResizeGesture
+  | { kind: 'move'; id: string; ids: readonly string[]; current?: Board }
   | { kind: 'pan' }
   | { kind: 'text'; current?: Point }
   | { kind: 'arrow'; source: string; cursor?: Point; target?: string }
@@ -33,13 +34,11 @@ export function clampCoordinate(value: number): number {
   return clamp(value, -BOX_COORDINATE_LIMIT, BOX_COORDINATE_LIMIT);
 }
 
-export function transformBox(gesture: BoxGesture, dx: number, dy: number): Box {
+export function resizeBox(gesture: ResizeGesture, dx: number): Box {
   const { original } = gesture;
-  if (gesture.kind === 'move') {
-    return { ...original, x: clampCoordinate(original.x + dx), y: clampCoordinate(original.y + dy) };
-  }
-  if (gesture.side === 'right') {
-    return { ...original, width: clamp(gesture.rect.w + dx, MIN_BOX_WIDTH, MAX_BOX_WIDTH) };
+  if (gesture.side === 'right' || gesture.grouped) {
+    const width = gesture.rect.w + (gesture.side === 'right' ? dx : -dx);
+    return { ...original, width: clamp(width, MIN_BOX_WIDTH, MAX_BOX_WIDTH) };
   }
 
   const right = original.x + gesture.rect.w;

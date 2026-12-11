@@ -90,3 +90,15 @@ describe('Codex board operations', () => {
     expect(() => parseCodexProposal(response)).toThrow('invalid structured reply');
   });
 });
+
+it('handles requested tree grouping, cohort moves, cycle rejection and detaching through Codex', () => {
+  const source=board();
+  const tree=applyCodexProposal(source,request,proposal([{kind:'group-tree',id:'tree',members:['a','b','c']}]));
+  expect(tree.trees?.tree.members).toEqual(['a','b','c']);
+  const moved=applyCodexProposal(tree,request,proposal([{kind:'move-box',id:'a',x:50,y:70}]));
+  expect(moved.trees!.tree.x-tree.trees!.tree.x).toBeCloseTo(50-tree.boxes.a.x);
+  expect(moved.boxes.d).toEqual(source.boxes.d);
+  expect(()=>applyCodexProposal(tree,request,proposal([{kind:'add-arrow',id:'ca',from:'c',to:'a'}]))).toThrow(/hierarchy/);
+  const detached=applyCodexProposal(tree,request,proposal([{kind:'ungroup-node',id:'b'}]));
+  expect(detached.trees?.tree.members).toEqual(['a','c']);
+});

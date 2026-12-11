@@ -3,8 +3,8 @@ import type { IpcRendererEvent } from 'electron';
 import { workspaceShellChannels } from './shared/workspace-shell';
 import type { WorkspaceShellBridge } from './shared/workspace-shell';
 
-function subscribe<T>(channel: string, callback: (value: T) => void) {
-  const listener = (_event: IpcRendererEvent, value: T) => callback(value);
+function subscribe<T extends unknown[]>(channel: string, callback: (...args: T) => void) {
+  const listener = (_event: IpcRendererEvent, ...args: T) => callback(...args);
   ipcRenderer.on(channel, listener);
   return () => { ipcRenderer.removeListener(channel, listener); };
 }
@@ -15,6 +15,7 @@ const bridge: WorkspaceShellBridge = {
   setShortcut: (action, accelerator) => ipcRenderer.invoke(workspaceShellChannels.setShortcut, action, accelerator),
   onShortcuts: (callback) => subscribe(workspaceShellChannels.shortcutsChanged, callback),
   setShortcutRecording: (recording) => ipcRenderer.invoke(workspaceShellChannels.setShortcutRecording, recording),
+  nativeEdit: (action) => ipcRenderer.invoke(workspaceShellChannels.nativeEdit, action),
 };
 
 contextBridge.exposeInMainWorld('workspaceShell', bridge);

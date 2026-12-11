@@ -7,6 +7,7 @@ import type { EditorCommand, EditorRequest, EditorResult, EditorUpdate, FileActi
 import { readAppearance, writeAppearance } from './appearance';
 import type { Appearance } from './appearance';
 import { initWorkspaceShell, workspaceWindowOptions } from './workspace-shell';
+import { initBoardClipboard } from './board-clipboard';
 import { initBoardLibrary } from './board-library';
 import { initCodexChat } from './codex-chat';
 import { BoardFile, errorMessage, readBoardFile } from './board-file';
@@ -363,7 +364,7 @@ function installMenu() {
         { label: 'Undo', accelerator: 'CommandOrControl+Z', click: () => sendEdit('undo') },
         { label: 'Redo', accelerator: 'CommandOrControl+Shift+Z', click: () => sendEdit('redo') },
         { type: 'separator' },
-        { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' },
+        ...workspaceShell.clipboardItems(), { role: 'selectAll' },
       ],
     },
     {
@@ -485,6 +486,7 @@ app.on('open-file', (event, path) => {
 });
 app.whenReady().then(() => {
   const host = { userData: app.getPath('userData'), window: () => window, trusted };
+  initBoardClipboard({ trusted });
   workspaceShell = initWorkspaceShell({ ...host, refreshMenu: installMenu });
   library = initBoardLibrary({ ...host, open: async path => (await enqueue(() => openPath(path))) === true });
   chat = initCodexChat({

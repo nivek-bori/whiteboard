@@ -1,6 +1,8 @@
 import Ajv from 'ajv';
 import { parseTree, type Node, type ParseError } from 'jsonc-parser';
 import { hasOwn, serializeBoard, validateBoard, type Board } from '../shared/board';
+import { canTreeConnect, groupNodes, ungroupNodes } from '../shared/trees';
+import { estimateBoardLayout } from '../shared/estimated-bounds';
 import { addBox, canConnect, connect, removeEntity, updateBox } from '../shared/commands';
 
 type Operation =
@@ -9,7 +11,8 @@ type Operation =
   | { kind: 'move-box'; id: string; x: number; y: number }
   | { kind: 'remove-box'; id: string }
   | { kind: 'add-arrow' | 'redirect-arrow'; id: string; from: string; to: string }
-  | { kind: 'remove-arrow'; id: string };
+  | { kind: 'remove-arrow' | 'ungroup-node'; id: string }
+  | { kind: 'group-tree'; id: string; members: string[] };
 
 export interface CodexProposal {
   answer: string;
@@ -48,6 +51,8 @@ export const codexReplySchema = requiredObject({
         operation('add-arrow', endpointFields),
         operation('redirect-arrow', endpointFields),
         operation('remove-arrow'),
+        operation('group-tree', { members: { type: 'array', items: string } }),
+        operation('ungroup-node'),
       ],
     },
   },
@@ -107,7 +112,7 @@ function requireArrow(board: Board, id: string) {
 }
 
 function requireUnusedId(board: Board, id: string) {
-  if (hasOwn(board.boxes, id) || hasOwn(board.arrows, id)) {
+  if (hasOwn(board.boxes, id) || hasOwn(board.arrows, id) || (board.trees && hasOwn(board.trees, id))) {
     throw new Error(`ID “${id}” is already in use.`);
   }
 }
@@ -119,6 +124,7 @@ function addArrow(board: Board, id: string, from: string, to: string): Board {
   requireBox(board, from);
   requireBox(board, to);
   if (from === to) throw new Error('An arrow cannot connect a box to itself.');
+  if (!canTreeConnect(board, from, to)) throw new Error('This arrow would make the tree hierarchy invalid.');
   if (!canConnect(board, from, to)) throw new Error('An arrow already connects these boxes in this direction.');
   return connect(board, id, from, to);
 }
@@ -128,6 +134,14 @@ function applyOperation(board: Board, edit: Operation): Board {
   if (!entityIdPattern.test(id)) throw new Error('The operation uses an invalid ID.');
 
   switch (edit.kind) {
+    case 'group-tree':
+      requireUnusedId(board, id);
+      if (!edit.members.length) throw new Error('A tree requires at least one member.');
+      for (const member of edit.members) requireBox(board, member);
+      return groupNodes(board, edit.members, id, estimateBoardLayout(board).bounds);
+    case 'ungroup-node':
+      requireBox(board, id);
+      return ungroupNodes(board, [id], estimateBoardLayout(board).bounds);
     case 'add-box':
       requireUnusedId(board, id);
       return addBox(board, id, {

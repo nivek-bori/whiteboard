@@ -15,11 +15,22 @@ export interface Arrow {
   to: string;
 }
 
+export interface Tree {
+  members: string[];
+  /** Horizontal center shared by the rows. */
+  x: number;
+  /** Top of the first row. */
+  y: number;
+}
+
 export interface Board {
   schemaVersion: 1;
   boxes: Record<string, Box>;
   arrows: Record<string, Arrow>;
+  trees?: Record<string, Tree>;
 }
+
+export const BOARD_COORDINATE_LIMIT = 1_000_000;
 
 export function emptyBoard(): Board {
   return { schemaVersion: 1, boxes: Object.create(null), arrows: Object.create(null) };
@@ -27,6 +38,63 @@ export function emptyBoard(): Board {
 
 export function hasOwn(object: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(object, key);
+}
+
+export function treeMembership(board: Board): Map<string, string> {
+  const membership = new Map<string, string>();
+  for (const [treeId, { members }] of Object.entries(board.trees ?? {})) {
+    for (const id of members) membership.set(id, treeId);
+  }
+  return membership;
+}
+
+export function internalTreeEdges(board: Board, membership: ReadonlyMap<string, string>): Map<string, Arrow[]> {
+  const edges = new Map<string, Arrow[]>();
+  if (membership.size === 0) return edges;
+  for (const arrow of Object.values(board.arrows)) {
+    const treeId = membership.get(arrow.from);
+    if (treeId === undefined || treeId !== membership.get(arrow.to)) continue;
+    const group = edges.get(treeId);
+    if (group) group.push(arrow);
+    else edges.set(treeId, [arrow]);
+  }
+  return edges;
+}
+
+export function treeChildren(members: readonly string[], edges: readonly Arrow[]): Map<string, Set<string>> {
+  const children = new Map(members.map((id) => [id, new Set<string>()]));
+  for (const { from, to } of edges) {
+    if (children.has(to)) children.get(from)?.add(to);
+  }
+  return children;
+}
+
+/** Returns longest-path depths for nodes reachable in topological order. */
+export function treeDepths(children: ReadonlyMap<string, ReadonlySet<string>>): Map<string, number> {
+  const parentCounts = new Map<string, number>();
+  for (const id of children.keys()) parentCounts.set(id, 0);
+  for (const targets of children.values()) {
+    for (const id of targets) parentCounts.set(id, parentCounts.get(id)! + 1);
+  }
+
+  const ready: string[] = [];
+  const depths = new Map<string, number>();
+  const deepestParent = new Map<string, number>();
+  for (const [id, count] of parentCounts) {
+    if (count === 0) ready.push(id);
+  }
+  for (let index = 0; index < ready.length; index++) {
+    const id = ready[index];
+    const depth = deepestParent.get(id) ?? 0;
+    depths.set(id, depth);
+    for (const child of children.get(id)!) {
+      deepestParent.set(child, Math.max(deepestParent.get(child) ?? 0, depth + 1));
+      const remaining = parentCounts.get(child)! - 1;
+      parentCounts.set(child, remaining);
+      if (remaining === 0) ready.push(child);
+    }
+  }
+  return depths;
 }
 
 function fieldPath(path: string, field: string): string {
@@ -125,6 +193,12 @@ function schemaError(error: ErrorObject): Error {
     case 'maxLength':
       correction = `shorten the text to at most ${params.limit} Unicode code points`;
       break;
+    case 'minItems':
+      correction = 'add at least one member to the tree';
+      break;
+    case 'uniqueItems':
+      correction = 'remove duplicate tree members';
+      break;
   }
   return new Error(`${field}: ${correction}`);
 }
@@ -155,6 +229,31 @@ export function validateBoard(value: unknown): asserts value is Board {
     }
     pairs.set(pair, id);
   }
+
+  const membership = new Map<string, string>();
+  const trees = Object.entries(value.trees ?? {});
+  for (const [treeId, { members }] of trees) {
+    const path = fieldPath('trees', treeId);
+    if (hasOwn(value.boxes, treeId) || hasOwn(value.arrows, treeId)) {
+      throw new Error(`${path}: ID is also used by a box or arrow; choose a distinct tree ID`);
+    }
+    members.forEach((id, index) => {
+      if (!hasOwn(value.boxes, id)) {
+        throw new Error(`${path}.members[${index}]: box "${id}" does not exist; use an existing box ID`);
+      }
+      const otherTree = membership.get(id);
+      if (otherTree !== undefined) {
+        throw new Error(`${path}.members[${index}]: box "${id}" already belongs to tree "${otherTree}"`);
+      }
+      membership.set(id, treeId);
+    });
+  }
+  for (const [treeId, edges] of internalTreeEdges(value, membership)) {
+    const members = value.trees![treeId].members;
+    if (treeDepths(treeChildren(members, edges)).size !== members.length) {
+      throw new Error(`${fieldPath('trees', treeId)}: arrows within a tree cannot form a cycle`);
+    }
+  }
 }
 
 export function parseBoard(text: string): Board {
@@ -175,11 +274,13 @@ export function parseBoard(text: string): Board {
     throw new Error(`Invalid JSON: ${(error as Error).message}`);
   }
   validateBoard(value);
-  return {
+  const board: Board = {
     schemaVersion: 1,
     boxes: Object.assign(Object.create(null), value.boxes),
     arrows: Object.assign(Object.create(null), value.arrows),
   };
+  if (value.trees !== undefined) board.trees = Object.assign(Object.create(null), value.trees);
+  return board;
 }
 
 export function serializeBoard(board: Board): string {
@@ -196,6 +297,14 @@ export function serializeBoard(board: Board): string {
   for (const id of Object.keys(board.arrows).sort()) {
     const { from, to } = board.arrows[id];
     canonical.arrows[id] = { from, to };
+  }
+  if (board.trees !== undefined) {
+    const trees: Record<string, Tree> = Object.create(null);
+    for (const id of Object.keys(board.trees).sort()) {
+      const { members, x, y } = board.trees[id];
+      trees[id] = { members, x, y };
+    }
+    canonical.trees = trees;
   }
   return `${JSON.stringify(canonical, null, 2)}\n`;
 }

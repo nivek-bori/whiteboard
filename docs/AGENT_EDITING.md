@@ -90,3 +90,12 @@ Check that the result has three boxes and two edges. `supports` still points fro
 - Finish active app gestures and edits before replacing the document. A clean app reloads a valid changed board and keeps its camera. During local editing, the app pauses autosave to the original and offers **Save My Copy…** or **Use Disk Version**.
 - Publish with a same-directory rename after validating the complete replacement and comparing the original bytes with the snapshot. A different process can still write between comparison and rename, so coordinate simultaneous edits with the person using the app.
 - If the board becomes invalid or disappears, the app keeps the last valid canvas. Repair or recreate the file, then use **Retry** if the app still reports a disk error.
+
+## Tree membership and hierarchy
+
+A tree in `trees` records an ordered list of drawable IDs, its world-space center `x`, and the top of its first row `y`. A drawable may belong to one tree. Arrows are separate records. Internal arrows point from parent to child and must form an acyclic graph. Cross-tree and standalone arrows keep their ordinary bindings.
+
+- Add or remove an internal arrow in the document to reflow its tree on the open canvas. A node occupies the row below its deepest parent. Rows place the most highly connected parents nearest the group's horizontal center.
+- Move a whole tree in a raw JSON edit by changing its anchor. Members' stored x/y coordinates are useful fallback positions; the editor derives exact positions from this anchor, arrows and measured extents. A UI edit materializes current positions in the next committed snapshot.
+- To detach a node in a raw edit, remove its ID from the membership list and preserve its last displayed position. Remove an empty group. Never place an arrow ID in the member list. Older 1.3 and earlier editors can open ordinary files without a trees section; use 1.4 or newer for grouped boards.
+- The Codex sidebar can use `group-tree` and `ungroup-node` alongside the existing box and arrow operations. See [the branching fixture](../examples/research-tree.whiteboard).

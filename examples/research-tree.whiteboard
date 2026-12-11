@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "boxes": {
+    "question": {
+      "x": 320,
+      "y": 80,
+      "text": "Research question"
+    },
+    "model": {
+      "x": 193,
+      "y": 150,
+      "text": "Model"
+    },
+    "evidence": {
+      "x": 350,
+      "y": 150,
+      "text": "Evidence"
+    },
+    "prediction": {
+      "x": 525,
+      "y": 150,
+      "text": "Prediction"
+    },
+    "notes": {
+      "x": 155,
+      "y": 220,
+      "text": "Field notes"
+    },
+    "measure": {
+      "x": 315,
+      "y": 220,
+      "text": "Measurements"
+    },
+    "replication": {
+      "x": 535,
+      "y": 220,
+      "text": "Replication"
+    },
+    "finding": {
+      "x": 350,
+      "y": 290,
+      "text": "Finding"
+    }
+  },
+  "arrows": {
+    "question_model": {
+      "from": "question",
+      "to": "model"
+    },
+    "question_evidence": {
+      "from": "question",
+      "to": "evidence"
+    },
+    "question_prediction": {
+      "from": "question",
+      "to": "prediction"
+    },
+    "evidence_notes": {
+      "from": "evidence",
+      "to": "notes"
+    },
+    "evidence_measure": {
+      "from": "evidence",
+      "to": "measure"
+    },
+    "evidence_replication": {
+      "from": "evidence",
+      "to": "replication"
+    },
+    "model_measure": {
+      "from": "model",
+      "to": "measure"
+    },
+    "measure_finding": {
+      "from": "measure",
+      "to": "finding"
+    },
+    "model_finding": {
+      "from": "model",
+      "to": "finding"
+    }
+  },
+  "trees": {
+    "research": {
+      "members": [
+        "question",
+        "model",
+        "evidence",
+        "prediction",
+        "notes",
+        "measure",
+        "replication",
+        "finding"
+      ],
+      "x": 400,
+      "y": 80
+    }
+  }
+}

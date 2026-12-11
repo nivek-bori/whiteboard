@@ -1,3 +1,4 @@
+import './preload-board-clipboard';
 import './preload-workspace-shell';
 import './preload-board-library';
 import './preload-codex-chat';

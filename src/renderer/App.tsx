@@ -31,7 +31,19 @@ export default function App() {
   const focusCanvas = useCallback(() => requestAnimationFrame(() => canvas.current?.focus()), []);
   const dismissOverlay = useCallback(() => { setScreen('board'); focusCanvas(); }, [focusCanvas]);
   const closeChat = useCallback(() => { setChatOpen(false); focusCanvas(); }, [focusCanvas]);
-  const toggleSurface = useCallback((target: WorkspaceToggle) => {
+  const toggleSurface = useCallback((target: WorkspaceToggle, nativeEdit?: 'cut' | 'copy' | 'paste') => {
+    if (target === 'native-edit' || target === 'copy' || target === 'plain-copy' || target === 'cut' || target === 'paste') {
+      const focused = document.activeElement;
+      if (focused?.closest('[data-workspace-shortcut-recording]')) return;
+      if (focused instanceof HTMLElement && (focused.isContentEditable || focused.matches('textarea, input'))) {
+        if (nativeEdit) window.workspaceShell.nativeEdit(nativeEdit);
+      } else if (target !== 'native-edit' && !overlayOpen && !focused?.closest('[data-workspace-controls]')) {
+        canvas.current?.clipboard(target);
+      } else if (nativeEdit === 'copy' && window.getSelection()?.toString()) {
+        window.workspaceShell.nativeEdit('copy');
+      }
+      return;
+    }
     if (target === 'zoom-in' || target === 'zoom-out') {
       if (!overlayOpen) canvas.current?.zoomStep(target === 'zoom-in' ? 'in' : 'out');
       return;

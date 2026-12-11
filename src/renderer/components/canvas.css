@@ -38,6 +38,14 @@
   overflow: visible;
 }
 
+.wb-tree-guide {
+  stroke: var(--wb-ink);
+  stroke-width: 1px;
+  opacity: 0.2;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
 .wb-screen-svg {
   position: absolute;
   inset: 0;

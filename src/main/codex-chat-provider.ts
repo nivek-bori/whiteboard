@@ -32,6 +32,7 @@ const preamble = [
   'Use the exact existing IDs for updates and removals, and unique new IDs of 1–64 ASCII letters, digits, underscores or hyphens, starting with a letter. Add boxes before adding arrows that reference them.',
   'Box x and y are canvas coordinates from -1000000 through 1000000. Use positions near related boxes unless requested otherwise. Width is 16–16384, or null for automatic width on add-box and unchanged width on update-box. Null text on update-box leaves text unchanged.',
   'Arrow direction is from → to. Endpoints must be distinct existing boxes and each ordered pair may have only one arrow. Removing a box also removes its incident arrows, so omit separate removals for those arrows.',
+  'On explicit tree grouping requests, group-tree takes a fresh tree ID and existing non-arrow member IDs. ungroup-node takes a member ID. Within a tree, parent-to-child arrows determine rows, cycles are invalid, and moving a member translates the whole tree. Outside arrows are ordinary connectors.',
   'Use directed arrows to understand relationships. Say when the supplied board does not support a conclusion.',
 ].join('\n');
 

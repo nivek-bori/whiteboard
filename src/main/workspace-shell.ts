@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import { ipcMain } from 'electron';
 import type { BrowserWindow, BrowserWindowConstructorOptions, IpcMainInvokeEvent, MenuItemConstructorOptions, WebContents } from 'electron';
 import {
-  defaultShortcuts, matchesShortcut, settingsShortcut, shortcutActions, shortcutFromKey, shortcutNames,
-  validateShortcut, workspaceShellChannels,
+  clipboardActions, defaultShortcuts, isClipboardAction, isNativeEditAction, matchesShortcut, nativeEditForChord,
+  settingsShortcut, shortcutActions, shortcutFromKey, shortcutNames, validateShortcut, workspaceShellChannels,
 } from '../shared/workspace-shell';
-import type { ChatShortcutResult, ShortcutAction, WorkspaceShortcuts, WorkspaceToggle } from '../shared/workspace-shell';
+import type { ChatShortcutResult, NativeEditAction, ShortcutAction, WorkspaceShortcuts, WorkspaceToggle } from '../shared/workspace-shell';
 
 const isMac = process.platform === 'darwin';
 const settingsFilename = 'workspace-shell.json';
@@ -27,23 +27,32 @@ function readShortcuts(userData: string): WorkspaceShortcuts {
       chatShortcut?: unknown;
       shortcuts?: Partial<Record<ShortcutAction, unknown>>;
     } | null;
-    if (settings?.shortcuts) {
-      const candidate = { ...defaults };
-      for (const action of shortcutActions) {
-        if (!Object.hasOwn(settings.shortcuts, action)) continue;
-        const value = settings.shortcuts[action];
-        if (typeof value !== 'string') return defaults;
-        candidate[action] = value;
-      }
-      return shortcutActions.every((action) => validateShortcut(action, candidate[action], candidate, isMac).ok)
-        ? candidate : defaults;
+    const stored = settings?.shortcuts ??
+      (typeof settings?.chatShortcut === 'string' ? { chat: settings.chatShortcut } : null);
+    if (!stored) return defaults;
+    const candidate = { ...defaults };
+    for (const action of shortcutActions) {
+      if (!Object.hasOwn(stored, action)) continue;
+      const value = stored[action];
+      if (typeof value !== 'string') return defaults;
+      candidate[action] = value;
     }
-    const legacy = settings?.chatShortcut;
-    if (typeof legacy === 'string' && validateShortcut('chat', legacy, defaults, isMac).ok) {
-      const migrated = { ...defaults, chat: legacy };
-      try { writeShortcuts(userData, migrated); } catch { /* The legacy binding still works if the profile is read-only. */ }
-      return migrated;
+    const missingClipboard = clipboardActions.filter((action) => !Object.hasOwn(stored, action));
+    for (const action of missingClipboard) {
+      if (validateShortcut(action, candidate[action], candidate, isMac).ok) continue;
+      // Preserve older bindings when they already use a newly added clipboard default.
+      const fallbackKeys = [defaultShortcuts[action].slice(-1), ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+      const fallback = fallbackKeys.map((key) => `CommandOrControl+Alt+Shift+${key}`)
+        .find((value) => validateShortcut(action, value, candidate, isMac).ok);
+      if (fallback) candidate[action] = fallback;
     }
+    if (!shortcutActions.every((action) => validateShortcut(action, candidate[action], candidate, isMac).ok)) {
+      return defaults;
+    }
+    if (missingClipboard.length) {
+      try { writeShortcuts(userData, candidate); } catch { /* Use the migrated bindings for this session. */ }
+    }
+    return candidate;
   } catch { /* A missing or invalid preference uses the default. */ }
   return defaults;
 }
@@ -78,10 +87,11 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
     if (!contents.isDestroyed()) contents.setIgnoreMenuShortcuts(false);
   }
 
-  function toggle(command: WorkspaceToggle) {
+  function toggle(command: WorkspaceToggle, nativeEdit?: NativeEditAction) {
     const target = window();
     if (!target || target.isDestroyed() || target.webContents === recording) return;
-    target.webContents.send(workspaceShellChannels.toggle, command);
+    if (nativeEdit) target.webContents.send(workspaceShellChannels.toggle, command, nativeEdit);
+    else target.webContents.send(workspaceShellChannels.toggle, command);
   }
 
   ipcMain.handle(workspaceShellChannels.getShortcuts, (event) => {
@@ -131,6 +141,11 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
     recording = contents;
   });
 
+  ipcMain.handle(workspaceShellChannels.nativeEdit, (event, action: unknown) => {
+    if (!trusted(event) || !isNativeEditAction(action)) throw new Error('Whiteboard renderer unavailable.');
+    if (event.sender !== recording) event.sender[action]();
+  });
+
   return {
     attachShortcuts(target: BrowserWindow, newBoard: () => void) {
       target.webContents.on('before-input-event', (event, key) => {
@@ -139,17 +154,25 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
           key: key.key, code: key.code, metaKey: key.meta, ctrlKey: key.control,
           altKey: key.alt, shiftKey: key.shift,
         }, isMac);
+        const nativeEdit = nativeEditForChord(chord);
         const command = chord === settingsShortcut ? 'settings'
           : shortcutActions.find((action) => matchesShortcut(action, shortcuts[action], chord));
-        if (!command && !pageZoomShortcuts.has(chord)) return;
+        if (!command && !nativeEdit && !pageZoomShortcuts.has(chord)) return;
         // Consume workspace accelerators and keep Chromium's page zoom inactive.
         // Electron also suppresses the corresponding menu accelerator.
         event.preventDefault();
-        if (!command || key.isAutoRepeat) return;
+        if (key.isAutoRepeat) return;
         if (command === 'new') newBoard();
-        else toggle(command);
+        else if (command) toggle(command, isClipboardAction(command) ? nativeEdit : undefined);
+        else if (nativeEdit) toggle('native-edit', nativeEdit);
       });
     },
+    clipboardItems: (): MenuItemConstructorOptions[] => clipboardActions.map((action) => ({
+      id: action,
+      label: shortcutNames[action],
+      accelerator: shortcuts[action],
+      click: () => toggle(action, isNativeEditAction(action) ? action : undefined),
+    })),
     viewItems: (): MenuItemConstructorOptions[] => (['chat', 'zoom-in', 'zoom-out'] as const).map((action) => ({
       id: action === 'chat' ? 'toggle-codex-sidebar' : action,
       label: shortcutNames[action],

@@ -26,6 +26,7 @@ export interface PreviewBox extends Rect {
 }
 
 export interface BoardMiniature {
+  lines?: { x1: number; x2: number; y: number }[];
   boxes: PreviewBox[];
   arrows: (ArrowGeometry & { id: string })[];
 }

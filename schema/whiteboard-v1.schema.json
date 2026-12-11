@@ -15,6 +15,11 @@
       "type": "object",
       "propertyNames": { "$ref": "#/$defs/id" },
       "additionalProperties": { "$ref": "#/$defs/arrow" }
+    },
+    "trees": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "additionalProperties": { "$ref": "#/$defs/tree" }
     }
   },
   "$defs": {
@@ -39,6 +44,21 @@
       "properties": {
         "from": { "$ref": "#/$defs/id" },
         "to": { "$ref": "#/$defs/id" }
+      }
+    },
+    "tree": {
+      "type": "object",
+      "required": ["members", "x", "y"],
+      "additionalProperties": false,
+      "properties": {
+        "members": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "$ref": "#/$defs/id" }
+        },
+        "x": { "$ref": "#/$defs/coordinate" },
+        "y": { "$ref": "#/$defs/coordinate" }
       }
     }
   }

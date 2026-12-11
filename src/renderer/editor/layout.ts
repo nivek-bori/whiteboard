@@ -1,6 +1,7 @@
 import type { Board, Box } from '../../shared/board';
 import { orderedBoxes } from '../../shared/commands';
 import type { Rect } from '../../shared/geometry';
+import { layoutTrees } from '../../shared/trees';
 
 export const BOX_COORDINATE_LIMIT = 1_000_000;
 export const MIN_BOX_WIDTH = 16;
@@ -8,6 +9,8 @@ export const MAX_BOX_WIDTH = 16_384;
 export const MAX_TEXT_LENGTH = 32_768;
 
 export type PositionedBox = { id: string; box: Box; rect: Rect };
+type TreeLayout = ReturnType<typeof layoutTrees>;
+export type CanvasLayout = { boxes: PositionedBox[]; guides: TreeLayout['guides'] };
 type Measurement = { text: string; fixedWidth?: number; w: number; h: number };
 export type BoxLayoutCache = Map<string, Measurement>;
 
@@ -41,6 +44,19 @@ export function measureBoxes(
     }
     return { id, box, rect: { x: box.x, y: box.y, w: size.w, h: size.h } };
   });
+}
+
+export function boxBounds(boxes: readonly PositionedBox[]): ReadonlyMap<string, Rect> {
+  return new Map(boxes.map(({ id, rect }) => [id, rect]));
+}
+
+export function positionBoxes(board: Board, boxes: PositionedBox[]): CanvasLayout {
+  if (!board.trees) return { boxes, guides: [] };
+  const { positions, guides } = layoutTrees(board, boxBounds(boxes));
+  return {
+    boxes: boxes.map((box) => ({ ...box, rect: positions.get(box.id) ?? box.rect })),
+    guides,
+  };
 }
 
 export function isValidDraftLength(text: string): boolean {

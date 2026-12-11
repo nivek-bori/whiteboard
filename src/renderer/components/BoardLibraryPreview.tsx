@@ -36,6 +36,9 @@ export function BoardLibraryPreview({ path, preview, onVisible }: BoardLibraryPr
           viewBox={`0 0 ${previewSize.width} ${previewSize.height}`}
           focusable="false"
         >
+          {miniature.lines?.map(({ x1, x2, y }, i) => (
+            <line key={i} x1={x1} x2={x2} y1={y} y2={y} stroke="currentColor" opacity={0.2} />
+          ))}
           {miniature.arrows.map(({ id, start, end, left, right }) => (
             <path key={id} className="wb-library-preview-arrow"
               d={`M ${start.x} ${start.y} L ${end.x} ${end.y} M ${left.x} ${left.y} L ${end.x} ${end.y} L ${right.x} ${right.y}`} />

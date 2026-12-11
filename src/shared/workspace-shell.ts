@@ -4,6 +4,7 @@ export const workspaceShellChannels = {
   setShortcut: 'workspace-shell:set-shortcut',
   shortcutsChanged: 'workspace-shell:shortcuts-changed',
   setShortcutRecording: 'workspace-shell:set-shortcut-recording',
+  nativeEdit: 'workspace-shell:native-edit',
 } as const;
 
 export const shortcutNames = {
@@ -12,12 +13,19 @@ export const shortcutNames = {
   chat: 'Toggle Codex Sidebar',
   'zoom-in': 'Zoom In',
   'zoom-out': 'Zoom Out',
+  copy: 'Copy',
+  'plain-copy': 'Plain Copy',
+  cut: 'Cut',
+  paste: 'Paste',
 } as const;
 
 export type ShortcutAction = keyof typeof shortcutNames;
 export type WorkspaceShortcuts = Record<ShortcutAction, string>;
-export type WorkspaceToggle = Exclude<ShortcutAction, 'new'> | 'settings';
+export type WorkspaceToggle = Exclude<ShortcutAction, 'new'> | 'settings' | 'native-edit';
 export type ChatShortcutResult = { ok: true } | { ok: false; error: string };
+export const clipboardActions = ['copy', 'plain-copy', 'cut', 'paste'] as const;
+export type ClipboardAction = (typeof clipboardActions)[number];
+export type NativeEditAction = Exclude<ClipboardAction, 'plain-copy'>;
 
 export const shortcutActions = Object.keys(shortcutNames) as ShortcutAction[];
 export const defaultShortcuts: Readonly<WorkspaceShortcuts> = {
@@ -26,15 +34,20 @@ export const defaultShortcuts: Readonly<WorkspaceShortcuts> = {
   chat: 'CommandOrControl+Shift+J',
   'zoom-in': 'CommandOrControl+=',
   'zoom-out': 'CommandOrControl+-',
+  copy: 'CommandOrControl+C',
+  'plain-copy': 'CommandOrControl+Shift+C',
+  cut: 'CommandOrControl+X',
+  paste: 'CommandOrControl+V',
 };
 export const settingsShortcut = 'CommandOrControl+,';
 
 export interface WorkspaceShellBridge {
-  onToggle(callback: (value: WorkspaceToggle) => void): () => void;
+  onToggle(callback: (value: WorkspaceToggle, nativeEdit?: NativeEditAction) => void): () => void;
   getShortcuts(): Promise<WorkspaceShortcuts>;
   setShortcut(action: ShortcutAction, accelerator: string): Promise<ChatShortcutResult>;
   onShortcuts(callback: (shortcuts: WorkspaceShortcuts) => void): () => void;
   setShortcutRecording(recording: boolean): Promise<void>;
+  nativeEdit(action: NativeEditAction): Promise<void>;
 }
 
 declare global {
@@ -46,6 +59,24 @@ declare global {
 const modifiers = ['CommandOrControl', 'Control', 'Alt', 'Shift'] as const;
 const primary = 'CommandOrControl+';
 const zoomInAlias = primary + 'Plus';
+const nativeEditChords = new Map<string, NativeEditAction>([
+  [defaultShortcuts.copy, 'copy'],
+  [defaultShortcuts.cut, 'cut'],
+  [defaultShortcuts.paste, 'paste'],
+]);
+
+export function nativeEditForChord(chord: string): NativeEditAction | undefined {
+  return nativeEditChords.get(chord);
+}
+
+export function isClipboardAction(value: string): value is ClipboardAction {
+  return clipboardActions.some((action) => action === value);
+}
+
+export function isNativeEditAction(value: unknown): value is NativeEditAction {
+  return value === 'copy' || value === 'cut' || value === 'paste';
+}
+
 const reservedShortcuts = new Map([
   [settingsShortcut, 'Settings'],
   [primary + 'O', 'Open'],
@@ -58,9 +89,6 @@ const reservedShortcuts = new Map([
   ['Control+Shift+Z', 'Redo'],
   [primary + 'Control+Z', 'Undo'],
   [primary + 'Control+Shift+Z', 'Redo'],
-  [primary + 'X', 'Cut'],
-  [primary + 'C', 'Copy'],
-  [primary + 'V', 'Paste'],
   [primary + 'A', 'Select All'],
   [primary + 'Q', 'Quit'],
   [primary + 'H', 'Hide'],
@@ -99,7 +127,8 @@ export function validateShortcut(
     const modifierHint = isMac ? 'Command, Control, or Option' : 'Ctrl or Alt';
     return { ok: false, error: `Use ${modifierHint} with a letter, number, +, =, −, or comma.` };
   }
-  const reservedFor = reservedShortcuts.get(value);
+  const nativeEdit = nativeEditForChord(value);
+  const reservedFor = nativeEdit && !isClipboardAction(action) ? shortcutNames[nativeEdit] : reservedShortcuts.get(value);
   if (reservedFor) return { ok: false, error: `That shortcut is reserved for ${reservedFor}.` };
 
   const conflict = shortcutActions.find((other) => other !== action && (
