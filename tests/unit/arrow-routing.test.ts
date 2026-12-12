@@ -85,6 +85,12 @@ describe('tree connector routing', () => {
     });
   });
 
+  it('never jumps the endpoint gap across an object that fully contains the source', () => {
+    const covering = endpoint('cover', source.rect.x - 1, source.rect.y - 1, source.rect.w + 2, source.rect.h + 2);
+    const router = canvasArrowRouter([source, target, covering], membership, 1);
+    expect(router.bound(source, target)).toBeNull();
+  });
+
   it('shares routed segments with point hits, marquee, and free drag geometry', () => {
     const boxes = [source, target, wall];
     const { arrows } = getArrowRoutes(boardFor(boxes), boxes);

@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { searchBoardCatalog, type BoardCatalog, type BoardPreview } from '../../shared/board-library';
+import { searchBoardCatalog, type BoardCatalog, type BoardMiniature, type BoardPreview } from '../../shared/board-library';
 import { BoardLibraryPreview } from './BoardLibraryPreview';
 import './board-switcher.css';
 
 export interface BoardSwitcherProps {
   documentVersion: string;
+  currentMiniature(): BoardMiniature | undefined;
   onDismiss(): void;
 }
 
 const pageSize = 48;
 
-export function BoardSwitcher({ onDismiss, documentVersion }: BoardSwitcherProps) {
+export function BoardSwitcher({ onDismiss, documentVersion, currentMiniature }: BoardSwitcherProps) {
   const search = useRef<HTMLInputElement>(null);
   const grid = useRef<HTMLUListElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
@@ -101,13 +102,20 @@ export function BoardSwitcher({ onDismiss, documentVersion }: BoardSwitcherProps
   }, [onDismiss]);
 
   const loadPreview = useCallback((path: string) => {
+    if (path.startsWith('current:')) {
+      const miniature = currentMiniature();
+      if (miniature) {
+        setPreviews(current => new Map(current).set(path, { kind: 'ready', miniature }));
+        return;
+      }
+    }
     if (previewRequests.current.has(path)) return;
     previewRequests.current.add(path);
     void window.boardLibrary.preview(path).catch((): BoardPreview => ({ kind: 'unavailable' })).then((preview) => {
       previewRequests.current.delete(path);
       if (mounted.current) setPreviews((current) => new Map(current).set(path, preview));
     });
-  }, []);
+  }, [currentMiniature]);
 
   async function openBoard(path: string) {
     if (catalog?.entries.find(entry => entry.path === path)?.currentPreview) {

@@ -29,6 +29,8 @@ import {
 } from '../editor/viewport';
 import { CanvasContextMenu, type CanvasMenuAction, type ClipboardAction } from './CanvasContextMenu';
 import { DraftOverlay, type DraftOverlayHandle } from './DraftOverlay';
+import { makeBoardMiniature } from '../../shared/board-library-preview';
+import type { BoardMiniature } from '../../shared/board-library';
 import { SelectionInspector } from './SelectionInspector';
 import './canvas.css';
 
@@ -45,6 +47,7 @@ export type CanvasHandle = {
   focus(): void;
   applyCodexEdit(board: Board): boolean;
   fitDraft(composer: DOMRect): void;
+  miniature(): BoardMiniature | undefined;
   zoomStep(direction: 'in' | 'out'): void;
   clipboard(action: ClipboardAction): void;
   toggleTree(): void;
@@ -520,6 +523,17 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
     focus: focusViewport,
     zoomStep,
     fitDraft,
+    miniature() {
+      const current = boardRef.current;
+      const measured = boxBounds(layoutRef.current);
+      if (Object.keys(current.boxes).some(id => !measured.has(id))) return;
+      const miniature = makeBoardMiniature(current, layoutMode, measured);
+      if (blocked.length) {
+        const hidden = new Set(blocked);
+        miniature.arrows = miniature.arrows.filter(arrow => !hidden.has(arrow.id));
+      }
+      return miniature;
+    },
     toggleTree() {
       if (clipboardBlocked() || zoomOpenRef.current) return;
       const members = menuRef.current?.ids ?? selectionRef.current;

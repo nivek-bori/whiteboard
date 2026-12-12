@@ -67,6 +67,19 @@ function obstacleOnSegment(
   return obstacleOnSegment(index.right, start, end, padding, from, to, found) || onLeft;
 }
 
+// A connector should not appear to originate from the outside of an object
+// that completely covers its endpoint, even if the normal endpoint gap would
+// place the first visible point beyond the covering box.
+function coveredByOther(index: RectangleIndex, rect: Rect, from: string, to?: string): boolean {
+  function contains(outer: Rect) {
+    return outer.x <= rect.x && outer.y <= rect.y
+      && outer.x + outer.w >= rect.x + rect.w && outer.y + outer.h >= rect.y + rect.h;
+  }
+  if (!contains(index.bounds)) return false;
+  if ('items' in index) return index.items.some(item => item.id !== from && item.id !== to && contains(item.rect));
+  return coveredByOther(index.left, rect, from, to) || coveredByOther(index.right, rect, from, to);
+}
+
 function corners({ x, y, w, h }: Rect): Point[] {
   return [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }];
 }
@@ -133,6 +146,8 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], membership: R
     const endGap = target && membership.has(target.id) ? clearance : 0;
     const showHead = target !== undefined;
     const obstacles = index ??= indexRectangles(boxes);
+    if (coveredByOther(obstacles, from, source.id, target?.id)
+      || (target && coveredByOther(obstacles, to, source.id, target.id))) return null;
     const discovered = new Set<ArrowEndpoint>();
     const clear = (a: Point, b: Point, found?: Set<ArrowEndpoint>) => (
       !obstacleOnSegment(obstacles, a, b, padding, source.id, target?.id, found)

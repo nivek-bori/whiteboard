@@ -31,6 +31,7 @@ export default function App() {
   const [draftState, setDraftState] = useState<{ token: string; draft: CodexDraft } | null>(null);
   const codexDraft = draftState?.token === state?.token ? draftState?.draft ?? null : null;
   const layoutMode = state?.layoutMode ?? defaultTreeLayoutMode;
+  const currentMiniature = useCallback(() => canvas.current?.miniature(), []);
   const overlayOpen = screen !== 'board';
   const connection = useCodexConnection(state?.token, (chatOpen && screen === 'board') || screen === 'settings');
   const focusCanvas = useCallback(() => requestAnimationFrame(() => canvas.current?.focus()), []);
@@ -218,7 +219,7 @@ export default function App() {
       </div>
       {screen === 'switcher' && (
         <div className="workspace-switcher-host" data-workspace-controls>
-          <BoardSwitcher onDismiss={dismissOverlay} documentVersion={`${state?.token}/${state?.revision}/${state?.generation}/${state?.filename}`} />
+          <BoardSwitcher currentMiniature={currentMiniature} onDismiss={dismissOverlay} documentVersion={`${state?.token}/${state?.revision}/${state?.generation}/${state?.filename}`} />
         </div>
       )}
       {screen === 'settings' && (
