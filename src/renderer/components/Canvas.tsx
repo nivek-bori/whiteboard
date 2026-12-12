@@ -315,10 +315,10 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
     // Find the larger usable view at the proposed zoom while keeping the composer clear.
     const leftWidth = composer.left - viewport.left;
     const aboveHeight = composer.top - viewport.top;
-    const left = leftWidth > 96 ? fitCamera([bounds], { w: leftWidth, h: viewport.height }) : null;
-    const above = aboveHeight > 96 ? fitCamera([bounds], { w: viewport.width, h: aboveHeight }) : null;
+    const left = leftWidth > 96 ? fitCamera([bounds], { w: leftWidth, h: viewport.height }, 1) : null;
+    const above = aboveHeight > 96 ? fitCamera([bounds], { w: viewport.width, h: aboveHeight }, 1) : null;
     const fit = above && (!left || above.scale > left.scale) ? above : left;
-    changeCamera(fit ?? fitCamera([bounds], { w: viewport.width, h: viewport.height }));
+    changeCamera(fit ?? fitCamera([bounds], { w: viewport.width, h: viewport.height }, 1));
   }
 
   useLayoutEffect(() => {

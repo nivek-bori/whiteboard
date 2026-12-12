@@ -175,7 +175,7 @@ export function zoomAt(camera: Camera, screenPoint: Point, zoom: number): Camera
   };
 }
 
-export function fitCamera(rectangles: readonly Rect[], viewport: { w: number; h: number }): Camera {
+export function fitCamera(rectangles: readonly Rect[], viewport: { w: number; h: number }, maxScale = 4): Camera {
   if (rectangles.length === 0) return { x: 0, y: 0, scale: 1 };
 
   let left = Infinity;
@@ -190,6 +190,7 @@ export function fitCamera(rectangles: readonly Rect[], viewport: { w: number; h:
   }
   const margin = 48;
   const zoom = clampZoom(Math.min(
+    maxScale,
     (viewport.w - margin * 2) / (right - left),
     (viewport.h - margin * 2) / (bottom - top),
   ));

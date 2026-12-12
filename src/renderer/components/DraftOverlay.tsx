@@ -118,9 +118,29 @@ export const DraftOverlay = forwardRef<DraftOverlayHandle, DraftOverlayProps>(fu
     bounds() {
       if (!drawing.current || (!boxes.length && !arrows.length)) return;
       const { x, y, width, height } = drawing.current.getBBox();
-      return { x, y, w: Math.max(1, width), h: Math.max(1, height) };
+      let left = x, top = y, right = x + width, bottom = y + height;
+      if (layouts) {
+        // Include the labels a changed connector joins, even when those labels
+        // have no draft mark of their own.
+        for (const [graph, items] of [[before, layouts.before], [after, layouts.after]] as const) {
+          const ends = new Set<string>();
+          for (const { id } of arrows) {
+            if (!hasOwn(graph.arrows, id)) continue;
+            ends.add(graph.arrows[id].from);
+            ends.add(graph.arrows[id].to);
+          }
+          for (const { id, rect } of items) {
+            if (!ends.has(id)) continue;
+            left = Math.min(left, rect.x);
+            top = Math.min(top, rect.y);
+            right = Math.max(right, rect.x + rect.w);
+            bottom = Math.max(bottom, rect.y + rect.h);
+          }
+        }
+      }
+      return { x: left, y: top, w: Math.max(1, right - left), h: Math.max(1, bottom - top) };
     },
-  }), [boxes, arrows]);
+  }), [boxes, arrows, layouts, before, after]);
 
   return (
     <div className="wb-draft-overlay" aria-hidden="true">
@@ -132,7 +152,7 @@ export const DraftOverlay = forwardRef<DraftOverlayHandle, DraftOverlayProps>(fu
               {oldPath && <path className="wb-draft-connector is-removed" d={oldPath}
                 style={{ strokeWidth: Math.min(1.5, arrowStrokeWidth(camera.scale) * camera.scale) }} />}
               {newPath && <path className="wb-draft-connector" data-board-color={color}
-                strokeWidth={arrowStrokeWidth(camera.scale) * camera.scale} d={newPath} />}
+                strokeWidth={Math.min(2, arrowStrokeWidth(camera.scale) * camera.scale)} d={newPath} />}
               {removedAt && <path className="wb-draft-mark is-removed" d={crossPath(removedAt, 5 / camera.scale)} />}
               {blockedAt.length > 0 && (
                 <g className="wb-draft-blocked">

@@ -16,8 +16,8 @@ async function verifyStroke(path: Locator, obstacle: Locator) {
     return { x: parseFloat(left), y: parseFloat(top), w: parseFloat(width), h: parseFloat(height) };
   });
   const width = await path.evaluate(el => parseFloat(getComputedStyle(el).strokeWidth));
+  await expect.poll(async () => svgPoints((await path.getAttribute('d'))!)[0].length).toBeGreaterThan(2);
   const points = svgPoints((await path.getAttribute('d'))!);
-  expect(points[0].length).toBeGreaterThan(2);
   for (const subpath of points) {
     for (const [index, end] of subpath.slice(1).entries()) {
       expect(segmentIntersectsRect(subpath[index], end, rect, 4 + width / 2)).toBe(false);
@@ -53,6 +53,8 @@ test('tree router shares bends between pointer previews, canvas selection and th
   const target = await interior(box('target'), 0.5, 0.5);
   const targetLeft = (await box('target').boundingBox())!.x;
   const preview = page.locator('.wb-preview');
+  const view = page.getByTestId('canvas');
+  await view.evaluate(el => el.focus());
   await desk.tool('a');
   await page.mouse.move(source.x, source.y);
   await page.mouse.down();
@@ -60,6 +62,7 @@ test('tree router shares bends between pointer previews, canvas selection and th
   await verifyStroke(preview, wall);
   expect(svgPoints((await preview.getAttribute('d'))!)).toHaveLength(1);
   await page.mouse.move(target.x, target.y);
+  await expect(page.locator('.wb-target')).toBeVisible();
   await verifyStroke(preview, wall);
   const bound = (await preview.getAttribute('d'))!;
   await page.mouse.up();
