@@ -1,5 +1,17 @@
 # Whiteboard acceptance report
 
+## Whiteboard 1.8.0
+
+Release source `481811d`. Verification was scoped to the changed features: TypeScript, 118 distinct relevant unit tests, and 21 distinct packaged desktop scenarios. Focused reruns covered the final changes to draft framing, measured previews and enclosed endpoints.
+
+- **Draft lifecycle.** A live signed-in Codex CLI proposed a box and connector on a disposable board with an empty text answer. The named file retained its original bytes. A follow-up question about the pending proposal received a text answer. History contained both prompts and one answer. Apply saved the change. Targeted tests also exercised revisions, Stop, Discard, document switches, an unrelated external edit, a conflicting edit and single-step undo/redo.
+- **Switcher.** Checked four equal columns; the current tile measured twice an ordinary tile's width and height plus the gap. The current unsaved board was searchable. Checked keyboard navigation around the large tile, stale files, and abbreviated paths in card tooltips. The large tile uses live measured geometry.
+- **Layout.** Equal-depth boxes shared their top coordinate across all 15 ranks on an isolated copy of the 83-node board. Checked 0, 25, 50, 75 and 100% settings. The previous Compact branches inter-rank gap is multiplied by 1.10 after accounting for the tallest label. Retired Short connections settings migrate to 50%.
+- **Routing.** At each of those five settings, all 91 arrows rendered. Measured the distance from every visible shaft segment and arrowhead arm to each unrelated label, subtracting half the painted stroke width. The closest ordinary ink on the test graph was approximately 5.5 world units from an unrelated label. Unit and desktop cases covered bent arrows, narrow endpoints, selection, drag previews, minimum zoom, thumbnails and an enclosed endpoint. An unavailable path leaves the graph edge intact.
+- **Scope.** Drafts and conversation history are per open document session. Draft changes reach disk through the normal save lifecycle after Apply. The router uses bounded work and signals unavailable connectors when it cannot find a clear path.
+
+[Draft preview](acceptance/chat-draft.png) · [Implementation plan](DRAFT_LAYER_PLAN.md)
+
 ## Whiteboard 1.7.0
 
 Build `fb22144` passed TypeScript, 203 unit and filesystem tests, and 41 packaged desktop tests on Apple Silicon. The extracted release passed strict macOS signature verification.
