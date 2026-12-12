@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { initBoardLibrary } from '../../src/main/board-library';
+import { boardDisplayPath, initBoardLibrary } from '../../src/main/board-library';
 import { parseBoard } from '../../src/shared/board';
 import { boardLibraryIpc, searchBoardCatalog } from '../../src/shared/board-library';
 import { makeBoardMiniature } from '../../src/shared/board-library-preview';
@@ -82,6 +82,24 @@ describe('board library', () => {
       recent: [first, second],
       folders: [],
     });
+  });
+
+  it('shows the active unsaved board without persisting a recent path', async () => {
+    const board = parseBoard(diagram('Unsaved'));
+    initBoardLibrary({ userData, open, window: () => window, trusted: () => true,
+      current: () => ({ path: null, token: 'doc', generation: 1, revision: 3, board }) });
+    const { entries } = await list();
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ filename: 'Untitled', folder: '', displayPath: 'Untitled' });
+    expect(await invoke('preview', mainFrame, entries[0].currentPreview)).toMatchObject({ kind: 'ready' });
+    expect(await invoke('preview', mainFrame, 'current:old/3/1')).toEqual({ kind: 'unavailable' });
+  });
+
+  it('abbreviates only the actual home path or its descendants', () => {
+    const home = '/Users/tester';
+    expect(boardDisplayPath(home, home)).toBe('~');
+    expect(boardDisplayPath(home + '/Boards/One.whiteboard', home)).toBe('~/Boards/One.whiteboard');
+    expect(boardDisplayPath('/Users/tester2/Boards', home)).toBe('/Users/tester2/Boards');
   });
 
   it('discovers only files directly inside explicitly chosen folders and preserves duplicate names', async () => {
@@ -250,21 +268,18 @@ describe('board library', () => {
 
   it('uses the current layout preference for each board preview', async () => {
     const path = join(root, 'Tree.whiteboard');
-    const board = parseBoard(diagram('Root'));
-    board.boxes.extra = { x: 240, y: 100, text: 'A considerably wider child' };
-    board.arrows.second = { from: 'start', to: 'extra' };
-    board.trees = { branch: { x: 0, y: 0, members: ['start', 'end', 'extra'] } };
+    const board = parseBoard(await readFile(join(process.cwd(), 'examples/field-study.whiteboard'), 'utf8'));
     await writeFile(path, JSON.stringify(board));
     let mode: TreeLayoutMode = 'compact';
     init(() => mode).remember(path);
     await list();
 
     const compact = makeBoardMiniature(board, 'compact');
-    const short = makeBoardMiniature(board, 'short');
-    expect(short).not.toEqual(compact);
+    const blended = makeBoardMiniature(board, 0.9);
+    expect(blended).not.toEqual(compact);
     expect(await invoke('preview', mainFrame, path)).toEqual({ kind: 'ready', miniature: compact });
-    mode = 'short';
-    expect(await invoke('preview', mainFrame, path)).toEqual({ kind: 'ready', miniature: short });
+    mode = 0.9;
+    expect(await invoke('preview', mainFrame, path)).toEqual({ kind: 'ready', miniature: blended });
   });
 
   it('recovers from a malformed local profile', async () => {

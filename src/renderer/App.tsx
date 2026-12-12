@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { defaultTreeLayoutMode } from '../shared/tree-layout-mode';
 import type { Board } from '../shared/board';
+import type { CodexDraft } from '../shared/codex-chat';
 import type { EditorUpdate, FileAction, WindowState } from '../shared/ipc';
 import { Canvas, type CanvasHandle } from './components/Canvas';
 import { FileStatus } from './components/FileStatus';
@@ -27,12 +28,21 @@ export default function App() {
   const actionRunning = useRef(false);
   const [screen, setScreen] = useState<'board' | 'switcher' | 'settings'>('board');
   const [chatOpen, setChatOpen] = useState(false);
+  const [draftState, setDraftState] = useState<{ token: string; draft: CodexDraft } | null>(null);
+  const codexDraft = draftState?.token === state?.token ? draftState?.draft ?? null : null;
   const layoutMode = state?.layoutMode ?? defaultTreeLayoutMode;
   const overlayOpen = screen !== 'board';
   const connection = useCodexConnection(state?.token, (chatOpen && screen === 'board') || screen === 'settings');
   const focusCanvas = useCallback(() => requestAnimationFrame(() => canvas.current?.focus()), []);
-  const dismissOverlay = useCallback(() => { setScreen('board'); focusCanvas(); }, [focusCanvas]);
+  const dismissOverlay = useCallback(() => {
+    setScreen('board');
+    if (!chatOpen) focusCanvas();
+  }, [chatOpen, focusCanvas]);
   const closeChat = useCallback(() => { setChatOpen(false); focusCanvas(); }, [focusCanvas]);
+  const isCurrentDocument = useCallback((token: string) => local.current?.token === token, []);
+  const onDraftChange = useCallback((token: string, draft: CodexDraft | null) => {
+    if (local.current?.token === token) setDraftState(draft ? { token, draft } : null);
+  }, []);
   const toggleSurface = useCallback((target: WorkspaceToggle, nativeEdit?: 'cut' | 'copy' | 'paste') => {
     if (target === 'native-edit' || target === 'copy' || target === 'plain-copy' || target === 'cut' || target === 'paste') {
       const focused = document.activeElement;
@@ -100,6 +110,7 @@ export default function App() {
           activityVersion: next.activityVersion, active: false, board: next.board,
         };
         canvas.current?.load(next.board, true);
+        setDraftState(null);
         setScreen('board');
         setRequestError(null);
       } else if (next.revision > current.revision) {
@@ -188,20 +199,26 @@ export default function App() {
       </div>
       <div className="workspace-content" inert={overlayOpen}>
         <div className="workspace-board">
-          <Canvas layoutMode={layoutMode} ref={canvas} onCommit={onCommit} onActivity={onActivity} />
+          <Canvas layoutMode={layoutMode} codexDraft={codexDraft} ref={canvas} onCommit={onCommit} onActivity={onActivity} />
           <FileStatus state={state} blocked={pointerActive || inAction || Boolean(state?.saving)}
             requestError={requestError} onAction={action} />
         </div>
+        {codexDraft && !chatOpen && (
+          <button type="button" className="workspace-draft-label workspace-draft-reopen" data-workspace-controls
+            aria-label="Open Draft" onClick={() => toggleSurface('chat')}>Draft</button>
+        )}
         {state && (
           <div className="workspace-chat-host" data-workspace-controls hidden={!chatOpen}>
             <CodexSidebar key={state.token} token={state.token} visible={chatOpen && !overlayOpen}
-              onClose={closeChat} connection={connection} />
+              draft={codexDraft} isCurrentDocument={isCurrentDocument} onDraftChange={onDraftChange}
+              onClose={closeChat} connection={connection} onApplied={focusCanvas}
+              onViewDraft={(composer) => canvas.current?.fitDraft(composer)} />
           </div>
         )}
       </div>
       {screen === 'switcher' && (
         <div className="workspace-switcher-host" data-workspace-controls>
-          <BoardSwitcher onDismiss={dismissOverlay} />
+          <BoardSwitcher onDismiss={dismissOverlay} documentVersion={`${state?.token}/${state?.revision}/${state?.generation}/${state?.filename}`} />
         </div>
       )}
       {screen === 'settings' && (

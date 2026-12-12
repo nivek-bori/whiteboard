@@ -15,23 +15,28 @@ test('layout choices reposition the open diagram, persist on launch, and preserv
     return [style.left, style.top];
   }));
   const initialSettings = await openSettings(desk);
-  await expect(initialSettings.getByRole('radio', { name: 'Fewer crossings' })).toBeChecked();
+  await expect(initialSettings.getByRole('slider', { name: 'Tree layout blend' })).toHaveValue('100');
   await initialSettings.getByRole('button', { name: 'Done' }).click();
   const samples = new Set<string>();
-  for (const name of ['Compact branches', 'Fewer crossings', 'Short connections']) {
+  let previous = await positions();
+  for (const percent of [0, 100, 65]) {
     const settings = await openSettings(desk);
-    const choice = settings.getByRole('radio', { name, exact: true });
-    await choice.click();
-    await expect(choice).toBeChecked();
+    const slider = settings.getByRole('slider', { name: 'Tree layout blend' });
+    if (percent === 0) await slider.press('Home');
+    else if (percent === 100) await slider.press('End');
+    else await slider.fill(String(percent));
+    await expect(slider).toHaveValue(String(percent));
     await expect(settings.getByRole('group', { name: 'Tree layout' })).toHaveAttribute('aria-busy', 'false');
     await settings.getByRole('button', { name: 'Done' }).click();
-    samples.add(JSON.stringify(await positions()));
+    await expect.poll(positions).not.toEqual(previous);
+    previous = await positions();
+    samples.add(JSON.stringify(previous));
   }
   expect(samples.size).toBe(3);
   expect(await readFile(file, 'utf8')).toBe(original);
   await withRelaunchedProfile(desk, async (other) => {
     const settings = await openSettings(other);
-    await expect(settings.getByRole('radio', { name: 'Short connections' })).toBeChecked();
+    await expect(settings.getByRole('slider', { name: 'Tree layout blend' })).toHaveValue('65');
   });
 });
 

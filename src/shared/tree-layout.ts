@@ -1,6 +1,6 @@
 import { clipArrowShaft, segmentIntersectsRect, TREE_ARROW_CLEARANCE, type ArrowShaft, type Point, type Rect } from './geometry';
 import { compactCenters } from './tree-layout-compact';
-import type { TreeLayoutMode } from './tree-layout-mode';
+import { treeLayoutBlend, type TreeLayoutMode } from './tree-layout-mode';
 
 export interface LayoutNode {
   index: number;
@@ -18,8 +18,6 @@ type LayoutEdge = readonly [LayoutNode, LayoutNode];
 const NODE_GAP = 63;
 const COMPONENT_GAP = 162;
 const EDGE_GAP = 72;
-const CROSS_RANK_Y_GAP = 27;
-const CROSS_RANK_X_PADDING = 9;
 const LABEL_PADDING = 4;
 const SWEEPS = 8;
 const MAX_EXACT_EDGES = 200;
@@ -48,58 +46,27 @@ function componentsOf(ranked: readonly LayoutNode[]) {
   return components;
 }
 
-/** Range maxima over the horizontal strips defined by the measured rectangles. */
-class Skyline {
-  private readonly max: Float64Array;
-  private readonly floor: Float64Array;
-
-  constructor(private readonly strips: number) {
-    this.max = new Float64Array(strips * 4);
-    this.floor = new Float64Array(strips * 4);
+/** All components of one tree share the same vertical positions. */
+function rankTopsOf(ranked: readonly LayoutNode[]) {
+  const heights: number[] = [];
+  const fanOut: number[] = [];
+  for (const node of ranked) {
+    const rank = node.rank;
+    heights[rank] = Math.max(heights[rank] ?? 0, node.h);
+    const extraGap = Math.min(24, Math.max(0, node.children.length - 1) * 4);
+    fanOut[rank] = Math.max(fanOut[rank] ?? 0, extraGap);
   }
-
-  bottom(from: number, to: number, index = 1, left = 0, right = this.strips): number {
-    if (to <= left || from >= right) return 0;
-    if (from <= left && right <= to) return this.max[index];
-    const middle = (left + right) >> 1;
-    return Math.max(this.floor[index],
-      this.bottom(from, to, index * 2, left, middle),
-      this.bottom(from, to, index * 2 + 1, middle, right));
+  const tops = [0];
+  for (let rank = 0; rank + 1 < heights.length; rank++) {
+    tops.push(tops[rank] + heights[rank] + (EDGE_GAP + fanOut[rank]) * 1.1);
   }
-
-  reserve(from: number, to: number, bottom: number, index = 1, left = 0, right = this.strips) {
-    if (to <= left || from >= right) return;
-    this.max[index] = Math.max(this.max[index], bottom);
-    if (from <= left && right <= to) {
-      this.floor[index] = Math.max(this.floor[index], bottom);
-      return;
-    }
-    const middle = (left + right) >> 1;
-    this.reserve(from, to, bottom, index * 2, left, middle);
-    this.reserve(from, to, bottom, index * 2 + 1, middle, right);
-  }
+  return tops;
 }
 
-function compactVertically(ranked: readonly LayoutNode[], centers: Centers): Positions {
-  const extents = ranked.map((node) => {
-    const x = centers.get(node)! - node.w / 2;
-    return { node, x, left: x - CROSS_RANK_X_PADDING, right: x + node.w + CROSS_RANK_X_PADDING };
-  });
-  const coordinates = [...new Set(extents.flatMap(({ left, right }) => [left, right]))].sort((a, b) => a - b);
-  const indices = new Map(coordinates.map((x, i) => [x, i]));
-  const skyline = new Skyline(coordinates.length - 1);
+function positionsOf(ranked: readonly LayoutNode[], centers: Centers, rankTops: readonly number[]): Positions {
   const result: Positions = new Map();
-  for (const { node, x, left, right } of extents) {
-    const from = indices.get(left)!;
-    const to = indices.get(right)!;
-    let y = skyline.bottom(from, to);
-    for (const parent of node.parents) {
-      const rect = result.get(parent)!;
-      const fanOut = Math.min(24, Math.max(0, parent.children.length - 1) * 4);
-      y = Math.max(y, rect.y + rect.h + EDGE_GAP + fanOut);
-    }
-    result.set(node, { x, y, w: node.w, h: node.h });
-    skyline.reserve(from, to, y + node.h + CROSS_RANK_Y_GAP);
+  for (const node of ranked) {
+    result.set(node, { x: centers.get(node)! - node.w / 2, y: rankTops[node.rank], w: node.w, h: node.h });
   }
   return result;
 }
@@ -268,7 +235,10 @@ function rowsOf(ranked: LayoutNode[]) {
   return rows;
 }
 
-function sweepRows(ranked: LayoutNode[], initial: Positions, edges: LayoutEdge[], short: boolean, upwards = false) {
+function sweepRows(
+  ranked: LayoutNode[], rankTops: readonly number[], initial: Positions, edges: LayoutEdge[],
+  short: boolean, upwards = false,
+) {
   let best = score(initial, edges, short);
   const { left, right } = boundsOf(initial);
   const midpoint = left + (right - left) / 2;
@@ -278,15 +248,17 @@ function sweepRows(ranked: LayoutNode[], initial: Positions, edges: LayoutEdge[]
 
   for (let sweep = 0; sweep < SWEEPS; sweep++) {
     arrangeRows(rows, centers, sweep % 2 === Number(upwards), short);
-    const candidate = score(compactVertically(ranked, centers), edges, short, best.crossings);
+    const candidate = score(positionsOf(ranked, centers, rankTops), edges, short, best.crossings);
     if (improves(candidate, best)) best = candidate;
   }
 
   return best;
 }
 
-function reduceCrossings(ranked: LayoutNode[], edges: LayoutEdge[], initial: Positions, shortest: Positions) {
-  let best = sweepRows(ranked, initial, edges, false);
+function reduceCrossings(
+  ranked: LayoutNode[], rankTops: readonly number[], edges: LayoutEdge[], initial: Positions, shortest: Positions,
+) {
+  let best = sweepRows(ranked, rankTops, initial, edges, false);
   const shortCandidate = score(shortest, edges, false, best.crossings);
   if (improves(shortCandidate, best)) best = shortCandidate;
 
@@ -295,7 +267,7 @@ function reduceCrossings(ranked: LayoutNode[], edges: LayoutEdge[], initial: Pos
   const rows = rowsOf(ranked);
   const seed = new Map<LayoutNode, number>();
   for (const row of rows) packRow(row, seed);
-  const memberOrder = sweepRows(ranked, compactVertically(ranked, seed), edges, false, true);
+  const memberOrder = sweepRows(ranked, rankTops, positionsOf(ranked, seed, rankTops), edges, false, true);
   if (improves(memberOrder, best)) best = memberOrder;
 
   for (const row of rows) {
@@ -305,12 +277,12 @@ function reduceCrossings(ranked: LayoutNode[], edges: LayoutEdge[], initial: Pos
     for (const [i, node] of row.entries()) (i % 2 ? left : right).push(node);
     packRow([...left.reverse(), ...right], seed);
   }
-  const hubsCentered = sweepRows(ranked, compactVertically(ranked, seed), edges, false);
+  const hubsCentered = sweepRows(ranked, rankTops, positionsOf(ranked, seed, rankTops), edges, false);
   if (improves(hubsCentered, best)) best = hubsCentered;
 
   // Refine with exact shaft intersections where pairwise scoring is small.
   // Every swap preserves the pair's occupied horizontal span, even with
-  // unequal widths. Recomputing vertical positions accounts for interleaving.
+  // unequal widths.
   if (edges.length > MAX_EXACT_EDGES || ranked.length * edges.length ** 2 > 1_600_000) return best.positions;
   const centers = new Map(ranked.map((node) => [node, best.positions.get(node)!.x + node.w / 2]));
   for (const row of rows) row.sort((a, b) => centers.get(a)! - centers.get(b)!);
@@ -326,7 +298,7 @@ function reduceCrossings(ranked: LayoutNode[], edges: LayoutEdge[], initial: Pos
         const shift = (a.w - b.w) / 2;
         centers.set(b, ax - shift);
         centers.set(a, bx - shift);
-        const candidate = score(compactVertically(ranked, centers), edges, false, best.crossings);
+        const candidate = score(positionsOf(ranked, centers, rankTops), edges, false, best.crossings);
         if (improves(candidate, best)) {
           best = candidate;
           row[i - 1] = b;
@@ -344,7 +316,7 @@ function reduceCrossings(ranked: LayoutNode[], edges: LayoutEdge[], initial: Pos
     let bestShift = 0;
     for (const shift of [-2 * NODE_GAP, -NODE_GAP, NODE_GAP, 2 * NODE_GAP]) {
       for (const [i, node] of row.entries()) centers.set(node, prior[i] + shift);
-      const candidate = score(compactVertically(ranked, centers), edges, false, best.crossings);
+      const candidate = score(positionsOf(ranked, centers, rankTops), edges, false, best.crossings);
       if (improves(candidate, best)) {
         best = candidate;
         bestShift = shift;
@@ -358,7 +330,7 @@ function reduceCrossings(ranked: LayoutNode[], edges: LayoutEdge[], initial: Pos
       for (let i = 1; i < row.length; i++) {
         for (const [start, stop, shift] of [[0, i, -gap], [i, row.length, gap]]) {
           for (let j = start; j < stop; j++) centers.set(row[j], centers.get(row[j])! + shift);
-          const candidate = score(compactVertically(ranked, centers), edges, false, best.crossings);
+          const candidate = score(positionsOf(ranked, centers, rankTops), edges, false, best.crossings);
           if (improves(candidate, best)) best = candidate;
           else for (let j = start; j < stop; j++) centers.set(row[j], centers.get(row[j])! - shift);
         }
@@ -368,19 +340,81 @@ function reduceCrossings(ranked: LayoutNode[], edges: LayoutEdge[], initial: Pos
   return best.positions;
 }
 
+function centeredOnBounds(positions: Positions) {
+  const { left, right } = boundsOf(positions);
+  const midpoint = left + (right - left) / 2;
+  return new Map([...positions].map(([node, rect]) => [node, rect.x + rect.w / 2 - midpoint]));
+}
+
+function blendLayouts(
+  ranked: LayoutNode[], rankTops: readonly number[], edges: LayoutEdge[],
+  compact: Positions, targets: readonly Positions[], blend: number,
+) {
+  const origin = centeredOnBounds(compact);
+  const compactBounds = boundsOf(compact);
+  const compactWidth = compactBounds.right - compactBounds.left;
+  const baseline = score(compact, edges, false);
+
+  function cost(positions: Positions) {
+    const centers = centeredOnBounds(positions);
+    let movement = 0;
+    for (const [node, center] of centers) movement += Math.abs(center - origin.get(node)!);
+    const { left, right } = boundsOf(positions);
+    const widthCost = Math.max(0, (right - left - compactWidth) / Math.max(NODE_GAP, compactWidth));
+    const compactCost = movement / (positions.size * 2 * NODE_GAP) + widthCost;
+    const traffic = score(positions, edges, false);
+    const routingCost = traffic.crossings / Math.max(1, baseline.crossings)
+      + 0.35 * traffic.labelHits / Math.max(1, baseline.labelHits)
+      + 0.15 * traffic.length / Math.max(1, baseline.length);
+    return (1 - blend) * compactCost + blend * routingCost;
+  }
+
+  const rows = rowsOf(ranked);
+  let best = compact;
+  let bestCost = Infinity;
+  for (const target of targets) {
+    const endpoint = centeredOnBounds(target);
+    const preferred = new Map(ranked.map((node) => {
+      const x = origin.get(node)!;
+      return [node, x + (endpoint.get(node)! - x) * blend];
+    }));
+    // Try both legal orders. When they disagree, project before scoring so
+    // an order change cannot leave boxes on top of each other.
+    for (const order of [origin, endpoint]) {
+      const centers = new Map<LayoutNode, number>();
+      for (const row of rows) {
+        row.sort((a, b) => order.get(a)! - order.get(b)!);
+        placeRow(row, row.map((node) => preferred.get(node)!), centers);
+      }
+      const candidate = positionsOf(ranked, centers, rankTops);
+      const candidateCost = cost(candidate);
+      if (candidateCost < bestCost - 1e-9) {
+        best = candidate;
+        bestCost = candidateCost;
+      }
+    }
+  }
+  return best;
+}
+
 export function arrangeTree(ranked: readonly LayoutNode[], anchor: Point, mode: TreeLayoutMode): Rect[] {
   const result: Rect[] = [];
+  const rankTops = rankTopsOf(ranked);
+  const blend = treeLayoutBlend(mode);
   let nextX = 0;
   for (const component of componentsOf(ranked)) {
-    let positions = compactVertically(component, compactCenters(component, NODE_GAP));
-    // A chain or singleton has no ordering choices and already has minimum edge gaps.
-    if (mode !== 'compact' && component.at(-1)!.rank < component.length - 1) {
+    const compact = positionsOf(component, compactCenters(component, NODE_GAP), rankTops);
+    let positions = compact;
+    // A chain or singleton has no horizontal ordering choices.
+    if (blend > 0 && component.at(-1)!.rank < component.length - 1) {
       const edges: LayoutEdge[] = [];
       for (const node of component) {
         for (const child of node.children) edges.push([node, child]);
       }
-      const shortest = sweepRows(component, positions, edges, true).positions;
-      positions = mode === 'short' ? shortest : reduceCrossings(component, edges, positions, shortest);
+      const shortest = sweepRows(component, rankTops, compact, edges, true).positions;
+      const crossings = reduceCrossings(component, rankTops, edges, compact, shortest);
+      positions = blend === 1 ? crossings
+        : blendLayouts(component, rankTops, edges, compact, [shortest, crossings], blend);
     }
     const { left, right } = boundsOf(positions);
     for (const [node, rect] of positions) result[node.index] = { ...rect, x: nextX + (rect.x - left) };

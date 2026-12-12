@@ -22,9 +22,29 @@ async function ask(desk: Desktop, message: string) {
   await desk.page.getByRole('button',{name:'Send',exact:true}).click();
 }
 
-test('Codex adds a connected box as a single undoable, saved edit',async({desk})=>{
+test('a connected draft is visible off disk and applies as one undoable edit',async({desk})=>{
   const file=await openFixture(desk); const initial=await disk(file);
+  const {page}=desk;
+  const chat=page.getByRole('complementary',{name:'Chat'});
+  const preview=page.locator('[data-draft-box-id="codex-added"]');
   await ask(desk,addRequest);
+  await expect(preview).toBeVisible();
+  await expect(preview).toHaveCSS('pointer-events','none');
+  await expect(page.locator('[data-draft-arrow-id="codex-edge"] path')).toBeVisible();
+  await expect(chat.getByRole('group',{name:'Assistant'})).toHaveCount(0);
+  await expect(desk.box('Added by Codex')).toHaveCount(0);
+  await expect(desk.arrows).toHaveCount(1);
+  expect(await disk(file)).toEqual(initial);
+  await page.getByTestId('canvas').dispatchEvent('wheel',{deltaX:2500,deltaY:2500,bubbles:true,cancelable:true});
+  await expect(preview).not.toBeInViewport();
+  await chat.getByRole('button',{name:'View Draft'}).click();
+  await expect(preview).toBeInViewport();
+  await chat.getByRole('button',{name:'Close Chat'}).click();
+  await expect(preview).toBeInViewport();
+  await page.getByRole('button',{name:'Open Draft'}).click();
+  await chat.getByRole('button',{name:'Apply',exact:true}).click();
+  await expect(chat.getByRole('button',{name:'Apply',exact:true})).toHaveCount(0);
+  await expect(preview).toHaveCount(0);
   await expect(desk.box('Added by Codex')).toHaveCount(1);
   await expect(desk.arrows).toHaveCount(2);
   await expect.poll(async()=>Boolean((await disk(file)).boxes['codex-added'])).toBe(true);
@@ -39,7 +59,7 @@ test('Codex adds a connected box as a single undoable, saved edit',async({desk})
   await expect.poll(()=>disk(file)).toEqual(edited);
 });
 
-test('external replacement invalidates an in-flight Codex edit',async({desk})=>{
+test('an in-flight draft merges with an unrelated external edit on Apply',async({desk})=>{
   const file=await openFixture(desk);
   await ask(desk,delayedRequest);
   await expect(desk.page.getByRole('button',{name:'Stop'})).toBeVisible();
@@ -47,10 +67,70 @@ test('external replacement invalidates an in-flight Codex edit',async({desk})=>{
   const raw=JSON.stringify(current,null,4)+'\n';
   await replaceFile(file,raw);await expect(desk.box('Externally revised')).toBeVisible();
   await expect(desk.page.getByRole('button',{name:'Stop'})).toHaveCount(0);
-  await expect(desk.page.getByRole('log',{name:'Chat messages'})).toContainText(/board changed/i);
+  const preview=desk.page.locator('[data-draft-box-id="codex-delayed"]');
+  await expect(preview).toBeVisible();
   expect(await readFile(file,'utf8')).toBe(raw);
   await expect(desk.boxes).toHaveCount(2);
-  await expect(desk.page.getByRole('textbox',{name:'Message'})).toHaveValue(delayedRequest);
+  await desk.page.getByRole('button',{name:'Apply',exact:true}).click();
+  await expect.poll(async()=>Boolean((await disk(file)).boxes['codex-delayed'])).toBe(true);
+  expect((await disk(file)).boxes.claim.text).toBe('Externally revised');
+});
+
+test('reviewing a draft after an overlapping live edit keeps it available on conflict',async({desk})=>{
+  const file=await openFixture(desk);
+  const {page}=desk;
+  const chat=page.getByRole('complementary',{name:'Chat'});
+  const preview=page.locator('[data-draft-box-id="claim"]');
+  await ask(desk,'Rename claim to Draft title');
+  await expect(preview).toHaveText('Draft title');
+  await ask(desk,'What would be on the board?');
+  await expect(chat.getByRole('group',{name:'Assistant'})).toContainText('Boxes: Draft title');
+  await expect(preview).toBeVisible();
+  await ask(desk,'Wait');
+  await chat.getByRole('button',{name:'Stop',exact:true}).click();
+  await expect(chat.getByRole('status')).toHaveText('Stopped.');
+  await expect(preview).toBeVisible();
+  const live=await disk(file); live.boxes.claim.text='Conflicting live title';
+  const raw=JSON.stringify(live,null,2)+'\n';
+  await replaceFile(file,raw);
+  await expect(desk.box('Conflicting live title')).toBeVisible();
+  await chat.getByRole('button',{name:'Apply',exact:true}).click();
+  await expect(chat.getByRole('status')).toContainText(/draft conflicts/i);
+  await expect(preview).toBeVisible();
+  await chat.getByRole('button',{name:'Discard',exact:true}).click();
+  await expect(preview).toHaveCount(0);
+  expect(await readFile(file,'utf8')).toBe(raw);
+});
+
+test('draft removal and movement marks render in both appearances and clear on switch',async({desk},info)=>{
+  const file=await openFixture(desk);
+  const {page}=desk;
+  const initial=await readFile(file,'utf8');
+  await ask(desk,'Remove claim and move evidence');
+  const chat=page.getByRole('complementary',{name:'Chat'});
+  await expect(chat.getByText('Draft',{exact:true})).toBeVisible();
+  const removal=page.locator('[data-draft-box-outline="claim"] .wb-draft-mark');
+  const connector=page.locator('[data-draft-arrow-id="supports"] .wb-draft-connector.is-removed');
+  const moved=page.locator('[data-draft-box-id="evidence"]');
+  for (const theme of ['light','dark'] as const) {
+    await nativeAppearance(desk.app,theme);
+    await expect.poll(()=>page.evaluate(()=>matchMedia('(prefers-color-scheme: dark)').matches)).toBe(theme==='dark');
+    await expect(removal).toBeAttached();
+    await expect(removal).toHaveCSS('stroke',theme==='dark'?'rgb(239, 154, 133)':'rgb(156, 81, 66)');
+    await expect(connector).toBeVisible();
+    await expect(moved).toHaveCSS('left','160px');
+    await expect(desk.boxes).toHaveCount(2);
+    await expect(desk.arrows).toHaveCount(1);
+    await mkdir(info.outputDir,{recursive:true});
+    await page.screenshot({path:info.outputPath('draft-'+theme+'.png')});
+  }
+  await ask(desk,delayedRequest);
+  await expect(chat.getByRole('button',{name:'Stop',exact:true})).toBeVisible();
+  await desk.menu('New');
+  await expect(desk.boxes).toHaveCount(0);
+  await expect(page.locator('.wb-draft-overlay')).toHaveCount(0);
+  await expect(chat.getByRole('button',{name:'History',exact:true})).toHaveCount(0);
+  expect(await readFile(file,'utf8')).toBe(initial);
 });
 
 test('Settings hosts both sections; zoom keys preserve draft, center, and plain percentage',async({desk},info)=>{

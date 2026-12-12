@@ -6,11 +6,12 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { isAbsolute, join } from 'node:path';
 import type { Board } from '../shared/board';
 import { codexChatIpc, maxCodexMessageLength } from '../shared/codex-chat';
-import type { CodexConnection, CodexReply } from '../shared/codex-chat';
+import type { CodexConnection, CodexDraft, CodexDraftResult, CodexReply } from '../shared/codex-chat';
+import { mergeDraft } from '../shared/draft-merge';
 import { applyCodexProposal } from './codex-chat-edits';
 import {
   isExecutable, makeCodexPrompt, probeCodex, runCodexTurn,
-  type CodexExchange, type CodexProbe,
+  type CodexDraftContext, type CodexExchange, type CodexProbe,
 } from './codex-chat-provider';
 
 interface EditBase {
@@ -28,6 +29,10 @@ interface CodexChatOptions {
   applyEdit: (base: EditBase, board: Board, signal: AbortSignal) => Promise<boolean>;
 }
 
+const draftFailure = (error: string): CodexDraftResult => ({ ok: false, error });
+const staleDraft = 'This Codex draft is no longer available on this board.';
+const draftBusy = 'Wait for the current Codex action to finish.';
+
 export function initCodexChat(options: CodexChatOptions): { reset(): void } {
   const preference = join(options.userData, 'codex-chat.json');
   let custom: string | null = null;
@@ -43,7 +48,9 @@ export function initCodexChat(options: CodexChatOptions): { reset(): void } {
 
   let epoch = 0;
   let history: CodexExchange[] = [];
+  let pending: { token: string; draft: CodexDraft } | null = null;
   let active: AbortController | null = null;
+  let applying: AbortController | null = null;
   let probing: AbortController | null = null;
   let connection: CodexProbe | null = null;
   let choosing = false;
@@ -51,8 +58,11 @@ export function initCodexChat(options: CodexChatOptions): { reset(): void } {
   function reset() {
     epoch++;
     history = [];
+    pending = null;
     active?.abort();
     active = null;
+    applying?.abort();
+    applying = null;
     probing?.abort();
     probing = null;
   }
@@ -133,12 +143,25 @@ export function initCodexChat(options: CodexChatOptions): { reset(): void } {
       return { kind: 'error', detail: 'Enter a message up to 8,000 characters.' };
     }
     if (active) return { kind: 'error', detail: 'Wait for the current reply or press Stop.' };
+    if (applying) return { kind: 'error', detail: draftBusy };
     const installation = connection?.installation;
     if (!installation) return { kind: 'error', detail: 'Check the Codex connection and send the message again.', reconnect: true };
 
-    const base = { token: source.token, revision: source.revision, generation: source.generation };
     const question = message.trim();
-    const prompt = makeCodexPrompt(source.board, history, question);
+    const base = source.board;
+    let working = base;
+    let draftContext: CodexDraftContext | undefined;
+    const prior = pending?.token === source.token ? pending.draft : undefined;
+    if (prior) {
+      const rebased = mergeDraft(prior.base, prior.candidate, base);
+      if (rebased.ok) {
+        working = rebased.board;
+        draftContext = { kind: 'preview' };
+      } else {
+        draftContext = { kind: 'conflict', prior, error: rebased.error };
+      }
+    }
+    const prompt = makeCodexPrompt(working, history, question, draftContext);
     if (!prompt) {
       return { kind: 'error', detail: 'This board is too large to send to Codex. Try a smaller board.' };
     }
@@ -146,44 +169,69 @@ export function initCodexChat(options: CodexChatOptions): { reset(): void } {
     active = controller;
     try {
       const reply = await runCodexTurn(installation, prompt, controller.signal);
-      const current = sourceFor(event, token);
-      if (active !== controller || controller.signal.aborted || !current) return { kind: 'stopped' };
+      if (active !== controller || controller.signal.aborted || !sourceFor(event, token)) return { kind: 'stopped' };
       if (reply.kind !== 'proposal') return reply;
       const { proposal } = reply;
+      let draft: CodexDraft | undefined;
       if (proposal.operations.length > 0) {
-        if (current.revision !== base.revision || current.generation !== base.generation) {
-          return { kind: 'error', detail: 'The board changed while Codex was responding. Send the message again.' };
-        }
-        if (current.blocked) {
-          return { kind: 'error', detail: 'Finish the active board action or resolve the file conflict, then send the edit again.' };
-        }
-        let updated: Board;
         try {
-          updated = applyCodexProposal(source.board, question, proposal, options.layoutMode?.());
+          const candidate = applyCodexProposal(working, question, proposal, options.layoutMode?.());
+          draft = { id: randomUUID(), base, candidate };
+          pending = { token: source.token, draft };
         } catch (error) {
           const detail = error instanceof Error ? error.message : 'Codex proposed an invalid board edit.';
           return { kind: 'error', detail };
-        }
-        let applied = false;
-        try {
-          applied = await options.applyEdit(base, updated, controller.signal);
-        } catch {
-          // The editor could not acknowledge the edit.
-        }
-        if (active !== controller || !sourceFor(event, token) || (!applied && controller.signal.aborted)) {
-          return { kind: 'stopped' };
-        }
-        if (!applied) {
-          return { kind: 'error', detail: 'Whiteboard couldn’t apply the Codex edit. Check the current board and send the edit again.' };
         }
       }
       history.push({ question, answer: proposal.answer });
       // Keep enough exchanges for prompt construction without retaining unbounded history.
       if (history.length > 100) history.shift();
-      return { kind: 'answer', text: proposal.answer };
+      return { kind: 'answer', text: proposal.answer, ...(draft && { draft }) };
     } finally {
       if (active === controller) active = null;
     }
+  });
+
+  ipcMain.handle(codexChatIpc.applyDraft, async (event, token: unknown, id: unknown): Promise<CodexDraftResult> => {
+    const source = sourceFor(event, token);
+    const proposal = pending;
+    if (!source || !proposal || proposal.token !== source.token || proposal.draft.id !== id) return draftFailure(staleDraft);
+    if (active || applying) return draftFailure(draftBusy);
+    if (source.blocked) {
+      return draftFailure('Finish the active board action or resolve the file conflict, then apply the draft again.');
+    }
+    const { base, candidate } = proposal.draft;
+    const merged = mergeDraft(base, candidate, source.board);
+    if (!merged.ok) return merged;
+    if (merged.board === source.board) {
+      pending = null;
+      return { ok: true };
+    }
+
+    const controller = new AbortController();
+    applying = controller;
+    const expected = { token: source.token, revision: source.revision, generation: source.generation };
+    try {
+      const applied = await options.applyEdit(expected, merged.board, controller.signal);
+      if (applying !== controller || !sourceFor(event, token)) return draftFailure(staleDraft);
+      if (applied) {
+        pending = null;
+        return { ok: true };
+      }
+    } catch {
+      if (applying !== controller || !sourceFor(event, token)) return draftFailure(staleDraft);
+    } finally {
+      if (applying === controller) applying = null;
+    }
+    return draftFailure('Whiteboard couldn’t apply the draft. Check the current board and try applying again.');
+  });
+
+  ipcMain.handle(codexChatIpc.discardDraft, (event, token: unknown, id: unknown): CodexDraftResult => {
+    const source = sourceFor(event, token);
+    if (!source || !pending || pending.token !== source.token || pending.draft.id !== id) return draftFailure(staleDraft);
+    if (active || applying) return draftFailure(draftBusy);
+    pending = null;
+    return { ok: true };
   });
 
   ipcMain.handle(codexChatIpc.stop, (event, token: unknown) => {

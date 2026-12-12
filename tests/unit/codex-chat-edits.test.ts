@@ -75,6 +75,15 @@ describe('Codex board operations', () => {
     expect(() => applyCodexProposal(original, request, proposal([box], null))).toThrow('latest message');
   });
 
+  it('accepts a draft with an empty answer', () => {
+    const edit = { answer: '', editRequest: request, operations: [box] };
+    expect(parseCodexProposal(JSON.stringify(edit))).toEqual(edit);
+  });
+
+  it('reports an empty response with no operations', () => {
+    expect(() => parseCodexProposal('{"answer":"","editRequest":null,"operations":[]}')).toThrow('no answer or draft');
+  });
+
   it('rejects a batch with no net change or too many operations', () => {
     expect(() => applyCodexProposal(board(), request, proposal([box, { kind: 'remove-box', id: box.id }]))).toThrow('unchanged');
     expect(() => proposal(Array(maxCodexOperations + 1).fill(box))).toThrow(`more than ${maxCodexOperations}`);

@@ -97,7 +97,7 @@
   cursor: default;
 }
 
-.wb-settings :is(button, summary):focus-visible {
+.wb-settings :is(button, summary, input[type='range']):focus-visible {
   outline: 2px solid var(--wb-selection);
   outline-offset: 2px;
 }
@@ -196,18 +196,35 @@
   font-weight: 650;
 }
 
-.wb-layout-options label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
+.wb-layout-slider {
+  display: grid;
+  gap: 5px;
+  padding: 8px 10px 10px;
   border: 1px solid var(--wb-panel-border);
+  border-radius: 8px;
   background: var(--wb-surface);
+}
+
+.wb-layout-slider > span {
+  justify-self: center;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.wb-layout-slider input {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--wb-selection);
   cursor: pointer;
 }
-.wb-layout-options label:first-of-type { border-radius: 8px 8px 0 0; }
-.wb-layout-options label:last-of-type { border-radius: 0 0 8px 8px; }
-.wb-layout-options label + label { border-top: 0; }
-.wb-layout-options input { margin: 0; accent-color: var(--wb-selection); }
-.wb-layout-options small { display: block; color: var(--wb-settings-muted); font-size: 12px; }
+
+.wb-layout-endpoints {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--wb-settings-muted);
+  font-size: 12px;
+}
+
+.wb-layout-endpoints > :last-child { text-align: right; }
 .wb-layout-options p { color: var(--wb-warning-ink); }

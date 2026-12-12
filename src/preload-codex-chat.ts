@@ -13,6 +13,8 @@ const bridge: CodexChatBridge = {
   chooseBinary: (token) => ipcRenderer.invoke(codexChatIpc.chooseBinary, token),
   send: (token, message) => ipcRenderer.invoke(codexChatIpc.send, token, message),
   stop: (token) => ipcRenderer.invoke(codexChatIpc.stop, token),
+  applyDraft: (token, id) => ipcRenderer.invoke(codexChatIpc.applyDraft, token, id),
+  discardDraft: (token, id) => ipcRenderer.invoke(codexChatIpc.discardDraft, token, id),
 };
 
 contextBridge.exposeInMainWorld('codexChat', bridge);

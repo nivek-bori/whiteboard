@@ -12,18 +12,31 @@ describe('tree layout preference', () => {
 
   it('uses the default for missing, unknown and malformed preferences', async () => {
     expect(readLayoutMode(profile)).toBe(defaultTreeLayoutMode);
-    for (const data of ['{', 'null', '{"mode":"random"}']) {
+    for (const data of ['{', 'null', '{"mode":"random"}', '{"mode":-0.1}', '{"mode":1.1}', '{"mode":"0.37"}']) {
       await writeFile(join(profile, 'tree-layout.json'), data);
       expect(readLayoutMode(profile)).toBe(defaultTreeLayoutMode);
     }
   });
 
-  it('persists all choices and rejects an invalid replacement', () => {
-    for (const mode of ['compact', 'short', 'crossings']) {
+  it('preserves saved endpoints and migrates the retired layout to the midpoint', async () => {
+    for (const [stored, expected] of [['compact', 'compact'], ['crossings', 'crossings'], ['short', 0.5]]) {
+      await writeFile(join(profile, 'tree-layout.json'), JSON.stringify({ mode: stored }));
+      expect(readLayoutMode(profile)).toBe(expected);
+    }
+  });
+
+  it('persists fractional choices and rejects invalid replacements', () => {
+    for (const mode of ['compact', 'crossings', 0.37, 0.654321]) {
       expect(saveLayoutMode(profile, mode)).toBe(mode);
       expect(readLayoutMode(profile)).toBe(mode);
     }
-    expect(() => saveLayoutMode(profile, 'unknown')).toThrow();
+    for (const mode of ['short', 'unknown', -0.1, 1.1, Infinity, NaN, null]) {
+      expect(() => saveLayoutMode(profile, mode)).toThrow();
+      expect(readLayoutMode(profile)).toBe(0.654321);
+    }
+    expect(saveLayoutMode(profile, 0)).toBe('compact');
+    expect(readLayoutMode(profile)).toBe('compact');
+    expect(saveLayoutMode(profile, 1)).toBe('crossings');
     expect(readLayoutMode(profile)).toBe('crossings');
   });
 });

@@ -1,4 +1,4 @@
-import { distanceToSegment, segmentIntersectsRect, type Point, type Rect } from '../../shared/geometry';
+import { arrowSegments, distanceToSegment, segmentIntersectsRect, type Point, type Rect } from '../../shared/geometry';
 import { arrowStrokeWidth, type VisibleArrow } from './viewport';
 import type { PositionedBox } from './layout';
 
@@ -50,8 +50,8 @@ export function marqueeSelection(
   for (const box of boxes) {
     if (overlaps(rect, box.rect)) ids.add(box.id);
   }
-  for (const { id, geometry: { start, end, left, right } } of arrows) {
-    if (strokeOverlaps(start, end, rect, radius) || strokeOverlaps(left, end, rect, radius) || strokeOverlaps(end, right, rect, radius)) {
+  for (const { id, geometry } of arrows) {
+    if (arrowSegments(geometry).some(([start, end]) => strokeOverlaps(start, end, rect, radius))) {
       ids.add(id);
     }
   }

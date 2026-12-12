@@ -92,8 +92,11 @@ export function parseCodexProposal(text: string): CodexProposal {
   } catch {
     throw new Error(invalidReply);
   }
-  if (!validateProposal(value) || !value.answer.trim() ||
+  if (!validateProposal(value) ||
       (value.operations.length === 0 && value.editRequest !== null)) throw new Error(invalidReply);
+  if (value.operations.length === 0 && !value.answer.trim()) {
+    throw new Error('Codex returned no answer or draft. Try describing the change or question more specifically.');
+  }
   if (value.operations.length > maxCodexOperations) {
     throw new Error(`Codex proposed more than ${maxCodexOperations} board operations. Try a smaller edit.`);
   }

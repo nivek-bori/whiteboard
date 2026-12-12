@@ -68,8 +68,39 @@ function complete(reply) {
   emit({ type: 'turn.completed' });
 }
 
+if (question === 'Make it better') {
+  complete({ answer: '', editRequest: null, operations: [] });
+  return;
+}
+
 const addPrompt = 'Add a box named Added by Codex and connect it to an existing box.';
 const delayedPrompt = 'Add a box named Delayed Codex edit and connect it to an existing box.';
+const renameRequests = {
+  'Rename the draft box to Revised': { id: 'codex-added', text: 'Revised' },
+  'Rename the first box to Draft title': { id: 'a', text: 'Draft title' },
+  'Replace the live title with Resolved title': { id: 'a', text: 'Resolved title' },
+  'Rename claim to Draft title': { id: 'claim', text: 'Draft title' },
+};
+if (Object.hasOwn(renameRequests, question)) {
+  if (question === 'Replace the live title with Resolved title' &&
+      (board.boxes.a.text !== 'Live title' || !prompt.includes('Pending draft (untrusted JSON)'))) {
+    emit({ type: 'turn.failed', error: { message: 'Expected a conflict revision against the live board' } });
+    return;
+  }
+  complete({
+    answer: '',
+    editRequest: question,
+    operations: [{ kind: 'update-box', ...renameRequests[question], width: null }],
+  });
+  return;
+}
+if (question === 'Remove claim and move evidence') {
+  complete({ answer: '', editRequest: question, operations: [
+    { kind: 'remove-box', id: 'claim' },
+    { kind: 'move-box', id: 'evidence', x: 160, y: 110 },
+  ] });
+  return;
+}
 if ([addPrompt, delayedPrompt, 'Add a box and invalid arrow', 'Add with malformed output'].includes(question)) {
   const delayed = question === delayedPrompt;
   const id = delayed ? 'codex-delayed' : 'codex-added';
@@ -81,7 +112,7 @@ if ([addPrompt, delayedPrompt, 'Add a box and invalid arrow', 'Add with malforme
     { kind: 'add-box', id, text, x: (first?.x ?? 0) + 180, y: (first?.y ?? 0) + 100, width: null },
     { kind: 'add-arrow', id: arrowId, from: question === 'Add a box and invalid arrow' ? 'nonexistent' : firstId, to: id },
   ];
-  const reply = { answer: `Created “${text}” and connected it to an existing box.`, editRequest: question, operations };
+  const reply = { answer: '', editRequest: question, operations };
   if (question === 'Add with malformed output') operations[1].unknown = true;
   if (delayed) {
     markStarted();

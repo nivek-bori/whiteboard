@@ -6,6 +6,7 @@ import type { TreeLayoutMode } from '../../shared/tree-layout-mode';
 import { treeMembership, validateBoard, type Board } from '../../shared/board';
 import { copyFragment, pasteFragment, pasteText, plainCopyText } from '../../shared/board-clipboard';
 import type { BoardStyle } from '../../shared/board-style';
+import type { CodexDraft } from '../../shared/codex-chat';
 import { addBox, canConnect, connect, removeEntity, styleSelection, updateBox } from '../../shared/commands';
 import {
   fitCamera, screenToWorld as toWorld, worldToScreen as toScreen, zoomAt,
@@ -23,19 +24,27 @@ import {
 } from '../editor/layout';
 import { marqueeSelection, rectBetween } from '../editor/marquee';
 import {
-  arrowStrokeWidth, arrowPath, boundArrow, freeArrowPath, getVisibleArrows, hitArrow, hitBox, initialCamera,
+  arrowStrokeWidth, arrowPath, canvasArrowRouter, freeArrowPath, getArrowRoutes, getVisibleArrows, hitArrow,
+  hitBox, initialCamera, selectionHaloWidth,
 } from '../editor/viewport';
 import { CanvasContextMenu, type CanvasMenuAction, type ClipboardAction } from './CanvasContextMenu';
+import { DraftOverlay, type DraftOverlayHandle } from './DraftOverlay';
 import { SelectionInspector } from './SelectionInspector';
 import './canvas.css';
 
-export type CanvasProps = { layoutMode: TreeLayoutMode; onCommit(board: Board): void; onActivity(active: boolean): void };
+export type CanvasProps = {
+  layoutMode: TreeLayoutMode;
+  codexDraft: CodexDraft | null;
+  onCommit(board: Board): void;
+  onActivity(active: boolean): void;
+};
 export type CanvasHandle = {
   load(board: Board, fit: boolean): void;
   finish(): boolean;
   isPointerActive(): boolean;
   focus(): void;
   applyCodexEdit(board: Board): boolean;
+  fitDraft(composer: DOMRect): void;
   zoomStep(direction: 'in' | 'out'): void;
   clipboard(action: ClipboardAction): void;
   toggleTree(): void;
@@ -74,10 +83,11 @@ function ScreenOutline({ rect, camera, className = 'wb-outline', marquee }: {
     width={Math.max(minimum, rect.w * camera.scale)} height={Math.max(minimum, rect.h * camera.scale)} />;
 }
 
-export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ layoutMode, onCommit, onActivity }, ref) {
+export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ layoutMode, codexDraft, onCommit, onActivity }, ref) {
   const rootRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
+  const codexPreview = useRef<DraftOverlayHandle>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const boardRef = useRef(emptyBoard);
   const selectionRef = useRef<readonly string[]>([]);
@@ -120,20 +130,24 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
     () => overrideId && overrideBox ? withBoxOverride(board, overrideId, overrideBox) : draggedBoard ?? board,
     [board, draggedBoard, overrideId, overrideBox],
   );
-  const arrows = useMemo(() => getVisibleArrows(board, layout, camera.scale), [board, layout, camera.scale]);
+  const membership = useMemo(() => treeMembership(board), [board]);
+  const router = useMemo(() => canvasArrowRouter(layout, membership, camera.scale), [layout, membership, camera.scale]);
+  const { arrows, blocked } = useMemo(
+    () => getArrowRoutes(board, layout, camera.scale, membership, router), [board, layout, camera.scale, membership, router],
+  );
   const selectedIds = useMemo(() => new Set(selection), [selection]);
   const marquee = gesture?.kind === 'marquee' ? gesture.rect : undefined;
   const selectedBox = tool === 'select' && !marquee && selection.length === 1
     ? layout.find(({ id }) => selectedIds.has(id)) : undefined;
   const menuBoxes = menu?.ids.filter((id) => Object.hasOwn(board.boxes, id)) ?? [];
-  const membership = useMemo(() => treeMembership(board), [board]);
   const menuTreeAction = treeAction(menuBoxes, membership);
   const arrowDrag = gesture?.kind === 'arrow' ? gesture : undefined;
   const source = arrowDrag && layout.find(({ id }) => id === arrowDrag.source);
   const target = arrowDrag?.target && layout.find(({ id }) => id === arrowDrag.target);
-  const boundPreview = source && target && boundArrow(source, target, membership, camera.scale);
+  const boundPreview = source && target && router.bound(source, target);
   const previewPath = boundPreview ? arrowPath(boundPreview)
-    : source && arrowDrag?.cursor && !target ? freeArrowPath(source.rect, arrowDrag.cursor, membership.has(source.id)) : undefined;
+    : source && arrowDrag?.cursor && !target ? freeArrowPath(source, arrowDrag.cursor, membership.has(source.id), router) : undefined;
+  const blockedPreview = source && target && !boundPreview && (membership.has(source.id) || membership.has(target.id));
   const draftLayout = draft && layout.find(({ id }) => id === draft.id);
   const draftId = draftLayout?.id;
   const draftTooLong = draft !== null && !isValidDraftLength(draft.box.text);
@@ -294,6 +308,19 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
     }
   }
 
+  function fitDraft(composer: DOMRect) {
+    const viewport = viewportRef.current?.getBoundingClientRect();
+    const bounds = codexPreview.current?.bounds();
+    if (!viewport || !bounds || gestureRef.current) return;
+    // Find the larger usable view at the proposed zoom while keeping the composer clear.
+    const leftWidth = composer.left - viewport.left;
+    const aboveHeight = composer.top - viewport.top;
+    const left = leftWidth > 96 ? fitCamera([bounds], { w: leftWidth, h: viewport.height }) : null;
+    const above = aboveHeight > 96 ? fitCamera([bounds], { w: viewport.width, h: aboveHeight }) : null;
+    const fit = above && (!left || above.scale > left.scale) ? above : left;
+    changeCamera(fit ?? fitCamera([bounds], { w: viewport.width, h: viewport.height }));
+  }
+
   useLayoutEffect(() => {
     let subscribed = true;
     const markReady = () => { if (subscribed) setFontReady(true); };
@@ -441,7 +468,10 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
   }
 
   function arrowAt(world: Point): string | undefined {
-    return hitArrow(getVisibleArrows(boardRef.current, layoutRef.current, cameraRef.current.scale), world, cameraRef.current.scale);
+    const scale = cameraRef.current.scale;
+    const visible = board === boardRef.current && layout === layoutRef.current && camera.scale === scale
+      ? arrows : getVisibleArrows(boardRef.current, layoutRef.current, scale);
+    return hitArrow(visible, world, scale);
   }
 
   function releasePointer(pointerId: number) {
@@ -489,6 +519,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
     load,
     focus: focusViewport,
     zoomStep,
+    fitDraft,
     toggleTree() {
       if (clipboardBlocked() || zoomOpenRef.current) return;
       const members = menuRef.current?.ids ?? selectionRef.current;
@@ -938,13 +969,14 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
           <g transform={`translate(${camera.x} ${camera.y}) scale(${camera.scale})`}
             strokeWidth={strokeWidth}>
             {arrows.map(({ id, geometry }) => {
-              const color = board.arrows[id].color;
+              const { color, from, to } = board.arrows[id];
+              const routed = membership.has(from) || membership.has(to);
               const picked = selectedIds.has(id);
               const selected = tool === 'select' && picked;
               const path = arrowPath(geometry);
               return <g key={id}>
                 {selected && color && <path className="wb-connector wb-connector-selection" d={path}
-                  strokeWidth={strokeWidth + 3 / camera.scale} />}
+                  strokeWidth={selectionHaloWidth(camera.scale, routed)} />}
                 <path data-arrow-id={id} className="wb-connector" data-board-color={color}
                   data-selection={picked ? 'true' : undefined} data-selected={selected ? 'true' : undefined} d={path} />
               </g>;
@@ -988,6 +1020,10 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
             );
           })}
         </div>
+        {fontReady && codexDraft && (
+          <DraftOverlay key={codexDraft.id} draft={codexDraft} live={board} camera={camera}
+            layoutMode={layoutMode} ref={codexPreview} />
+        )}
         {selectedBox && !draft && handles.map((side) => {
           const point = handleCenter(selectedBox.rect, side, camera);
           return <div key={side} className="wb-resize-handle" data-resize-handle={side}
@@ -1009,6 +1045,12 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
         </div>
       )}
       {operationError && !draftTooLong && <div className="wb-text-warning" role="alert">{operationError}</div>}
+      {(blocked.length > 0 || blockedPreview) && (
+        <div className="wb-route-status" role="status" data-testid="blocked-connectors" data-blocked-count={blocked.length}>
+          {blockedPreview ? 'Connector path unavailable'
+            : blocked.length === 1 ? '1 connector path unavailable' : `${blocked.length} connector paths unavailable`}
+        </div>
+      )}
       <CanvasControls active={tool} percent={Math.round(camera.scale * 100)} zoomOpen={zoomOpen}
         onTool={onToolbarTool} onToggleZoom={() => { if (finishDraft(false)) showZoom(!zoomOpenRef.current); }}
         onZoom={menuZoom} />

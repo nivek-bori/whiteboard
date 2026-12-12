@@ -11,6 +11,9 @@ export const boardLibraryIpc = {
 export interface BoardCatalogEntry {
   path: string;
   filename: string;
+  displayPath?: string;
+  /** A session-scoped key for rendering the open document from memory. */
+  currentPreview?: string;
   folder: string;
 }
 
@@ -45,6 +48,7 @@ export interface BoardLibraryBridge {
 }
 
 export const previewSize = { width: 240, height: 144 };
+export const previewArrowStrokeWidth = 1.2;
 
 export function searchBoardCatalog(entries: readonly BoardCatalogEntry[], query: string) {
   const needle = query.trim().normalize('NFC').toLowerCase();

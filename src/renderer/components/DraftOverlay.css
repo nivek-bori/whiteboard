@@ -1,0 +1,77 @@
+.wb-draft-overlay {
+  --draft-ink: #365c79;
+  --draft-removal: #9c5142;
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+}
+
+.wb-draft-overlay,
+.wb-draft-overlay .wb-label {
+  pointer-events: none;
+}
+
+.wb-viewport:has(.wb-editor) > .wb-world {
+  z-index: 1;
+}
+
+.wb-draft-geometry {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.wb-draft-outline,
+.wb-draft-connector,
+.wb-draft-mark {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+
+.wb-draft-outline,
+.wb-draft-connector {
+  stroke: color-mix(in srgb, var(--wb-object-color, var(--draft-ink)) 72%, var(--wb-canvas));
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.wb-draft-outline {
+  stroke-width: 1.5px;
+  stroke-dasharray: 4 3;
+}
+
+.wb-draft-connector {
+  stroke-dasharray: 5 4;
+}
+
+.wb-draft-overlay .is-removed {
+  stroke: var(--draft-removal);
+  stroke-width: 1.5px;
+}
+
+.wb-draft-mark {
+  stroke: var(--draft-ink);
+  stroke-width: 2px;
+}
+
+.wb-draft-blocked .wb-draft-mark {
+  fill: var(--wb-canvas);
+  stroke-dasharray: 2 2;
+}
+
+.wb-draft-labels {
+  z-index: -1;
+}
+
+.wb-draft-overlay .wb-draft-box {
+  background: color-mix(in srgb, var(--draft-ink) 8%, var(--wb-canvas));
+  color: color-mix(in srgb, var(--wb-object-color, var(--draft-ink)) 78%, var(--wb-canvas));
+}
+
+@media (prefers-color-scheme: dark) {
+  .wb-draft-overlay {
+    --draft-ink: #a0bfda;
+    --draft-removal: #ef9a85;
+  }
+}

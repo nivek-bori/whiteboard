@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { previewSize, type BoardPreview } from '../../shared/board-library';
+import { previewArrowStrokeWidth, previewSize, type BoardPreview } from '../../shared/board-library';
+import { arrowPath } from '../../shared/geometry';
 
 interface BoardLibraryPreviewProps {
   path: string;
@@ -36,9 +37,9 @@ export function BoardLibraryPreview({ path, preview, onVisible }: BoardLibraryPr
           viewBox={`0 0 ${previewSize.width} ${previewSize.height}`}
           focusable="false"
         >
-          {miniature.arrows.map(({ id, start, end, left, right, color }) => (
-            <path key={id} className="wb-library-preview-arrow" data-board-color={color}
-              d={`M ${start.x} ${start.y} L ${end.x} ${end.y} M ${left.x} ${left.y} L ${end.x} ${end.y} L ${right.x} ${right.y}`} />
+          {miniature.arrows.map((arrow) => (
+            <path key={arrow.id} className="wb-library-preview-arrow" data-preview-arrow-id={arrow.id} data-board-color={arrow.color}
+              style={{ strokeWidth: previewArrowStrokeWidth }} d={arrowPath(arrow)} />
           ))}
           {miniature.boxes.map(({ id, x, y, w, h, labelPadding }) => labelPadding !== undefined && (
             <rect key={id} x={x - labelPadding} y={y - labelPadding}

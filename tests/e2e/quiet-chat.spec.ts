@@ -53,10 +53,15 @@ if (args[0] === 'login' && args[1] === 'status') {
   await expect(send).toBeEnabled();
   await input.fill('');
   await expect(side).toHaveText('', { useInnerText: true });
-  await expect(transcript).toBeEmpty();
+  await expect(transcript).toHaveCount(0);
 
   await input.fill(message);
   await send.click();
+  await expect(side.getByRole('group', { name: 'Assistant' })).toContainText(`Question: ${message}`);
+  await expect(transcript).toHaveCount(0);
+  const history = side.getByRole('button', { name: 'History' });
+  await expect(history).toHaveAttribute('aria-expanded', 'false');
+  await history.press('Space');
   await expect(transcript.getByRole('group', { name: 'You' })).toHaveText(message);
   await expect(transcript.getByRole('group', { name: 'Assistant' })).toContainText(`Question: ${message}`);
 
@@ -64,7 +69,7 @@ if (args[0] === 'login' && args[1] === 'status') {
   await send.click();
   await expect(side.getByRole('status')).toHaveText('Waiting for a reply…');
   await side.getByRole('button', { name: 'Stop' }).click();
-  await expect(transcript.getByText('Stopped.', { exact: true })).toBeVisible();
+  await expect(side.getByRole('status')).toHaveText('Stopped.');
   await expect(input).toHaveValue('Wait');
   await side.getByRole('button', { name: 'Close Chat' }).click();
   await expect(side).toHaveCount(0);
@@ -81,7 +86,7 @@ test('a signed-out provider leaves the empty chat with only the connection error
 
   const side = page.getByRole('complementary', { name: 'Chat' });
   await expect(side).toHaveText(connectionError, { useInnerText: true });
-  await expect(side.getByRole('log', { name: 'Chat messages' })).toBeEmpty();
+  await expect(side.getByRole('log', { name: 'Chat messages' })).toHaveCount(0);
   await expect(side.getByRole('textbox', { name: 'Message' })).toHaveValue('');
   await expect(side.getByRole('button', { name: 'Send' })).toBeDisabled();
 });
@@ -107,7 +112,7 @@ test('a lost connection reports one error and a successful retry clears it', asy
   await send.click();
   await expect(side.getByRole('status')).toHaveText(connectionError);
   await expect(error).toHaveCount(1);
-  await expect(transcript).toHaveText(message);
+  await expect(transcript).toHaveCount(0);
   await expect(input).toHaveValue(message);
   await expect(send).toBeDisabled();
 
@@ -125,5 +130,5 @@ test('a lost connection reports one error and a successful retry clears it', asy
   await expect(error).toHaveCount(0);
   await expect(input).toHaveValue(message);
   await send.click();
-  await expect(transcript.getByRole('group', { name: 'Assistant' })).toContainText(`Question: ${message}`);
+  await expect(side.getByRole('group', { name: 'Assistant' })).toContainText(`Question: ${message}`);
 });

@@ -2,11 +2,14 @@ import type { TreeLayoutMode } from './tree-layout-mode';
 import { treeMembership, type Board } from './board';
 import { estimateBoardLayout, estimatedCharacterWidth } from './estimated-bounds';
 import { orderedBoxes } from './commands';
-import { clipArrow, TREE_ARROW_CLEARANCE } from './geometry';
+import { createArrowRouter } from './arrow-routing';
+import { ARROW_OBSTACLE_PADDING, TREE_ARROW_CLEARANCE, type Rect } from './geometry';
 
-import { previewSize, type BoardMiniature, type PreviewBox } from './board-library';
+import { previewArrowStrokeWidth, previewSize, type BoardMiniature, type PreviewBox } from './board-library';
 
-export function makeBoardMiniature(board: Board, mode?: TreeLayoutMode): BoardMiniature {
+export function makeBoardMiniature(
+  board: Board, mode?: TreeLayoutMode, measuredBounds?: ReadonlyMap<string, Rect>,
+): BoardMiniature {
   const ordered = orderedBoxes(board);
   if (ordered.length === 0) return { boxes: [], arrows: [] };
 
@@ -15,7 +18,8 @@ export function makeBoardMiniature(board: Board, mode?: TreeLayoutMode): BoardMi
   let right = -Infinity;
   let bottom = -Infinity;
   const boxes: PreviewBox[] = [];
-  const { bounds } = estimateBoardLayout(board, mode);
+  const bounds = measuredBounds?.size === ordered.length && ordered.every(([id]) => measuredBounds.has(id))
+    ? measuredBounds : estimateBoardLayout(board, mode).bounds;
   const sampleCount = Math.min(ordered.length, 80);
   const sampleInterval = (ordered.length - 1) / Math.max(1, sampleCount - 1);
 
@@ -51,28 +55,32 @@ export function makeBoardMiniature(board: Board, mode?: TreeLayoutMode): BoardMi
   const offsetX = (previewSize.width - width * scale) / 2;
   const offsetY = (previewSize.height - height * scale) / 2;
   const membership = treeMembership(board);
-  const positioned = boxes.map(({ x, y, w, h, ...box }) => ({
-    ...box,
-    ...(membership.has(box.id) ? { labelPadding: 4 * scale } : {}),
-    fontSize: box.fontSize * scale,
+  const transform = ({ x, y, w, h }: Rect): Rect => ({
     x: (x - left) * scale + offsetX,
     y: (y - top) * scale + offsetY,
     w: w * scale,
     h: h * scale,
+  });
+  const positioned = boxes.map((box) => ({
+    ...box,
+    ...transform(box),
+    ...(membership.has(box.id) ? { labelPadding: ARROW_OBSTACLE_PADDING * scale } : {}),
+    fontSize: box.fontSize * scale,
   }));
 
-  const byId = new Map(positioned.map((box) => [box.id, box]));
-  const clearance = TREE_ARROW_CLEARANCE * scale;
+  const sampled = new Set(positioned.map(({ id }) => id));
+  const endpoints = ordered.map(([id]) => ({ id, rect: transform(bounds.get(id)!) }));
+  const byId = new Map(endpoints.map((endpoint) => [endpoint.id, endpoint]));
+  const router = createArrowRouter(endpoints, membership, {
+    clearance: TREE_ARROW_CLEARANCE * scale,
+    obstaclePadding: ARROW_OBSTACLE_PADDING * scale,
+    strokeRadius: previewArrowStrokeWidth / 2,
+  });
   const arrows: BoardMiniature['arrows'] = [];
   for (const [id, { from, to, color }] of Object.entries(board.arrows)) {
     if (arrows.length >= 120) break;
-    const start = byId.get(from);
-    const end = byId.get(to);
-    if (!start || !end) continue;
-    const arrow = clipArrow(start, end, {
-      startClearance: membership.has(from) ? clearance : 0,
-      endClearance: membership.has(to) ? clearance : 0,
-    });
+    if (!sampled.has(from) || !sampled.has(to)) continue;
+    const arrow = router.bound(byId.get(from)!, byId.get(to)!);
     if (arrow) arrows.push({ id, ...arrow, ...(color === undefined ? {} : { color }) });
   }
 

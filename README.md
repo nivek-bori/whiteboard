@@ -31,9 +31,9 @@ The Apple Silicon bundle is **out/Whiteboard-darwin-arm64/Whiteboard.app**. Open
 
 ## Trees and clipboard
 
-**Tree / Untree** — select nodes and press **⌘T**, or use the right-click menu. **A** draws parent → child arrows. Children sit below their parents. Separate branches can share vertical space wherever their labels fit. Shared children appear once and keep all incoming arrows.
+**Tree / Untree** — select nodes and press **⌘T**, or use the right-click menu. **A** draws parent → child arrows. Children sit below their parents. Nodes at the same longest-path depth share a row, including nodes in disconnected branches. Shared children appear once and keep all incoming arrows.
 
-**Fewer crossings** is the default on a fresh profile. Existing profiles keep their saved choice. Tree connectors leave a small margin around their labels. **Settings → Tree layout** changes the active canvas and previews. Try **Compact branches** to pack related branches together, **Short connections** to draw linked nodes closer, and **Fewer crossings** to follow shared descendants more easily. The preference applies to this app profile. Changing the setting alone leaves the saved board bytes and undo history intact.
+**Settings → Tree layout** blends between **Compact branches** at 0% and **Fewer crossings** at 100%. The preference applies to the active canvas and previews and is saved in the app profile. New profiles start at **Fewer crossings**. The previous Short connections preference migrates to 50%. Each rank begins below the tallest label on the preceding rank, with a gap 10% larger than the previous Compact branches gap. Tree connectors bend around unrelated objects. When an obstruction prevents a safe route, the canvas shows a blocked-connector count and retains the relationship in the file. Changing the setting alone leaves the saved board bytes and undo history intact.
 
 **Move or release** — dragging any member moves the group. Clicking one member selects only that member. Press **⌘T** on a member to release it at its current position. To extend or combine trees, select eligible nodes from the groups and choose Tree. External connectors follow their endpoints. A cycle inside a tree is rejected.
 
@@ -47,7 +47,7 @@ The [field study example](examples/field-study.whiteboard) shows four branches a
 | --- | --- | --- |
 | New whiteboard | **⌘N** | Starts an untitled document. A modified board goes through the usual Save, Discard, or Cancel prompt. |
 | Switch whiteboard | **⌘K** | Opens the preview screen with filename search focused. Arrow keys move between results. Return opens and Escape returns. |
-| Toggle Chat | **⌘⇧J** | Shows or hides the right sidebar. The sidebar keeps the current conversation when hidden. |
+| Toggle Chat | **⌘⇧J** | Shows or hides the floating chat composer. The current board keeps its draft and conversation while hidden. |
 | Tree / Untree | **⌘T** | Groups the selected shapes, or releases the selected members of one tree. |
 | Zoom in / out | **⌘+** or **⌘=** / **⌘−** | Changes canvas scale in 1.25× steps around the center of the visible board. |
 | Copy / Plain Copy | **⌘C** / **⌘⇧C** | Copies the selection as a Whiteboard fragment or as text. |
@@ -57,21 +57,21 @@ The [field study example](examples/field-study.whiteboard) shows four branches a
 
 Open **Whiteboard → Settings** or click the gear. Select a shortcut to record a new binding for a workspace, tree, zoom, or canvas clipboard command. Escape cancels recording. Duplicate or reserved shortcuts are identified inline.
 
-The other top-right controls open the switcher and sidebar. The filename floats at the center of the window; the native traffic lights and transparent drag area sit above the canvas.
+The other top-right controls open the switcher and chat. The filename floats at the center of the window; the native traffic lights and transparent drag area sit above the canvas.
 
 ### Find existing boards
 
-Recently opened or saved files appear automatically, and missing files drop out of the catalog. Type from the results grid to search by filename. Escape returns to the canvas. **File → Add Folder…** includes `.whiteboard` files directly inside a chosen folder. **File → Open…** opens a board anywhere. The catalog is local to this app profile. Larger diagrams receive simplified previews; files over 2 MiB remain openable and display a size notice.
+The current board occupies a 2 × 2 tile in a four-column grid, including when it is untitled. Each other preview occupies one tile. Paths within your home folder display with a leading `~`. Recently opened or saved files appear automatically, and missing files drop out of the catalog. Type from the results grid to search by filename. Escape returns to the canvas. **File → Add Folder…** includes `.whiteboard` files directly inside a chosen folder. **File → Open…** opens a board anywhere. The catalog is local to this app profile. Larger diagrams receive simplified previews; files over 2 MiB remain openable and display a size notice.
 
 ### Connect Codex
 
 Chat opens with an empty conversation and composer. A missing connection is shown as **Error: no Codex connection**. Install and sign in to the Codex CLI on this Mac. Open **Settings → Codex connection** to check the connection or choose the executable. Whiteboard can automatically find common CLI installations. It uses the CLI’s own authentication and requires support for `exec --ephemeral`, `--ignore-user-config` and `--output-schema` (tested on 0.175.0).
 
-**Ask a question** to get a text answer. **Request an edit** to change the open board. For example: “Add a box called Follow-up below Evidence and draw an arrow from Evidence to Follow-up.” Whiteboard validates the entire set of box and arrow operations, applies it as one edit, and autosaves a named board. Focus the canvas and press **⌘Z** to undo or **⌘⇧Z** to redo the entire request. Unsaved boards use the regular first Save dialog.
+**Request an edit** to stage a proposal on the canvas. New and changed objects use muted ink and dashed outlines. Removed objects are marked for deletion. Continue editing while the agent works. Use **View Draft** to locate the proposal or **Revise** to give another instruction. **History** expands previous prompts and requested answers.
 
-On Send, the app supplies the current committed graph and recent conversation to the CLI. Closing the sidebar retains the conversation. Opening another board or quitting clears it. Stop cancels a pending response. Changes to the same board while an edit is in flight can make the reply stale. Send the request again against the new board after finishing the current action or resolving any file conflict.
+**Apply** checks the latest board and commits the proposal as one undoable edit. Compatible changes you made since Send are preserved. A conflict leaves the proposal available to revise or discard. **Discard** clears it. Editing requests ask the agent for visual changes only; a question or explicit request for prose gets a text reply. The composer, history and draft belong to the current document session. Switching boards or quitting ends that session.
 
-The sidebar accepts messages up to 8,000 characters and board snapshots up to 192 KiB. One edit batch can contain up to 32 ordered operations. Canvas editing and file switching work offline.
+A named board autosaves after Apply. Staged changes are held in memory. **Stop** cancels a running response. Chat accepts messages up to 8,000 characters and board snapshots up to 192 KiB. A proposal can contain up to 32 operations per turn.
 
 ## Appearance
 

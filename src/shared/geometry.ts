@@ -11,6 +11,7 @@ export interface Rect extends Point {
 export interface ArrowShaft {
   start: Point;
   end: Point;
+  bends?: readonly Point[];
 }
 
 export interface ArrowGeometry extends ArrowShaft {
@@ -23,6 +24,13 @@ export interface Camera extends Point {
 }
 
 export const TREE_ARROW_CLEARANCE = 9;
+export const ARROW_OBSTACLE_PADDING = 4;
+export const MIN_CAMERA_SCALE = 0.1;
+
+// World-space width, including the one-screen-pixel overview floor.
+export function arrowStrokeWidth(scale: number): number {
+  return Math.max(3.5, 1 / scale);
+}
 
 interface ArrowClipping {
   startClearance?: number;
@@ -52,7 +60,9 @@ function clearanceFraction(rect: Rect, absX: number, absY: number, edge: number,
   return cornerEntry + exit - edge;
 }
 
-export function clipArrowShaft(a: Rect, b: Rect, startClearance: number, endClearance: number): ArrowShaft | null {
+export function clipArrowShaft(
+  a: Rect, b: Rect, startClearance: number, endClearance: number, retainHalf = true,
+): ArrowShaft | null {
   const ax = a.x + a.w / 2;
   const ay = a.y + a.h / 2;
   const bx = b.x + b.w / 2;
@@ -70,9 +80,10 @@ export function clipArrowShaft(a: Rect, b: Rect, startClearance: number, endClea
   const gapA = clearanceFraction(a, absX, absY, tA, startClearance);
   const gapB = clearanceFraction(b, absX, absY, tB, endClearance);
   // Retain at least half of the visible shaft when endpoints are close.
-  const gapScale = Math.min(1, (1 - tA - tB) / (2 * (gapA + gapB)));
+  const gapScale = retainHalf ? Math.min(1, (1 - tA - tB) / (2 * (gapA + gapB))) : 1;
   const startFraction = tA + gapA * gapScale;
   const endFraction = tB + gapB * gapScale;
+  if (startFraction + endFraction >= 1) return null;
   const start = { x: ax + startFraction * dx, y: ay + startFraction * dy };
   const end = { x: bx - endFraction * dx, y: by - endFraction * dy };
   return { start, end };
@@ -82,10 +93,14 @@ export function clipArrow(a: Rect, b: Rect, {
   startClearance = 0, endClearance = 0, minimumArm = 0,
 }: ArrowClipping = {}): ArrowGeometry | null {
   const shaft = clipArrowShaft(a, b, startClearance, endClearance);
-  if (!shaft) return null;
-  const { start, end } = shaft;
-  const dx = end.x - start.x;
-  const dy = end.y - start.y;
+  return shaft && arrowhead(shaft, minimumArm);
+}
+
+export function arrowhead(shaft: ArrowShaft, minimumArm = 0): ArrowGeometry | null {
+  const { start, end, bends } = shaft;
+  const last = bends?.at(-1) ?? start;
+  const dx = end.x - last.x;
+  const dy = end.y - last.y;
   const length = Math.hypot(dx, dy);
   if (length === 0) return null;
   const arm = Math.min(length, Math.max(3.5, Math.min(10.5, length / 5), Math.min(minimumArm, length / 2)));
@@ -93,11 +108,30 @@ export function clipArrow(a: Rect, b: Rect, {
   const backY = -dy * arm / length;
   const cos = Math.sqrt(3) / 2;
   return {
-    start,
-    end,
+    ...shaft,
     left: { x: end.x + cos * backX - backY / 2, y: end.y + backX / 2 + cos * backY },
     right: { x: end.x + cos * backX + backY / 2, y: end.y - backX / 2 + cos * backY },
   };
+}
+
+export function shaftSegments(shaft: ArrowShaft): readonly (readonly [Point, Point])[] {
+  if (!shaft.bends?.length) return [[shaft.start, shaft.end]];
+  const points = [shaft.start, ...shaft.bends, shaft.end];
+  return points.slice(1).map((point, index) => [points[index], point] as const);
+}
+
+export function arrowSegments(arrow: ArrowGeometry): readonly (readonly [Point, Point])[] {
+  return [...shaftSegments(arrow), [arrow.left, arrow.end], [arrow.end, arrow.right]];
+}
+
+export function shaftPath({ start, end, bends }: ArrowShaft): string {
+  const middle = bends?.map(({ x, y }) => ` L ${x} ${y}`).join('') ?? '';
+  return `M ${start.x} ${start.y}${middle} L ${end.x} ${end.y}`;
+}
+
+export function arrowPath(arrow: ArrowGeometry): string {
+  const { end, left, right } = arrow;
+  return `${shaftPath(arrow)} M ${left.x} ${left.y} L ${end.x} ${end.y} L ${right.x} ${right.y}`;
 }
 
 export function clipArrowToPoint(source: Rect, cursor: Point, startClearance: number): Point | null {
@@ -128,7 +162,7 @@ export function screenToWorld(point: Point, camera: Camera): Point {
 }
 
 function clampZoom(zoom: number): number {
-  return Math.max(0.1, Math.min(4, zoom));
+  return Math.max(MIN_CAMERA_SCALE, Math.min(4, zoom));
 }
 
 export function zoomAt(camera: Camera, screenPoint: Point, zoom: number): Camera {

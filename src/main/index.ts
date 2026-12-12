@@ -500,7 +500,10 @@ app.whenReady().then(() => {
   const host = { layoutMode: () => layoutMode, userData: app.getPath('userData'), window: () => window, trusted };
   initBoardClipboard({ trusted });
   workspaceShell = initWorkspaceShell({ ...host, refreshMenu: installMenu });
-  library = initBoardLibrary({ ...host, open: async path => (await enqueue(() => openPath(path))) === true });
+  library = initBoardLibrary({
+    ...host, open: async path => (await enqueue(() => openPath(path))) === true,
+    current: () => document ? { ...document.snapshot(), path: document.currentPath } : null,
+  });
   chat = initCodexChat({
     ...host,
     document: () => {

@@ -29,7 +29,6 @@
   pointer-events: none;
 }
 
-/* Skip-level edges can pass through unrelated rows. Keep the labels legible. */
 .wb-label.wb-tree-member {
   background-color: var(--wb-canvas);
   box-shadow: 0 0 0 4px var(--wb-canvas);
@@ -63,6 +62,19 @@
 
 .wb-connector-selection {
   stroke: var(--wb-selection);
+}
+
+.wb-route-status {
+  position: absolute;
+  right: 14px;
+  bottom: 18px;
+  z-index: 1;
+  border-radius: 6px;
+  padding: 5px 8px;
+  background: var(--wb-surface);
+  color: var(--wb-ink);
+  font: 12px system-ui, sans-serif;
+  pointer-events: none;
 }
 
 .wb-preview {

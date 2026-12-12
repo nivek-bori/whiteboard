@@ -6,14 +6,8 @@ import {
 } from '../../shared/workspace-shell';
 import type { CodexConnectionControls } from './useCodexConnection';
 import { useWorkspaceShortcuts } from './WorkspaceShell';
-import type { TreeLayoutMode } from '../../shared/tree-layout-mode';
+import { treeLayoutBlend, type TreeLayoutMode } from '../../shared/tree-layout-mode';
 import './WorkspaceSettings.css';
-
-const layouts: { mode: TreeLayoutMode; label: string; detail: string }[] = [
-  { mode: 'compact', label: 'Compact branches', detail: 'Nest neighbouring branches into open space.' },
-  { mode: 'short', label: 'Short connections', detail: 'Bring connected nodes closer together.' },
-  { mode: 'crossings', label: 'Fewer crossings', detail: 'Untangle paths to shared descendants.' },
-];
 
 const isMac = navigator.platform.startsWith('Mac');
 const fixedShortcuts = [
@@ -51,21 +45,42 @@ export function WorkspaceSettings({ onDismiss, connection, layoutMode }: Workspa
   const statusId = useId();
   const shortcutsTitle = useId();
   const connectionTitle = useId();
-  const [pendingMode, setPendingMode] = useState<TreeLayoutMode | null>(null);
+  const layoutSlider = useRef<HTMLInputElement>(null);
+  const [draftPercent, setDraftPercent] = useState<number | null>(null);
+  const [savingLayout, setSavingLayout] = useState(false);
   const [layoutError, setLayoutError] = useState(false);
+  const layoutPercent = draftPercent ?? Math.round(treeLayoutBlend(layoutMode) * 100);
 
-  async function changeLayout(mode: TreeLayoutMode) {
-    if (pendingMode || mode === layoutMode) return;
-    setLayoutError(false);
-    setPendingMode(mode);
-    try {
-      await window.boards.setTreeLayout(mode);
-    } catch {
-      setLayoutError(true);
-    } finally {
-      setPendingMode(null);
+  useEffect(() => {
+    const input = layoutSlider.current;
+    if (!input) return;
+    let latest = 0;
+    let mounted = true;
+    // Native change commits a drag on release. React's range onChange keeps
+    // the thumb and readout responsive during the drag.
+    async function saveLayout(event: Event) {
+      const percent = (event.currentTarget as HTMLInputElement).valueAsNumber;
+      const request = ++latest;
+      const mode = percent === 0 ? 'compact' : percent === 100 ? 'crossings' : percent / 100;
+      setLayoutError(false);
+      setSavingLayout(true);
+      try {
+        await window.boards.setTreeLayout(mode);
+      } catch {
+        if (mounted && request === latest) setLayoutError(true);
+      } finally {
+        if (mounted && request === latest) {
+          setDraftPercent((current) => current === percent ? null : current);
+          setSavingLayout(false);
+        }
+      }
     }
-  }
+    input.addEventListener('change', saveLayout);
+    return () => {
+      mounted = false;
+      input.removeEventListener('change', saveLayout);
+    };
+  }, []);
 
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -226,15 +241,19 @@ export function WorkspaceSettings({ onDismiss, connection, layoutMode }: Workspa
             </details>
           </section>
           <div className="wb-settings-preferences">
-            <fieldset className="wb-layout-options" aria-busy={pendingMode !== null}>
+            <fieldset className="wb-layout-options" aria-busy={savingLayout}>
               <legend>Tree layout</legend>
-              {layouts.map(({ mode, label, detail }) => (
-                <label key={mode}>
-                  <input type="radio" name="tree-layout" value={mode} aria-label={label}
-                    checked={(pendingMode ?? layoutMode) === mode} onChange={() => void changeLayout(mode)} />
-                  <span><strong>{label}</strong><small>{detail}</small></span>
-                </label>
-              ))}
+              <div className="wb-layout-slider">
+                <span aria-hidden="true">{layoutPercent}%</span>
+                <input ref={layoutSlider} type="range" min={0} max={100} step={1} value={layoutPercent}
+                  aria-label="Tree layout blend" aria-valuetext={layoutPercent === 0 ? 'Compact branches'
+                    : layoutPercent === 100 ? 'Fewer crossings' : `${layoutPercent}% toward fewer crossings`}
+                  onChange={(event) => setDraftPercent(event.currentTarget.valueAsNumber)} />
+                <div className="wb-layout-endpoints">
+                  <span>Compact branches</span>
+                  <span>Fewer crossings</span>
+                </div>
+              </div>
               {layoutError && <p role="alert">Couldn’t save the tree layout. Try again.</p>}
             </fieldset>
             <section aria-labelledby={connectionTitle}>

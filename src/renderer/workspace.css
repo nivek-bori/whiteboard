@@ -3,7 +3,44 @@
 .workspace-content { display: flex; }
 .workspace-board { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; }
 .workspace-header-layer { position: absolute; inset: 0 0 auto; z-index: 12; }
-.workspace-chat-host { flex: 0 0 auto; min-width: 0; max-width: 48%; }
+.workspace-chat-host {
+  position: absolute;
+  bottom: 72px;
+  right: 14px;
+  z-index: 9;
+  width: min(336px, calc(100% - 28px));
+}
 .workspace-chat-host[hidden] { display: none; }
 .workspace-switcher-host { position: absolute; inset: 0; z-index: 20; }
 .workspace-board .file-status { top: 48px; }
+
+.workspace-draft-label {
+  padding: 3px 8px;
+  border: 1px dashed currentColor;
+  border-radius: 6px;
+  background: var(--wb-surface);
+  color: var(--wb-ink);
+  font: 600 11px/1.4 system-ui, sans-serif;
+}
+
+.workspace-draft-reopen {
+  position: absolute;
+  bottom: 60px;
+  left: 14px;
+  z-index: 2;
+  cursor: pointer;
+  box-shadow: var(--wb-floating-shadow);
+}
+
+.workspace-draft-reopen:focus-visible {
+  outline: 2px solid var(--wb-selection);
+  outline-offset: 2px;
+}
+
+@media (max-height: 560px) {
+  .workspace-chat-host {
+    left: 14px;
+    right: auto;
+    max-width: calc(100% - 186px);
+  }
+}

@@ -5,12 +5,13 @@
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  width: min(350px, 46vw);
-  height: 100%;
-  min-height: 0;
-  padding-top: 44px;
-  border-inline-start: 1px solid var(--wb-panel-border);
+  gap: 6px;
+  max-height: max(135px, min(54dvh, calc(100dvh - 122px)));
+  padding: 7px;
+  border: 1px solid var(--wb-panel-border);
+  border-radius: 13px;
   background: var(--chat-background);
+  box-shadow: var(--wb-floating-shadow);
   color: var(--wb-ink);
   font: 13px/1.45 system-ui, sans-serif;
 }
@@ -28,6 +29,7 @@
   color: var(--wb-ink);
   background: var(--wb-button-surface);
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .codex-sidebar button:enabled {
@@ -52,10 +54,19 @@
   padding: 0;
 }
 
+.codex-sidebar-header,
+.codex-sidebar-window-actions,
+.codex-sidebar-draft-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.codex-sidebar-window-actions {
+  margin-inline-start: auto;
+}
+
 .codex-sidebar button.codex-sidebar-close {
-  flex: none;
-  align-self: flex-end;
-  margin-inline-end: 12px;
   border-color: transparent;
   background: transparent;
   color: var(--codex-muted);
@@ -66,21 +77,25 @@
   outline-offset: 1px;
 }
 
-.codex-sidebar-transcript {
-  flex: 1 1 auto;
+.codex-sidebar-transcript,
+.codex-sidebar-latest {
   min-height: 0;
-  padding: 12px;
   overflow: auto;
   overscroll-behavior: contain;
 }
 
-.codex-sidebar-transcript:focus-visible {
+.codex-sidebar-latest:empty {
+  display: none;
+}
+
+.codex-sidebar-transcript:focus-visible,
+.codex-sidebar-latest :focus-visible {
   outline-offset: -2px;
 }
 
 .codex-sidebar-messages {
   display: grid;
-  gap: 12px;
+  gap: 10px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -88,23 +103,19 @@
 
 .codex-sidebar-exchange {
   display: grid;
-  gap: 8px;
+  gap: 3px;
   min-width: 0;
 }
 
 .codex-sidebar-message {
-  padding: 6px 8px;
-  border-radius: 8px;
+  padding: 5px 7px;
+  border-radius: 6px;
   overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .codex-sidebar-question {
   background: var(--wb-hover);
-}
-
-.codex-sidebar-message.is-error {
-  background: var(--wb-warning-surface);
-  color: var(--wb-warning-ink);
 }
 
 .codex-sidebar-message p {
@@ -113,61 +124,81 @@
 }
 
 .codex-sidebar-status {
-  margin: 0 12px;
+  margin: 0;
   color: var(--codex-muted);
   font-size: 12px;
 }
 
+.codex-sidebar-status:empty {
+  position: absolute;
+}
+
 .codex-sidebar-status:not(:empty) {
-  padding: 6px 8px;
+  padding: 4px 7px;
+  max-height: 5lh;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 
 .codex-sidebar-status.is-error {
-  border-radius: 8px;
+  border-radius: 6px;
   background: var(--wb-warning-surface);
   color: var(--wb-warning-ink);
 }
 
 .codex-sidebar-composer {
   display: grid;
-  gap: 8px;
+  gap: 6px;
   margin: 0;
-  padding: 10px 12px 12px;
+}
+
+.codex-sidebar-input {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
 }
 
 .codex-sidebar textarea {
   box-sizing: border-box;
   width: 100%;
-  min-height: 64px;
-  max-height: min(180px, 25vh);
-  padding: 7px 8px;
+  min-width: 0;
+  min-height: 48px;
+  max-height: min(144px, 25vh);
+  padding: 6px 7px;
   resize: vertical;
   border: 1px solid var(--wb-button-border);
-  border-radius: 8px;
+  border-radius: 7px;
   background: var(--wb-button-surface);
   color: var(--wb-ink);
   font: inherit;
-}
-
-.codex-sidebar-composer-footer {
-  display: flex;
-  justify-content: flex-end;
-}
-
-.codex-sidebar button.codex-sidebar-send:enabled {
-  border-color: transparent;
-  background: var(--wb-selection);
-  color: var(--wb-active-ink);
-}
-
-.codex-sidebar button.codex-sidebar-send:enabled:hover {
-  filter: brightness(.91);
 }
 
 .codex-sidebar textarea:focus {
   border-color: var(--composer-focus);
   outline: none;
   box-shadow: 0 0 0 1px var(--composer-focus);
+}
+
+.codex-sidebar-input > button {
+  flex: none;
+}
+
+.codex-sidebar-draft-actions {
+  flex-wrap: wrap;
+}
+
+.codex-sidebar-apply {
+  margin-inline-start: auto;
+}
+
+.codex-sidebar button:is(.codex-sidebar-send, .codex-sidebar-apply):enabled {
+  border-color: transparent;
+  background: var(--wb-selection);
+  color: var(--wb-active-ink);
+}
+
+.codex-sidebar button:is(.codex-sidebar-send, .codex-sidebar-apply):enabled:hover {
+  filter: brightness(.91);
 }
 
 @media (prefers-color-scheme: dark) {

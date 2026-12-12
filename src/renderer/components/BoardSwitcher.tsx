@@ -5,12 +5,13 @@ import { BoardLibraryPreview } from './BoardLibraryPreview';
 import './board-switcher.css';
 
 export interface BoardSwitcherProps {
+  documentVersion: string;
   onDismiss(): void;
 }
 
 const pageSize = 48;
 
-export function BoardSwitcher({ onDismiss }: BoardSwitcherProps) {
+export function BoardSwitcher({ onDismiss, documentVersion }: BoardSwitcherProps) {
   const search = useRef<HTMLInputElement>(null);
   const grid = useRef<HTMLUListElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
@@ -63,7 +64,7 @@ export function BoardSwitcher({ onDismiss }: BoardSwitcherProps) {
       unsubscribe();
       window.removeEventListener('focus', refreshCatalog);
     };
-  }, []);
+  }, [documentVersion]);
 
   useEffect(() => {
     if (!hasMore || !nextPage.current) return;
@@ -109,6 +110,10 @@ export function BoardSwitcher({ onDismiss }: BoardSwitcherProps) {
   }, []);
 
   async function openBoard(path: string) {
+    if (catalog?.entries.find(entry => entry.path === path)?.currentPreview) {
+      onDismiss();
+      return;
+    }
     if (pending.current) return;
     pending.current = true;
     setActivePath(path);
@@ -162,28 +167,25 @@ export function BoardSwitcher({ onDismiss }: BoardSwitcherProps) {
       return;
     }
 
-    const columns = grid.current && getComputedStyle(grid.current).gridTemplateColumns.split(' ').length;
-    if (!columns || !grid.current?.contains(event.target as Node)) return;
-    let nextIndex = activeIndex;
-    switch (event.key) {
-      case 'ArrowLeft':
-        if (activeIndex % columns > 0) nextIndex -= 1;
-        break;
-      case 'ArrowRight':
-        if (activeIndex % columns < columns - 1) nextIndex += 1;
-        break;
-      case 'ArrowUp':
-        nextIndex -= columns;
-        break;
-      case 'ArrowDown':
-        if (Math.floor(activeIndex / columns) < Math.floor((visible.length - 1) / columns)) nextIndex += columns;
-        break;
-      default:
-        return;
-    }
+    if (!grid.current?.contains(event.target as Node) || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    const tiles = Array.from(grid.current.querySelectorAll('button'), button => button.getBoundingClientRect());
+    const here = tiles[activeIndex];
+    if (!here) return;
+    const vertical = event.key === 'ArrowUp' || event.key === 'ArrowDown';
+    const backwards = event.key === 'ArrowUp' || event.key === 'ArrowLeft';
+    const start = vertical ? 'top' : 'left', end = vertical ? 'bottom' : 'right';
+    const across = vertical ? 'left' : 'top', far = vertical ? 'right' : 'bottom';
+    let best = -1;
+    let distance = Infinity;
+    tiles.forEach((tile, index) => {
+      const gap = backwards ? here[start] - tile[end] : tile[start] - here[end];
+      if (gap < -1 || tile[across] >= here[far] || tile[far] <= here[across]) return;
+      const score = gap + Math.abs(tile[across] - here[across]) * 0.001;
+      if (score < distance) { best = index; distance = score; }
+    });
     event.preventDefault();
-    if (nextIndex < 0) search.current?.focus();
-    else focusCard(Math.min(nextIndex, visible.length - 1));
+    if (best >= 0) focusCard(best);
+    else if (event.key === 'ArrowUp') search.current?.focus();
   }
 
   return (
@@ -218,18 +220,20 @@ export function BoardSwitcher({ onDismiss }: BoardSwitcherProps) {
           {visible.length > 0 && (
             <ul className="wb-library-grid" ref={grid}>
               {visible.map((entry, index) => {
-                const preview = previews.get(entry.path);
-                const description = preview?.kind === 'unavailable' ? `${entry.path}. Preview unavailable.` : entry.path;
+                const previewKey = entry.currentPreview ?? entry.path;
+                const preview = previews.get(previewKey);
+                const displayPath = entry.displayPath ?? entry.path;
+                const description = preview?.kind === 'unavailable' ? `${displayPath}. Preview unavailable.` : displayPath;
                 return (
-                  <li key={entry.path}>
+                  <li key={entry.path} data-current={entry.currentPreview ? true : undefined}>
                     <button type="button" className="wb-library-card" aria-label={entry.filename}
-                      aria-description={description} title={entry.path}
+                      aria-current={entry.currentPreview ? 'page' : undefined} aria-description={description} title={displayPath}
                       aria-disabled={busy !== null} aria-busy={busy === entry.path}
                       data-active={index === activeIndex} tabIndex={index === activeIndex ? 0 : -1}
                       onFocus={() => setActivePath(entry.path)}
                       onClick={() => { void openBoard(entry.path); }}>
-                      <BoardLibraryPreview path={entry.path} preview={preview} onVisible={loadPreview} />
-                      <span className="wb-library-filename" dir="auto">{entry.filename}</span>
+                      <BoardLibraryPreview path={previewKey} preview={preview} onVisible={loadPreview} />
+                      <span className="wb-library-filename" dir="auto">{entry.filename}{entry.currentPreview && <small>Current</small>}</span>
                       <span className="wb-library-folder"><bdi>{entry.folder}</bdi></span>
                     </button>
                   </li>

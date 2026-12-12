@@ -181,11 +181,11 @@ describe('generic tree layout', () => {
     expect(positions.get('d')!.y).toBeGreaterThan(positions.get('e')!.y);
     const fewerEdges = removeEntity(board, 'ed');
     const reduced = layoutTrees(fewerEdges, bounds).positions;
-    expect(reduced.get('d')!.y).toBeLessThan(reduced.get('e')!.y);
+    expect(reduced.get('d')!.y).toBe(reduced.get('e')!.y);
     expect(reduced.get('d')!.y).toBeGreaterThan(reduced.get('b')!.y + reduced.get('b')!.h);
   });
 
-  const modes = ['compact', 'short', 'crossings'] as const;
+  const modes = ['compact', 0.35, 0.65, 'crossings'] as const;
 
   it.each(modes)('leaves room for label clearance between nodes in %s mode', (mode) => {
     const nodes = ['root', 'left', 'right'].map((id) => genericNode(id, 60));
@@ -193,22 +193,30 @@ describe('generic tree layout', () => {
     const { placements } = layoutTree(nodes, edges, { x: 0, y: 0 }, mode);
     const { root, left, right } = Object.fromEntries(placements.map(({ node, rect }) => [node.id, rect]));
     expect(right.x - rightEdge(left)).toBeCloseTo(63);
-    expect(left.y - (root.y + root.h)).toBeCloseTo(76);
+    expect(left.y - (root.y + root.h)).toBeCloseTo(76 * 1.1);
   });
 
-  it.each(modes)('interleaves unrelated branches without collisions in %s mode', (mode) => {
+  it.each(modes)('aligns longest-path ranks across components in %s mode', (mode) => {
     const nodes = [
       genericNode('root', 60, 24), genericNode('tall', 60, 200), genericNode('low', 60, 24),
       genericNode('belowTall', 60, 24), genericNode('belowLow', 60, 24),
+      genericNode('otherRoot', 60, 120), genericNode('otherChild', 60, 28), genericNode('otherLeaf', 60, 24),
     ];
     const edges = [
       { from: 'root', to: 'tall' }, { from: 'root', to: 'low' },
       { from: 'tall', to: 'belowTall' }, { from: 'low', to: 'belowLow' },
+      { from: 'otherRoot', to: 'otherChild' }, { from: 'otherChild', to: 'otherLeaf' },
+      { from: 'root', to: 'belowTall' },
     ];
     const { placements } = layoutTree(nodes, edges, { x: 0, y: 0 }, mode);
     const rects = Object.fromEntries(placements.map(({ node, rect }) => [node.id, rect]));
-    expect(rects.belowLow.y).toBeLessThan(rects.tall.y + rects.tall.h);
-    expect(rects.belowLow.x >= rightEdge(rects.tall) || rects.tall.x >= rightEdge(rects.belowLow)).toBe(true);
+    expect(rects.root.y).toBe(rects.otherRoot.y);
+    expect(rects.tall.y).toBe(rects.low.y);
+    expect(rects.tall.y).toBe(rects.otherChild.y);
+    expect(rects.belowTall.y).toBe(rects.belowLow.y);
+    expect(rects.belowTall.y).toBe(rects.otherLeaf.y);
+    expect(rects.tall.y).toBeCloseTo(120 + 80 * 1.1);
+    expect(rects.belowTall.y).toBeCloseTo(rects.tall.y + 200 + 72 * 1.1);
     for (const { from, to } of edges) expect(rects[to].y).toBeGreaterThan(rects[from].y + rects[from].h);
   });
 
@@ -250,18 +258,25 @@ describe('generic tree layout', () => {
           expect(a.y >= b.y + b.h || b.y >= a.y + a.h || a.x >= rightEdge(b) || b.x >= rightEdge(a)).toBe(true);
         }
       }
-      return { length, crossings, labelHits };
+      return { length, crossings, labelHits, rectangles };
     }
 
-    const [compact, short, crossings] = modes.map(metrics);
-    expect(short.length).toBeLessThan(compact.length);
-    expect(short.length).toBeLessThan(crossings.length);
-    expect(crossings.crossings).toBeLessThan(short.crossings);
+    const [compact, early, middle, late, crossings] = (['compact', 0.15, 0.5, 0.8, 'crossings'] as const).map(metrics);
+    expect(middle.length).toBeLessThan(compact.length);
+    expect(middle.length).toBeLessThan(crossings.length);
+    expect(early.crossings).toBeLessThan(compact.crossings);
     expect(crossings.crossings).toBeLessThan(compact.crossings);
     expect(crossings.labelHits).toBe(0);
-    expect(short.labelHits).toBeGreaterThan(0);
+    expect(middle.labelHits).toBeGreaterThan(crossings.labelHits);
+    expect(new Set([compact, early, middle, late, crossings].map((entry) => JSON.stringify(entry.rectangles))).size).toBe(5);
+    for (let percent = 0; percent <= 100; percent++) {
+      const { rectangles } = metrics(percent / 100);
+      expect(rectangles.map(({ y }) => y)).toEqual(compact.rectangles.map(({ y }) => y));
+    }
     expect(defaultTreeLayoutMode).toBe('crossings');
     expect(layoutTree(nodes, edges, anchor)).toEqual(layoutTree(nodes, edges, anchor, 'crossings'));
+    expect(layoutTree(nodes, edges, anchor, 1)).toEqual(layoutTree(nodes, edges, anchor, 'crossings'));
+    expect(layoutTree(nodes, edges, anchor, 0)).toEqual(layoutTree(nodes, edges, anchor, 'compact'));
 
     const ids = nodes.map(({ id }) => id);
     const board = boardWith(ids, Object.fromEntries(edges.map((edge) => [edge.from + edge.to, edge])));
@@ -288,7 +303,7 @@ describe('generic tree layout', () => {
     expect(new Set(Array.from(positions.values(), center))).toEqual(new Set([100]));
     const first = positions.get(ids[0])!;
     const step = positions.get(ids[1])!.y - first.y;
-    expect(positions.get(ids.at(-1)!)!.y).toBe(first.y + step * (ids.length - 1));
+    expect(positions.get(ids.at(-1)!)!.y).toBeCloseTo(first.y + step * (ids.length - 1), 4);
   });
 
   it('keeps width linear when one side branches repeatedly', () => {

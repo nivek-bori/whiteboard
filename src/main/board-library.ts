@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { dialog, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
-import { parseBoard } from '../shared/board';
+import { parseBoard, type Board } from '../shared/board';
 import { makeBoardMiniature } from '../shared/board-library-preview';
-import { boardLibraryIpc, type BoardCatalog, type BoardPreview } from '../shared/board-library';
+import { boardLibraryIpc, type BoardCatalog, type BoardCatalogEntry, type BoardPreview } from '../shared/board-library';
 import type { TreeLayoutMode } from '../shared/tree-layout-mode';
 
 const maxRecent = 100;
@@ -23,6 +24,22 @@ interface BoardLibraryOptions {
   trusted(event: IpcMainInvokeEvent): boolean;
   open(path: string): Promise<boolean>;
   layoutMode?(): TreeLayoutMode;
+  current?(): { path: string | null; token: string; generation: number; revision: number; board: Board } | null;
+}
+
+export function boardDisplayPath(path: string, home = homedir()) {
+  if (path === home) return '~';
+  return path.startsWith(home + '/') ? '~' + path.slice(home.length) : path;
+}
+
+function currentPreviewKey(doc: { token: string; generation: number; revision: number }) {
+  return `current:${doc.token}/${doc.revision}/${doc.generation}`;
+}
+
+function catalogEntry(path: string): BoardCatalogEntry {
+  const displayPath = boardDisplayPath(path);
+  return { path, filename: basename(path), folder: boardDisplayPath(dirname(path)),
+    ...(displayPath === path ? {} : { displayPath }) };
 }
 
 function profilePaths(paths: unknown): string[] {
@@ -97,7 +114,7 @@ async function loadPreview(path: string, mode?: TreeLayoutMode): Promise<BoardPr
   }
 }
 
-export function initBoardLibrary({ userData, window, trusted, open: openDocument, layoutMode }: BoardLibraryOptions) {
+export function initBoardLibrary({ userData, window, trusted, open: openDocument, layoutMode, current }: BoardLibraryOptions) {
   const profilePath = join(userData, 'board-library.json');
   const profile = readProfile(profilePath);
   const filenameOrder = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
@@ -173,10 +190,16 @@ export function initBoardLibrary({ userData, window, trusted, open: openDocument
     await pruneRecent(stored, stored.recent.filter((path) => !missing.has(path)));
     const paths = candidates.filter((path) => !missing.has(path));
     permitted = new Set(paths);
-    return {
-      entries: paths.map((path) => ({ path, filename: basename(path), folder: dirname(path) })),
-      unavailableFolders,
-    };
+    const doc = current?.();
+    const currentPath = doc?.path ? await realpath(doc.path).catch(() => doc.path) : null;
+    const entries = paths.filter(path => path !== currentPath).map(catalogEntry);
+    if (doc) {
+      const key = currentPreviewKey(doc);
+      const active = currentPath ? catalogEntry(currentPath)
+        : { filename: 'Untitled', path: key, folder: '', displayPath: 'Untitled' };
+      entries.unshift({ ...active, currentPreview: key });
+    }
+    return { entries, unavailableFolders: unavailableFolders.map(path => boardDisplayPath(path)) };
   }
 
   ipcMain.handle(boardLibraryIpc.list, (event) => {
@@ -207,7 +230,13 @@ export function initBoardLibrary({ userData, window, trusted, open: openDocument
   }
 
   ipcMain.handle(boardLibraryIpc.preview, (event, path: unknown) => {
-    if (!trusted(event) || typeof path !== 'string' || !permitted.has(path)) return unavailable;
+    if (!trusted(event) || typeof path !== 'string') return unavailable;
+    if (path.startsWith('current:')) {
+      const doc = current?.();
+      if (!doc || currentPreviewKey(doc) !== path) return unavailable;
+      return { kind: 'ready', miniature: makeBoardMiniature(doc.board, layoutMode?.()) };
+    }
+    if (!permitted.has(path)) return unavailable;
     const preview = previewQueue.then(async () => {
       if (!permitted.has(path)) return unavailable;
       const result = await loadPreview(path, layoutMode?.());

@@ -1,8 +1,12 @@
+import type { Board } from './board';
+
 export const codexChatIpc = {
   connect: 'codex-chat:connect',
   chooseBinary: 'codex-chat:choose-binary',
   send: 'codex-chat:send',
   stop: 'codex-chat:stop',
+  applyDraft: 'codex-chat:apply-draft',
+  discardDraft: 'codex-chat:discard-draft',
 } as const;
 
 export const maxCodexMessageLength = 8000;
@@ -13,8 +17,16 @@ export interface CodexConnection {
   custom: boolean;
 }
 
+export interface CodexDraft {
+  id: string;
+  base: Board;
+  candidate: Board;
+}
+
+export type CodexDraftResult = { ok: true } | { ok: false; error: string };
+
 export type CodexReply =
-  | { kind: 'answer'; text: string }
+  | { kind: 'answer'; text: string; draft?: CodexDraft }
   | { kind: 'stopped' }
   | { kind: 'error'; detail: string; reconnect?: boolean };
 
@@ -23,4 +35,6 @@ export interface CodexChatBridge {
   chooseBinary(token: string): Promise<CodexConnection | null>;
   send(token: string, message: string): Promise<CodexReply>;
   stop(token: string): Promise<void>;
+  applyDraft(token: string, id: string): Promise<CodexDraftResult>;
+  discardDraft(token: string, id: string): Promise<CodexDraftResult>;
 }
