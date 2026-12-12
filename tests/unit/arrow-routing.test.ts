@@ -50,9 +50,12 @@ describe('tree connector routing', () => {
     const boxes = [source, target, ...obstacles];
     const scale = 0.1;
     const result = canvasArrowRouter(boxes, membership, scale).bound(source, target)!;
-    expect(result.bends?.length).toBeGreaterThan(1);
+    expect(result.pieces?.filter(piece => piece.control).length).toBeGreaterThan(1);
     expect(canvasArrowRouter([...boxes].reverse(), membership, scale).bound(source, target)).toEqual(result);
     assertClear(result, obstacles, ARROW_OBSTACLE_PADDING + (arrowStrokeWidth(scale) + 3) / 2);
+    const direct = clipArrow(source.rect, target.rect, { minimumArm: 3 / scale })!;
+    expect(Math.hypot(result.left.x - result.end.x, result.left.y - result.end.y))
+      .toBeCloseTo(Math.hypot(direct.left.x - direct.end.x, direct.left.y - direct.end.y), 5);
     const paths = getArrowRoutes(boardFor(boxes), boxes, scale);
     expect(paths).toEqual({ arrows: [{ id: 'edge', geometry: result }], blocked: [] });
   });
@@ -67,7 +70,7 @@ describe('tree connector routing', () => {
     expect(segmentIntersectsRect(direct.end, direct.left, nearArm.rect, pad)
       || segmentIntersectsRect(direct.end, direct.right, nearArm.rect, pad)).toBe(true);
     const routed = canvasArrowRouter(boxes, membership, scale).bound(source, target)!;
-    expect(routed.bends?.length).toBeGreaterThan(0);
+    expect(routed.pieces?.filter(piece => piece.control).length).toBeGreaterThan(0);
     assertClear(routed, [nearArm], pad);
   });
 
@@ -101,9 +104,9 @@ describe('tree connector routing', () => {
     expect(hitArrow(arrows, { x: 200, y: 20 }, 1)).toBeUndefined();
     expect(marqueeSelection({ ...mid, w: 0, h: 0 }, [], arrows, [])).toEqual(['edge']);
     expect(marqueeSelection({ x: 199, y: 19, w: 2, h: 2 }, [], arrows, [])).toEqual([]);
-    expect(arrowPath(geometry).split(' M ')[0].match(/ L /g)?.length).toBe(shaftSegments(geometry).length);
+    expect(arrowPath(geometry)).toContain(' Q ');
     const free = canvasArrowRouter(boxes, membership, 1).free(source, { x: 340, y: 20 })!;
-    expect(free.bends?.length).toBeGreaterThan(0);
+    expect(free.pieces?.filter(piece => piece.control).length).toBeGreaterThan(0);
     for (const [start, end] of shaftSegments(free)) {
       expect(segmentIntersectsRect(start, end, wall.rect, 7.25)).toBe(false);
     }
@@ -123,7 +126,7 @@ describe('tree connector routing', () => {
     board.arrows.edge = { from: 'b0', to: 'b160' };
     const miniature = makeBoardMiniature(board, 'compact', measured);
     expect(miniature.boxes.some(({ id }) => id === 'b1')).toBe(false);
-    expect(miniature.arrows[0]?.bends?.length).toBeGreaterThan(0);
+    expect(miniature.arrows[0]?.pieces?.filter(piece => piece.control).length).toBeGreaterThan(0);
     const origin = miniature.boxes[0];
     const scale = origin.w / source.rect.w;
     const clippedWall = endpoint('wall', origin.x + wall.rect.x * scale, origin.y + wall.rect.y * scale,

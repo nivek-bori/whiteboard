@@ -6,7 +6,7 @@ import {
 } from '../../shared/workspace-shell';
 import type { CodexConnectionControls } from './useCodexConnection';
 import { useWorkspaceShortcuts } from './WorkspaceShell';
-import { treeLayoutBlend, type TreeLayoutMode } from '../../shared/tree-layout-mode';
+import { treeLayoutBlend, treeLayoutSpacing, treeLayoutSpacingBounds, type TreeLayoutMode } from '../../shared/tree-layout-mode';
 import './WorkspaceSettings.css';
 
 const isMac = navigator.platform.startsWith('Mac');
@@ -33,6 +33,45 @@ interface Capture {
   phase: 'starting' | 'ready';
 }
 
+function useLayoutSlider(value: number, field: 'blend' | 'spacing') {
+  const ref = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    const input = ref.current;
+    if (!input) return;
+    let latest = 0;
+    let mounted = true;
+    // Native change commits a drag on release. React keeps the thumb
+    // and any readout responsive while the pointer moves.
+    async function save(event: Event) {
+      const next = (event.currentTarget as HTMLInputElement).valueAsNumber;
+      const request = ++latest;
+      setFailed(false);
+      setSaving(true);
+      try {
+        await window.boards.setTreeLayout(field === 'blend' ? next / 100 : { spacing: next });
+      } catch {
+        if (mounted && request === latest) setFailed(true);
+      } finally {
+        if (mounted && request === latest) {
+          setDraft((current) => current === next ? null : current);
+          setSaving(false);
+        }
+      }
+    }
+    input.addEventListener('change', save);
+    return () => {
+      mounted = false;
+      input.removeEventListener('change', save);
+    };
+  }, [field]);
+
+  return { ref, setDraft, value: draft ?? value, saving, failed };
+}
+
 export function WorkspaceSettings({ onDismiss, connection, layoutMode }: WorkspaceSettingsProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const done = useRef<HTMLButtonElement>(null);
@@ -45,42 +84,9 @@ export function WorkspaceSettings({ onDismiss, connection, layoutMode }: Workspa
   const statusId = useId();
   const shortcutsTitle = useId();
   const connectionTitle = useId();
-  const layoutSlider = useRef<HTMLInputElement>(null);
-  const [draftPercent, setDraftPercent] = useState<number | null>(null);
-  const [savingLayout, setSavingLayout] = useState(false);
-  const [layoutError, setLayoutError] = useState(false);
-  const layoutPercent = draftPercent ?? Math.round(treeLayoutBlend(layoutMode) * 100);
-
-  useEffect(() => {
-    const input = layoutSlider.current;
-    if (!input) return;
-    let latest = 0;
-    let mounted = true;
-    // Native change commits a drag on release. React's range onChange keeps
-    // the thumb and readout responsive during the drag.
-    async function saveLayout(event: Event) {
-      const percent = (event.currentTarget as HTMLInputElement).valueAsNumber;
-      const request = ++latest;
-      const mode = percent === 0 ? 'compact' : percent === 100 ? 'crossings' : percent / 100;
-      setLayoutError(false);
-      setSavingLayout(true);
-      try {
-        await window.boards.setTreeLayout(mode);
-      } catch {
-        if (mounted && request === latest) setLayoutError(true);
-      } finally {
-        if (mounted && request === latest) {
-          setDraftPercent((current) => current === percent ? null : current);
-          setSavingLayout(false);
-        }
-      }
-    }
-    input.addEventListener('change', saveLayout);
-    return () => {
-      mounted = false;
-      input.removeEventListener('change', saveLayout);
-    };
-  }, []);
+  const blend = useLayoutSlider(Math.round(treeLayoutBlend(layoutMode) * 100), 'blend');
+  const spacing = useLayoutSlider(treeLayoutSpacing(layoutMode), 'spacing');
+  const layoutPercent = blend.value;
 
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -241,20 +247,33 @@ export function WorkspaceSettings({ onDismiss, connection, layoutMode }: Workspa
             </details>
           </section>
           <div className="wb-settings-preferences">
-            <fieldset className="wb-layout-options" aria-busy={savingLayout}>
+            <fieldset className="wb-layout-options" aria-busy={blend.saving}>
               <legend>Tree layout</legend>
               <div className="wb-layout-slider">
                 <span aria-hidden="true">{layoutPercent}%</span>
-                <input ref={layoutSlider} type="range" min={0} max={100} step={1} value={layoutPercent}
+                <input ref={blend.ref} type="range" min={0} max={100} step={1} value={layoutPercent}
                   aria-label="Tree layout blend" aria-valuetext={layoutPercent === 0 ? 'Compact branches'
                     : layoutPercent === 100 ? 'Fewer crossings' : `${layoutPercent}% toward fewer crossings`}
-                  onChange={(event) => setDraftPercent(event.currentTarget.valueAsNumber)} />
+                  onChange={(event) => blend.setDraft(event.currentTarget.valueAsNumber)} />
                 <div className="wb-layout-endpoints">
                   <span>Compact branches</span>
                   <span>Fewer crossings</span>
                 </div>
               </div>
-              {layoutError && <p role="alert">Couldn’t save the tree layout. Try again.</p>}
+              {blend.failed && <p role="alert">Couldn’t save the tree layout. Try again.</p>}
+            </fieldset>
+            <fieldset className="wb-layout-options" aria-busy={spacing.saving}>
+              <legend>Node spacing</legend>
+              <div className="wb-layout-slider">
+                <input ref={spacing.ref} type="range" min={treeLayoutSpacingBounds.min} max={treeLayoutSpacingBounds.max}
+                  step={0.01} value={spacing.value} aria-label="Node spacing"
+                  onChange={(event) => spacing.setDraft(event.currentTarget.valueAsNumber)} />
+                <div className="wb-layout-endpoints" aria-hidden="true">
+                  <span>−</span>
+                  <span>+</span>
+                </div>
+              </div>
+              {spacing.failed && <p role="alert">Couldn’t save node spacing. Try again.</p>}
             </fieldset>
             <section aria-labelledby={connectionTitle}>
               <h2 id={connectionTitle}>Codex connection</h2>

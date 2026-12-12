@@ -15,6 +15,12 @@ test('layout choices reposition the open diagram, persist on launch, and preserv
     return [style.left, style.top];
   }));
   const initialSettings = await openSettings(desk);
+  const distance = initialSettings.getByRole('group', { name: 'Node spacing' });
+  await expect(distance.getByText('−', { exact: true })).toBeVisible();
+  await expect(distance.getByText('+', { exact: true })).toBeVisible();
+  await expect(distance.getByRole('slider')).toHaveValue('1');
+  await distance.getByRole('slider').press('End');
+  await expect(distance.getByRole('slider')).toHaveValue('1.5');
   await expect(initialSettings.getByRole('slider', { name: 'Tree layout blend' })).toHaveValue('100');
   await initialSettings.getByRole('button', { name: 'Done' }).click();
   const samples = new Set<string>();
@@ -37,6 +43,7 @@ test('layout choices reposition the open diagram, persist on launch, and preserv
   await withRelaunchedProfile(desk, async (other) => {
     const settings = await openSettings(other);
     await expect(settings.getByRole('slider', { name: 'Tree layout blend' })).toHaveValue('65');
+    await expect(settings.getByRole('slider', { name: 'Node spacing' })).toHaveValue('1.5');
   });
 });
 

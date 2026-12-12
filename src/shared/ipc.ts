@@ -1,4 +1,4 @@
-import type { TreeLayoutMode } from './tree-layout-mode';
+import type { TreeLayoutChange, TreeLayoutMode } from './tree-layout-mode';
 import type { Board } from './board';
 
 export const ipc = {
@@ -63,7 +63,7 @@ export interface EditorResult {
 
 export interface BoardBridge {
   start(): Promise<WindowState>;
-  setTreeLayout(mode: TreeLayoutMode): Promise<void>;
+  setTreeLayout(change: TreeLayoutChange): Promise<void>;
   action(action: FileAction, token: string): Promise<void | boolean>;
   update(update: EditorUpdate): void;
   acknowledgeReload(response: ReloadResponse): void;

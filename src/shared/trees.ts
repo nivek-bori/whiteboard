@@ -4,7 +4,7 @@ import {
 } from './board';
 import type { Point, Rect } from './geometry';
 import { arrangeTree, type LayoutNode } from './tree-layout';
-import { defaultTreeLayoutMode, type TreeLayoutMode } from './tree-layout-mode';
+import { defaultTreeLayoutMode, treeLayoutBlend, treeLayoutSpacing, type TreeLayoutMode } from './tree-layout-mode';
 
 export class TreeNode<T> {
   constructor(
@@ -45,6 +45,10 @@ export function layoutTree<T>(
   return { placements: ranked.map(({ index }) => ({ node: nodes[index], rect: rectangles[index] })) };
 }
 
+// Repainting, committing and dragging a tree often request the same layout.
+// Cache positions relative to its anchor. The key includes every solver input.
+const previousLayouts = new WeakMap<readonly string[], { key: string; offsets: Rect[] }>();
+
 /** Returns effective bounds for grouped members, as overrides for the measured bounds. */
 export function layoutTrees(
   board: Board,
@@ -64,8 +68,20 @@ export function layoutTrees(
     }
     // A partial measurement would reorder or overlap members while the caller measures them.
     if (nodes.length !== tree.members.length) continue;
-    const { placements } = layoutTree(nodes, edges.get(treeId) ?? [], tree, mode);
-    for (const { node, rect } of placements) positions.set(node.id, rect);
+    const connections = edges.get(treeId) ?? [];
+    const key = JSON.stringify([treeLayoutBlend(mode), treeLayoutSpacing(mode),
+      nodes.map(n => [n.id, n.bounds.w, n.bounds.h]), connections.map(e => [e.from, e.to])]);
+    let cached = previousLayouts.get(tree.members);
+    if (cached?.key !== key) {
+      const { placements } = layoutTree(nodes, connections, { x: 0, y: 0 }, mode);
+      const byId = new Map(placements.map(({ node, rect }) => [node.id, rect]));
+      cached = { key, offsets: tree.members.map(id => byId.get(id)!) };
+      previousLayouts.set(tree.members, cached);
+    }
+    for (const [i, id] of tree.members.entries()) {
+      const rect = cached.offsets[i];
+      positions.set(id, { ...rect, x: tree.x + rect.x, y: tree.y + rect.y });
+    }
   }
   return { positions };
 }

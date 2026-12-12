@@ -73,7 +73,7 @@ describe('center-line clipping', () => {
     expect(sourceOnly.end.x).toBeCloseTo(101);
   });
 
-  it.each([[1, 1], [10, 3.5], [30, 6], [100, 10.5]])(
+  it.each([[1, 1], [10, 10], [30, 10.5], [100, 10.5]])(
     'uses a 60° chevron and clamps its arms for a %dpx shaft',
     (shaft, arm) => {
       const { end, left, right } = clipArrow(a, { ...a, x: a.w + shaft })!;

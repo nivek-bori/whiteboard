@@ -9,6 +9,7 @@ import { arrowPath, arrowStrokeWidth, getArrowRoutes } from '../editor/viewport'
 import './DraftOverlay.css';
 
 interface DraftOverlayProps {
+  visible: boolean;
   draft: CodexDraft;
   live: Board;
   camera: Camera;
@@ -64,7 +65,7 @@ function routeChanges(before: Board, after: Board, beforeBoxes: PositionedBox[],
 }
 
 export const DraftOverlay = forwardRef<DraftOverlayHandle, DraftOverlayProps>(function DraftOverlay(
-  { draft, live, camera, layoutMode }, ref,
+  { draft, live, camera, layoutMode, visible }, ref,
 ) {
   const mirror = useRef<HTMLDivElement>(null);
   const drawing = useRef<SVGGElement>(null);
@@ -108,7 +109,8 @@ export const DraftOverlay = forwardRef<DraftOverlayHandle, DraftOverlayProps>(fu
       const moved = oldBox && newBox && (oldBox.rect.x !== newBox.rect.x || oldBox.rect.y !== newBox.rect.y);
       if (oldBox && newBox && sameRect(oldBox.rect, newBox.rect) && !changedLabel(oldBox, newBox)
           && oldMembership.get(id) === newMembership.get(id)) return [];
-      return [{ id, removed: !newBox, oldBox: moved || !newBox ? oldBox : undefined, newBox }];
+      const cover = oldBox && newBox && !moved && changedLabel(oldBox, newBox) ? oldBox.rect : undefined;
+      return [{ id, removed: !newBox, oldBox: moved || !newBox ? oldBox : undefined, cover, newBox }];
     });
   }, [before, after, layouts]);
   const arrows = useMemo(() => layouts ? routeChanges(before, after, layouts.before, layouts.after, camera.scale) : [],
@@ -143,7 +145,7 @@ export const DraftOverlay = forwardRef<DraftOverlayHandle, DraftOverlayProps>(fu
   }), [boxes, arrows, layouts, before, after]);
 
   return (
-    <div className="wb-draft-overlay" aria-hidden="true">
+    <div className="wb-draft-overlay" aria-hidden="true" style={{ visibility: visible ? undefined : 'hidden' }}>
       <div ref={mirror} className="wb-text wb-measure" />
       <svg className="wb-draft-geometry">
         <g ref={drawing} transform={`translate(${camera.x} ${camera.y}) scale(${camera.scale})`}>
@@ -180,6 +182,10 @@ export const DraftOverlay = forwardRef<DraftOverlayHandle, DraftOverlayProps>(fu
       </svg>
       <div className="wb-world wb-draft-labels"
         style={{ transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.scale})` }}>
+        {boxes.map(({ id, cover }) => cover && (
+          <div key={id} className="wb-draft-cover"
+            style={{ left: cover.x, top: cover.y, width: cover.w, height: cover.h }} />
+        ))}
         {boxes.map(({ id, newBox }) => newBox && (
           <div key={id} className={`wb-text wb-label wb-draft-box${newBox.box.width === undefined ? '' : ' wb-text-fixed'}`}
             data-draft-box-id={id} data-board-color={newBox.box.color} data-board-font={newBox.box.font}

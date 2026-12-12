@@ -35,6 +35,13 @@ test('a connected draft is visible off disk and applies as one undoable edit',as
   await expect(desk.box('Added by Codex')).toHaveCount(0);
   await expect(desk.arrows).toHaveCount(1);
   expect(await disk(file)).toEqual(initial);
+  const visibility = chat.getByRole('button', { name: 'Show draft layer' });
+  await visibility.click();
+  await expect(visibility).toHaveAttribute('aria-pressed', 'false');
+  await expect(preview).toBeHidden();
+  expect(await disk(file)).toEqual(initial);
+  await visibility.click();
+  await expect(preview).toBeVisible();
   await page.getByTestId('canvas').dispatchEvent('wheel',{deltaX:2500,deltaY:2500,bubbles:true,cancelable:true});
   await expect(preview).not.toBeInViewport();
   await chat.getByRole('button',{name:'View Draft'}).click();

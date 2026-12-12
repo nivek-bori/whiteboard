@@ -25,6 +25,16 @@ describe('tree layout preference', () => {
     }
   });
 
+  it('persists spacing independently of structure and rejects out-of-range distances', () => {
+    saveLayoutMode(profile, 0.25);
+    expect(saveLayoutMode(profile, { spacing: 0.5 })).toEqual({ blend: 0.25, spacing: 0.5 });
+    expect(saveLayoutMode(profile, 'compact')).toEqual({ blend: 0, spacing: 0.5 });
+    expect(saveLayoutMode(profile, { spacing: 1.5 })).toEqual({ blend: 0, spacing: 1.5 });
+    expect(() => saveLayoutMode(profile, { spacing: 0.49 })).toThrow();
+    expect(readLayoutMode(profile)).toEqual({ blend: 0, spacing: 1.5 });
+    expect(saveLayoutMode(profile, { spacing: 1 })).toBe('compact');
+  });
+
   it('persists fractional choices and rejects invalid replacements', () => {
     for (const mode of ['compact', 'crossings', 0.37, 0.654321]) {
       expect(saveLayoutMode(profile, mode)).toBe(mode);

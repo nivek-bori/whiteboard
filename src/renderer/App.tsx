@@ -30,6 +30,8 @@ export default function App() {
   const [chatOpen, setChatOpen] = useState(false);
   const [draftState, setDraftState] = useState<{ token: string; draft: CodexDraft } | null>(null);
   const codexDraft = draftState?.token === state?.token ? draftState?.draft ?? null : null;
+  const [hiddenDraftId, setHiddenDraftId] = useState<string | null>(null);
+  const draftVisible = !!codexDraft && hiddenDraftId !== codexDraft.id;
   const layoutMode = state?.layoutMode ?? defaultTreeLayoutMode;
   const currentMiniature = useCallback(() => canvas.current?.miniature(), []);
   const overlayOpen = screen !== 'board';
@@ -200,7 +202,7 @@ export default function App() {
       </div>
       <div className="workspace-content" inert={overlayOpen}>
         <div className="workspace-board">
-          <Canvas layoutMode={layoutMode} codexDraft={codexDraft} ref={canvas} onCommit={onCommit} onActivity={onActivity} />
+          <Canvas layoutMode={layoutMode} draftVisible={draftVisible} codexDraft={codexDraft} ref={canvas} onCommit={onCommit} onActivity={onActivity} />
           <FileStatus state={state} blocked={pointerActive || inAction || Boolean(state?.saving)}
             requestError={requestError} onAction={action} />
         </div>
@@ -211,9 +213,11 @@ export default function App() {
         {state && (
           <div className="workspace-chat-host" data-workspace-controls hidden={!chatOpen}>
             <CodexSidebar key={state.token} token={state.token} visible={chatOpen && !overlayOpen}
-              draft={codexDraft} isCurrentDocument={isCurrentDocument} onDraftChange={onDraftChange}
+              draft={codexDraft} draftVisible={draftVisible}
+              onToggleLayer={() => setHiddenDraftId(draftVisible && codexDraft ? codexDraft.id : null)}
+              isCurrentDocument={isCurrentDocument} onDraftChange={onDraftChange}
               onClose={closeChat} connection={connection} onApplied={focusCanvas}
-              onViewDraft={(composer) => canvas.current?.fitDraft(composer)} />
+              onViewDraft={(composer) => { setHiddenDraftId(null); canvas.current?.fitDraft(composer); }} />
           </div>
         )}
       </div>

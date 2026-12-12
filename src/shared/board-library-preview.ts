@@ -74,6 +74,7 @@ export function makeBoardMiniature(
   const router = createArrowRouter(endpoints, membership, {
     clearance: TREE_ARROW_CLEARANCE * scale,
     obstaclePadding: ARROW_OBSTACLE_PADDING * scale,
+    standardArm: Math.max(2.5, 10.5 * scale),
     strokeRadius: previewArrowStrokeWidth / 2,
   });
   const arrows: BoardMiniature['arrows'] = [];

@@ -37,6 +37,7 @@ import './canvas.css';
 export type CanvasProps = {
   layoutMode: TreeLayoutMode;
   codexDraft: CodexDraft | null;
+  draftVisible: boolean;
   onCommit(board: Board): void;
   onActivity(active: boolean): void;
 };
@@ -86,7 +87,7 @@ function ScreenOutline({ rect, camera, className = 'wb-outline', marquee }: {
     width={Math.max(minimum, rect.w * camera.scale)} height={Math.max(minimum, rect.h * camera.scale)} />;
 }
 
-export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ layoutMode, codexDraft, onCommit, onActivity }, ref) {
+export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ layoutMode, codexDraft, draftVisible, onCommit, onActivity }, ref) {
   const rootRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
@@ -1035,7 +1036,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
           })}
         </div>
         {fontReady && codexDraft && (
-          <DraftOverlay key={codexDraft.id} draft={codexDraft} live={board} camera={camera}
+          <DraftOverlay key={codexDraft.id} visible={draftVisible} draft={codexDraft} live={board} camera={camera}
             layoutMode={layoutMode} ref={codexPreview} />
         )}
         {selectedBox && !draft && handles.map((side) => {

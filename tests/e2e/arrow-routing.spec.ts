@@ -1,12 +1,20 @@
 import path from 'node:path';
 import { type Locator } from 'playwright';
-import { segmentIntersectsRect, type Point } from '../../src/shared/geometry';
+import { quadraticChords, segmentIntersectsRect, type Point } from '../../src/shared/geometry';
 import { test, expect, disk, drag, interior, replaceFile } from './desktop';
 
 function svgPoints(d: string): Point[][] {
   return d.split('M ').filter(Boolean).map(part => {
-    const coordinates = part.match(/-?(?:\d*\.)?\d+(?:e[+-]?\d+)?/gi)!.map(Number);
-    return coordinates.flatMap((x, i) => i % 2 === 0 ? [{ x, y: coordinates[i + 1] }] : []);
+    const points: Point[] = [];
+    for (const command of part.trim().split(/(?=[LQ] )/)) {
+      const values = command.match(/-?(?:\d*\.)?\d+(?:e[+-]?\d+)?/gi)!.map(Number);
+      const first = { x: values[0], y: values[1] };
+      if (command.startsWith('Q')) {
+        const end = { x: values[2], y: values[3] };
+        for (const [, next] of quadraticChords(points.at(-1)!, first, end)) points.push(next);
+      } else points.push(first);
+    }
+    return points;
   });
 }
 
@@ -65,6 +73,7 @@ test('tree router shares bends between pointer previews, canvas selection and th
   await expect(page.locator('.wb-target')).toBeVisible();
   await verifyStroke(preview, wall);
   const bound = (await preview.getAttribute('d'))!;
+  expect(bound).toContain(' Q ');
   await page.mouse.up();
   const arrow = desk.arrows.first();
   await expect(arrow).toHaveAttribute('d', bound);

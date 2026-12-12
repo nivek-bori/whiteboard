@@ -207,3 +207,11 @@
     --composer-focus: #9a9ca2;
   }
 }
+
+.codex-sidebar button.draft-visibility {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: 1px dashed currentColor;
+}

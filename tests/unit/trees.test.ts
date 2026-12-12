@@ -104,6 +104,19 @@ describe('generic tree layout', () => {
     expect(Object.keys(layout)).toEqual(['placements']);
   });
 
+  it('scales horizontal and vertical gaps linearly while preserving measured box sizes', () => {
+    const nodes = ['root', 'a', 'b'].map(id => genericNode(id, 60, 32));
+    const edges = [{ from: 'root', to: 'a' }, { from: 'root', to: 'b' }];
+    for (const spacing of [0.5, 0.75, 1, 1.25, 1.5]) {
+      const { placements } = layoutTree(nodes, edges, { x: 0, y: 0 }, { blend: 0, spacing });
+      const [root, a, b] = placements.map(p => p.rect);
+      expect(b.x - rightEdge(a)).toBeCloseTo(63 * spacing);
+      expect(a.y - root.y - root.h).toBeCloseTo(76 * 1.1 * spacing);
+      expect(a.w).toBe(60);
+      expect(a.h).toBe(32);
+    }
+  });
+
   it('puts the busiest sibling near the middle and gives fan-out more clearance', () => {
     const ids = ['root', 'left', 'right', 'busy', 'a', 'b', 'c'];
     const nodes = ids.map((id) => genericNode(id, 64));
@@ -158,6 +171,28 @@ describe('generic tree layout', () => {
     expect(Math.abs(center(rects.right) - center(rects.shared)))
       .toBeLessThan(Math.abs(center(unshared.right) - center(unshared.shared)));
     for (const parent of [rects.left, rects.right]) expect(rects.shared.y).toBeGreaterThan(parent.y + parent.h);
+  });
+
+  it('fills open slots between structural branches and keeps gaps proportional through the distance slider', () => {
+    const ids = ['root', 'left', 'leaf', 'chain', 'tip', 'right', ...Array.from({length:12}, (_,i) => 'c'+i)];
+    const nodes = ids.map((id,i) => genericNode(id,i > 5 ? 180 : 65,28));
+    const siblings = ['left', 'leaf', 'chain', 'right'];
+    const edges = [...siblings.map(to => ({from:'root',to})), {from:'chain',to:'tip'},
+      ...ids.slice(6).map((to,i) => ({from:i < 6 ? 'left' : 'right',to}))];
+    for (const blend of [0,0.5,1]) {
+      const row = (spacing: number) => layoutTree(nodes, edges, {x:0,y:0}, {blend,spacing}).placements
+        .filter(({node}) => siblings.includes(node.id)).sort((a,b) => a.rect.x - b.rect.x);
+      const baseline = row(1);
+      const clear = (values: typeof baseline) => values.slice(1).map((entry,i) => entry.rect.x - rightEdge(values[i].rect));
+      const gaps = clear(baseline);
+      expect(Math.max(...gaps)-Math.min(...gaps)).toBeLessThan(1);
+      expect(baseline.slice(1,-1).map(v=>v.node.id).sort()).toEqual(['chain','leaf']);
+      for (const spacing of [0.5,0.8,1.2,1.5]) {
+        const scaled = row(spacing);
+        expect(scaled.map(v=>v.node.id)).toEqual(baseline.map(v=>v.node.id));
+        clear(scaled).forEach((gap,i) => expect(gap).toBeCloseTo(gaps[i]*spacing));
+      }
+    }
   });
 
   it('uses the deepest parent, preserves isolated roots, and ignores arrows outside the tree', () => {

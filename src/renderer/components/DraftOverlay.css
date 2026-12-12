@@ -75,3 +75,8 @@
     --draft-removal: #ef9a85;
   }
 }
+
+.wb-draft-cover {
+  position: absolute;
+  background: var(--wb-canvas);
+}

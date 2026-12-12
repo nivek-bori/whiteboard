@@ -5,6 +5,8 @@ import type { CodexConnectionControls } from './useCodexConnection';
 import './CodexSidebar.css';
 
 interface CodexSidebarProps {
+  draftVisible: boolean;
+  onToggleLayer(): void;
   token: string;
   visible: boolean;
   draft: CodexDraft | null;
@@ -31,7 +33,7 @@ function chatError(detail: string) {
 }
 
 export function CodexSidebar({
-  token, visible, draft, isCurrentDocument, onDraftChange, onViewDraft, onApplied, onClose, connection,
+  token, visible, draft, draftVisible, onToggleLayer, isCurrentDocument, onDraftChange, onViewDraft, onApplied, onClose, connection,
 }: CodexSidebarProps) {
   const [message, setMessage] = useState('');
   const [exchanges, setExchanges] = useState<Exchange[]>([]);
@@ -152,7 +154,15 @@ export function CodexSidebar({
         }
       }}>
       <div className="codex-sidebar-header">
-        {draft && <span className="workspace-draft-label">Draft</span>}
+        {draft && <button type="button" className="workspace-draft-label draft-visibility"
+          aria-label="Show draft layer" aria-pressed={draftVisible} onClick={onToggleLayer}
+          title={draftVisible ? 'Hide draft layer' : 'Show draft layer'}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+            <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z" /><circle cx="12" cy="12" r="2.5" />
+            {!draftVisible && <path d="m3 3 18 18" />}
+          </svg>
+          Draft
+        </button>}
         <div className="codex-sidebar-window-actions">
           {exchanges.length > 0 && (
             <button type="button" aria-controls={historyId} aria-expanded={historyOpen}

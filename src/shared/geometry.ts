@@ -8,10 +8,12 @@ export interface Rect extends Point {
   h: number;
 }
 
+export type ShaftPiece = { end: Point; control?: Point };
+
 export interface ArrowShaft {
   start: Point;
   end: Point;
-  bends?: readonly Point[];
+  pieces?: readonly ShaftPiece[];
 }
 
 export interface ArrowGeometry extends ArrowShaft {
@@ -36,6 +38,7 @@ interface ArrowClipping {
   startClearance?: number;
   endClearance?: number;
   minimumArm?: number;
+  standardArm?: number;
 }
 
 function rayExit(w: number, h: number, absX: number, absY: number): number {
@@ -90,20 +93,26 @@ export function clipArrowShaft(
 }
 
 export function clipArrow(a: Rect, b: Rect, {
-  startClearance = 0, endClearance = 0, minimumArm = 0,
+  startClearance = 0, endClearance = 0, minimumArm = 0, standardArm = 10.5,
 }: ArrowClipping = {}): ArrowGeometry | null {
   const shaft = clipArrowShaft(a, b, startClearance, endClearance);
-  return shaft && arrowhead(shaft, minimumArm);
+  return shaft && arrowhead(shaft, minimumArm, standardArm);
 }
 
-export function arrowhead(shaft: ArrowShaft, minimumArm = 0): ArrowGeometry | null {
-  const { start, end, bends } = shaft;
-  const last = bends?.at(-1) ?? start;
+export function arrowhead(shaft: ArrowShaft, minimumArm = 0, standardArm = 10.5): ArrowGeometry | null {
+  const { start, end, pieces } = shaft;
+  const last = pieces?.at(-1)?.control ?? pieces?.at(-2)?.end ?? start;
   const dx = end.x - last.x;
   const dy = end.y - last.y;
   const length = Math.hypot(dx, dy);
   if (length === 0) return null;
-  const arm = Math.min(length, Math.max(3.5, Math.min(10.5, length / 5), Math.min(minimumArm, length / 2)));
+  const preferredArm = Math.max(standardArm, minimumArm);
+  const span = Math.hypot(end.x - start.x, end.y - start.y);
+  // Only short shafts need a length calculation. The tip direction comes from the final tangent.
+  const available = pieces && span < preferredArm
+    ? shaftSegments(shaft).reduce((sum, [a, b]) => sum + Math.hypot(b.x - a.x, b.y - a.y), 0)
+    : span;
+  const arm = Math.min(preferredArm, available);
   const backX = -dx * arm / length;
   const backY = -dy * arm / length;
   const cos = Math.sqrt(3) / 2;
@@ -114,19 +123,51 @@ export function arrowhead(shaft: ArrowShaft, minimumArm = 0): ArrowGeometry | nu
   };
 }
 
+function midpoint(a: Point, b: Point): Point {
+  return { x: a.x + (b.x - a.x) / 2, y: a.y + (b.y - a.y) / 2 };
+}
+
+/** Chords paired with a bound on their pointwise distance to the quadratic. */
+export function* quadraticChords(start: Point, control: Point, end: Point):
+Generator<readonly [Point, Point, number]> {
+  const mid = midpoint(start, end);
+  // At parameter t the deviation from the chord is 2t(1-t) * (control - mid).
+  const error = Math.hypot(control.x - mid.x, control.y - mid.y) / 2;
+  if (error <= 0.02) {
+    yield [start, end, error];
+    return;
+  }
+  const a = midpoint(start, control);
+  const b = midpoint(control, end);
+  const split = midpoint(a, b);
+  yield* quadraticChords(start, a, split);
+  yield* quadraticChords(split, b, end);
+}
+
 export function shaftSegments(shaft: ArrowShaft): readonly (readonly [Point, Point])[] {
-  if (!shaft.bends?.length) return [[shaft.start, shaft.end]];
-  const points = [shaft.start, ...shaft.bends, shaft.end];
-  return points.slice(1).map((point, index) => [points[index], point] as const);
+  if (!shaft.pieces) return [[shaft.start, shaft.end]];
+  const segments: (readonly [Point, Point])[] = [];
+  let start = shaft.start;
+  for (const { control, end } of shaft.pieces) {
+    if (control) {
+      for (const [a, b] of quadraticChords(start, control, end)) segments.push([a, b]);
+    } else {
+      segments.push([start, end]);
+    }
+    start = end;
+  }
+  return segments;
 }
 
 export function arrowSegments(arrow: ArrowGeometry): readonly (readonly [Point, Point])[] {
   return [...shaftSegments(arrow), [arrow.left, arrow.end], [arrow.end, arrow.right]];
 }
 
-export function shaftPath({ start, end, bends }: ArrowShaft): string {
-  const middle = bends?.map(({ x, y }) => ` L ${x} ${y}`).join('') ?? '';
-  return `M ${start.x} ${start.y}${middle} L ${end.x} ${end.y}`;
+export function shaftPath({ start, end, pieces }: ArrowShaft): string {
+  const wire = pieces?.map(({ control, end }) => control
+    ? ` Q ${control.x} ${control.y} ${end.x} ${end.y}`
+    : ` L ${end.x} ${end.y}`).join('') ?? ` L ${end.x} ${end.y}`;
+  return `M ${start.x} ${start.y}${wire}`;
 }
 
 export function arrowPath(arrow: ArrowGeometry): string {
