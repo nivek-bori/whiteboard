@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { copyFile, mkdir } from 'node:fs/promises';
-import { test, expect, disk, drag, interior, type Desktop } from './desktop';
+import { test, expect, disk, drag, interior, replaceFile, type Desktop } from './desktop';
 import { nativeKey, openSettings } from './settings-helpers';
 import { nativeAppearance } from './appearance-helper';
 
@@ -105,4 +105,56 @@ test('wide tree keeps boxes apart, shared children unique and labels readable ac
     await expect.poll(()=>page.evaluate(()=>matchMedia('(prefers-color-scheme: dark)').matches)).toBe(theme==='dark');
     await page.screenshot({path:info.outputPath('field-study-'+theme+'.png')});
   }
+});
+
+test('tree clearance follows label bounds in free, bound and committed arrows', async ({ desk }) => {
+  const { page } = desk;
+  const file = path.join(desk.dir, 'Clearance.whiteboard');
+  await replaceFile(file, JSON.stringify({
+    schemaVersion: 1,
+    boxes: {
+      root: { x: 0, y: 0, text: 'Root', width: 80 },
+      child: { x: 0, y: 0, text: 'Child', width: 80 },
+      outside: { x: 350, y: 100, text: 'Outside', width: 100 },
+    },
+    arrows: { internal: { from: 'root', to: 'child' } },
+    trees: { branch: { x: 145, y: 100, members: ['root', 'child'] } },
+  }));
+  await desk.open(file);
+  const root = page.locator('[data-box-id="root"]');
+  const child = page.locator('[data-box-id="child"]');
+  const outside = page.locator('[data-box-id="outside"]');
+  const internal = page.locator('[data-arrow-id="internal"]');
+  const preview = page.locator('.wb-preview');
+  await expect(internal).toBeVisible();
+
+  const shaft = (path: string) => path.match(/-?(?:\d*\.)?\d+(?:e[+-]?\d+)?/gi)!.slice(0, 4).map(Number);
+  const rootRight = await root.evaluate(el => parseFloat(el.style.left) + parseFloat(el.style.width));
+  const outsideLeft = await outside.evaluate(el => parseFloat(el.style.left));
+  const start = await interior(root, 0.5, 0.5);
+  const end = await interior(outside, 0.5, 0.5);
+  await desk.tool('a');
+  await stroke(desk, start, { x: (start.x + end.x) / 2, y: start.y });
+  await expect(preview).toBeVisible();
+  expect(shaft((await preview.getAttribute('d'))!)[0] - rootRight).toBeCloseTo(9);
+  await page.mouse.move(end.x, end.y);
+  await expect(page.locator('.wb-target')).toBeVisible();
+  const bound = (await preview.getAttribute('d'))!;
+  const [startX, , endX] = shaft(bound);
+  expect(startX - rootRight).toBeCloseTo(9);
+  expect(endX).toBeCloseTo(outsideLeft);
+  await page.mouse.up();
+  await expect(desk.arrows).toHaveCount(2);
+  await expect(desk.arrows.last()).toHaveAttribute('d', bound);
+
+  const oldPath = (await internal.getAttribute('d'))!;
+  await desk.tool('v');
+  await root.dblclick();
+  await desk.draft.fill('Root\nnext line');
+  await expect(internal).not.toHaveAttribute('d', oldPath);
+  const [, startY, , endY] = shaft((await internal.getAttribute('d'))!);
+  const rootBottom = await root.evaluate(el => parseFloat(el.style.top) + parseFloat(el.style.height));
+  const childTop = await child.evaluate(el => parseFloat(el.style.top));
+  expect(startY - rootBottom).toBeCloseTo(9);
+  expect(childTop - endY).toBeCloseTo(9);
 });

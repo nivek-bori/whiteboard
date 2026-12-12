@@ -14,8 +14,11 @@ test('layout choices reposition the open diagram, persist on launch, and preserv
     const style = (box as HTMLElement).style;
     return [style.left, style.top];
   }));
+  const initialSettings = await openSettings(desk);
+  await expect(initialSettings.getByRole('radio', { name: 'Fewer crossings' })).toBeChecked();
+  await initialSettings.getByRole('button', { name: 'Done' }).click();
   const samples = new Set<string>();
-  for (const name of ['Compact branches', 'Short connections', 'Fewer crossings']) {
+  for (const name of ['Compact branches', 'Fewer crossings', 'Short connections']) {
     const settings = await openSettings(desk);
     const choice = settings.getByRole('radio', { name, exact: true });
     await choice.click();
@@ -28,7 +31,7 @@ test('layout choices reposition the open diagram, persist on launch, and preserv
   expect(await readFile(file, 'utf8')).toBe(original);
   await withRelaunchedProfile(desk, async (other) => {
     const settings = await openSettings(other);
-    await expect(settings.getByRole('radio', { name: 'Fewer crossings' })).toBeChecked();
+    await expect(settings.getByRole('radio', { name: 'Short connections' })).toBeChecked();
   });
 });
 

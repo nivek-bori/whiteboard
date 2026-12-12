@@ -8,7 +8,7 @@ import { copyFragment, pasteFragment, pasteText, plainCopyText } from '../../sha
 import type { BoardStyle } from '../../shared/board-style';
 import { addBox, canConnect, connect, removeEntity, styleSelection, updateBox } from '../../shared/commands';
 import {
-  clipArrow, fitCamera, screenToWorld as toWorld, worldToScreen as toScreen, zoomAt,
+  fitCamera, screenToWorld as toWorld, worldToScreen as toScreen, zoomAt,
   type Camera, type Point, type Rect,
 } from '../../shared/geometry';
 import { canTreeConnect, groupNodes, materializeTreePositions, moveNodes, ungroupNodes } from '../../shared/trees';
@@ -23,7 +23,7 @@ import {
 } from '../editor/layout';
 import { marqueeSelection, rectBetween } from '../editor/marquee';
 import {
-  arrowStrokeWidth, minimumArrowArm, arrowPath, freeArrowPath, getVisibleArrows, hitArrow, hitBox, initialCamera,
+  arrowStrokeWidth, arrowPath, boundArrow, freeArrowPath, getVisibleArrows, hitArrow, hitBox, initialCamera,
 } from '../editor/viewport';
 import { CanvasContextMenu, type CanvasMenuAction, type ClipboardAction } from './CanvasContextMenu';
 import { SelectionInspector } from './SelectionInspector';
@@ -131,9 +131,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
   const arrowDrag = gesture?.kind === 'arrow' ? gesture : undefined;
   const source = arrowDrag && layout.find(({ id }) => id === arrowDrag.source);
   const target = arrowDrag?.target && layout.find(({ id }) => id === arrowDrag.target);
-  const boundPreview = source && target && clipArrow(source.rect, target.rect, minimumArrowArm(camera.scale));
+  const boundPreview = source && target && boundArrow(source, target, membership, camera.scale);
   const previewPath = boundPreview ? arrowPath(boundPreview)
-    : source && arrowDrag?.cursor && !target ? freeArrowPath(source.rect, arrowDrag.cursor) : undefined;
+    : source && arrowDrag?.cursor && !target ? freeArrowPath(source.rect, arrowDrag.cursor, membership.has(source.id)) : undefined;
   const draftLayout = draft && layout.find(({ id }) => id === draft.id);
   const draftId = draftLayout?.id;
   const draftTooLong = draft !== null && !isValidDraftLength(draft.box.text);

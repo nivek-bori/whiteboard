@@ -52,6 +52,25 @@ describe('board miniature', () => {
     expect(miniature.arrows.map(({ id }) => id)).toEqual(['first', 'second']);
   });
 
+  it('scales endpoint clearance with a miniature and keeps the ungrouped endpoint attached', () => {
+    const board = emptyBoard();
+    board.boxes.root = { x: 0, y: 0, text: 'Root', width: 100 };
+    board.boxes.child = { x: 0, y: 0, text: 'Child', width: 100 };
+    board.boxes.outside = { x: 1_000, y: 0, text: 'Outside', width: 100 };
+    board.trees = { branch: { x: 0, y: 0, members: ['root', 'child'] } };
+    board.arrows.internal = { from: 'root', to: 'child' };
+    board.arrows.external = { from: 'root', to: 'outside' };
+
+    const { boxes, arrows: [internal, external] } = makeBoardMiniature(board);
+    const { root, child, outside } = Object.fromEntries(boxes.map((box) => [box.id, box]));
+    const scale = root.w / 100;
+    expect(scale).toBeLessThan(0.2);
+    expect(internal.start.y - (root.y + root.h)).toBeCloseTo(9 * scale);
+    expect(child.y - internal.end.y).toBeCloseTo(9 * scale);
+    expect(external.start.x - (root.x + root.w)).toBeCloseTo(9 * scale);
+    expect(external.end.x).toBeCloseTo(outside.x);
+  });
+
   it('returns no fabricated shapes for a blank board and bounds dense previews', () => {
     const board = emptyBoard();
     expect(makeBoardMiniature(board)).toEqual({ boxes: [], arrows: [] });

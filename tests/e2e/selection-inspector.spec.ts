@@ -42,7 +42,7 @@ test('styles mixed canvas selections in one undo and renders saved styles in bot
   expect(swatches.map(({ color }) => color)).toEqual(Object.keys(colors));
   expect([...new Set(swatches.map(({ y }) => y))].map((y) => swatches.filter((swatch) => swatch.y === y).length))
     .toEqual([4, 4, 4]);
-  expect(swatches.every(({ height }) => height >= 34)).toBe(true);
+  expect(swatches.every(({ height }) => height === 36)).toBe(true);
   expect((await inspector.boundingBox())!.y).toBeGreaterThanOrEqual(54);
   await palette.getByRole('button', { name: 'Blue', exact: true }).click();
   await expect(arrow).toHaveCSS('stroke', 'rgb(68, 101, 233)');
@@ -99,4 +99,64 @@ test('styles mixed canvas selections in one undo and renders saved styles in bot
   await card.click();
   await expect(page.getByRole('dialog', { name: 'Switch Whiteboard' })).toHaveCount(0);
   await expect(source).toHaveAttribute('data-board-color', 'yellow');
+});
+
+test('renders the compact swatch grid and Aa font row in both appearances', async ({ desk }, info) => {
+  const { page } = desk;
+  const file = path.join(desk.dir, 'Picker.whiteboard');
+  await writeFile(file, JSON.stringify({
+    schemaVersion: 1,
+    boxes: { text: { x: 100, y: 100, text: 'Picker', font: 'serif' } },
+    arrows: {},
+  }));
+  await desk.open(file);
+  await nativeAppearance(desk.app, 'light');
+  await desk.box('Picker').click();
+
+  const inspector = page.getByRole('complementary', { name: 'Selection style' });
+  const palette = inspector.getByRole('group', { name: 'Color', exact: true });
+  const fontRow = inspector.getByRole('group', { name: 'Font', exact: true });
+  const black = palette.getByRole('button', { name: 'Black' });
+  const serif = fontRow.getByRole('button', { name: 'Serif' });
+  await expect(inspector).toHaveText('');
+  await expect(inspector.getByRole('button')).toHaveCount(16);
+  await expect(inspector).toHaveCSS('width', '148px');
+  await expect(inspector).toHaveCSS('height', '153px');
+  await expect(fontRow).toHaveCSS('border-top-width', '1px');
+  await expect(black).toHaveAttribute('title', 'Color — Black');
+  await expect(black).toHaveAttribute('aria-pressed', 'true');
+  await expect(black.locator('svg')).toHaveCSS('width', '18px');
+  await expect(black.locator('circle')).toHaveAttribute('r', '13');
+  await expect(black.locator('circle')).toHaveCSS('fill', 'rgb(29, 29, 29)');
+  await expect(serif).toHaveAttribute('title', 'Font — Serif');
+  await expect(serif).toHaveAttribute('aria-pressed', 'true');
+  await expect(serif.locator('path')).toHaveCSS('fill', 'rgb(46, 46, 46)');
+
+  await page.mouse.move(75, 110);
+  await inspector.screenshot({ path: info.outputPath('picker-light.png') });
+  const row = await fontRow.getByRole('button').evaluateAll((buttons) => buttons.map((button) => {
+    const { x, y, width, height } = button.getBoundingClientRect();
+    return { x, y, width, height, font: button.getAttribute('data-board-font') };
+  }));
+  expect(row.map(({ font, x, y, width, height }) => [font, x - row[0].x, y - row[0].y, width, height]))
+    .toEqual([['draw', 0, 0, 36, 36], ['sans', 36, 0, 36, 36], ['serif', 72, 0, 36, 36], ['mono', 108, 0, 36, 36]]);
+  await expect(fontRow.locator('svg[aria-hidden="true"] path')).toHaveCount(4);
+
+  await nativeAppearance(desk.app, 'dark');
+  await expect(inspector).toHaveCSS('background-color', 'rgb(32, 32, 37)');
+  await expect(black.locator('circle')).toHaveCSS('fill', 'rgb(242, 242, 242)');
+  await expect(serif.locator('path')).toHaveCSS('fill', 'rgb(217, 217, 217)');
+  await inspector.screenshot({ path: info.outputPath('picker-dark.png') });
+  await serif.hover();
+  await expect(serif).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  expect(await serif.evaluate((button) => getComputedStyle(button, '::before').backgroundColor))
+    .toBe('rgba(255, 255, 255, 0.07)');
+
+  await palette.getByRole('button', { name: 'Red', exact: true }).focus();
+  await page.keyboard.press('Tab');
+  const draw = fontRow.getByRole('button', { name: 'Draw' });
+  await expect(draw).toBeFocused();
+  await expect(draw).toHaveCSS('outline-style', 'solid');
+  await page.keyboard.press('Space');
+  await expect(draw).toHaveAttribute('aria-pressed', 'true');
 });

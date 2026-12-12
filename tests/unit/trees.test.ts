@@ -3,7 +3,7 @@ import {
   BOARD_COORDINATE_LIMIT, emptyBoard, parseBoard, serializeBoard, validateBoard, type Arrow, type Board, type Tree,
 } from '../../src/shared/board';
 import { addBox, canConnect, connect, removeEntity, updateBox } from '../../src/shared/commands';
-import { clipArrow, type Point, type Rect } from '../../src/shared/geometry';
+import { clipArrowShaft, segmentIntersectsRect, TREE_ARROW_CLEARANCE, type Point, type Rect } from '../../src/shared/geometry';
 import { defaultTreeLayoutMode, type TreeLayoutMode } from '../../src/shared/tree-layout-mode';
 import {
   canTreeConnect, groupNodes, layoutTree, layoutTrees, materializeTreePositions, moveNodes, TreeNode, ungroupNodes,
@@ -187,6 +187,15 @@ describe('generic tree layout', () => {
 
   const modes = ['compact', 'short', 'crossings'] as const;
 
+  it.each(modes)('leaves room for label clearance between nodes in %s mode', (mode) => {
+    const nodes = ['root', 'left', 'right'].map((id) => genericNode(id, 60));
+    const edges = ['left', 'right'].map((to) => ({ from: 'root', to }));
+    const { placements } = layoutTree(nodes, edges, { x: 0, y: 0 }, mode);
+    const { root, left, right } = Object.fromEntries(placements.map(({ node, rect }) => [node.id, rect]));
+    expect(right.x - rightEdge(left)).toBeCloseTo(63);
+    expect(left.y - (root.y + root.h)).toBeCloseTo(76);
+  });
+
   it.each(modes)('interleaves unrelated branches without collisions in %s mode', (mode) => {
     const nodes = [
       genericNode('root', 60, 24), genericNode('tall', 60, 200), genericNode('low', 60, 24),
@@ -204,7 +213,7 @@ describe('generic tree layout', () => {
   });
 
   it('improves different geometric objectives on a multi-parent DAG', () => {
-    const sizes = [[100, 168], [100, 72], [80, 120], [60, 168], [80, 24], [100, 120], [100, 120], [80, 120]];
+    const sizes = [[120, 168], [100, 72], [80, 120], [60, 168], [80, 24], [100, 120], [100, 120], [80, 120]];
     const nodes = Array.from('abcdefgh', (id, i) => genericNode(id, sizes[i][0], sizes[i][1]));
     const edges = ['ab', 'be', 'bf', 'bg', 'cd', 'ch', 'de', 'fg', 'gh']
       .map(([from, to]) => ({ from, to }));
@@ -219,15 +228,20 @@ describe('generic tree layout', () => {
         const parent = rects.get(from)!;
         const child = rects.get(to)!;
         expect(child.y).toBeGreaterThan(parent.y + parent.h);
-        return clipArrow(parent, child)!;
+        return clipArrowShaft(parent, child, TREE_ARROW_CLEARANCE, TREE_ARROW_CLEARANCE)!;
       });
       let length = 0;
       let crossings = 0;
+      let labelHits = 0;
       for (const [i, { start: a, end: b }] of shafts.entries()) {
         length += Math.hypot(a.x - b.x, a.y - b.y);
         for (const { start: c, end: d } of shafts.slice(0, i)) {
           if (orientation(a, b, c) * orientation(a, b, d) < 0
             && orientation(c, d, a) * orientation(c, d, b) < 0) crossings++;
+        }
+        const { from, to } = edges[i];
+        for (const [id, rect] of rects) {
+          if (id !== from && id !== to && segmentIntersectsRect(a, b, rect, 4)) labelHits++;
         }
       }
       const rectangles = [...rects.values()];
@@ -236,7 +250,7 @@ describe('generic tree layout', () => {
           expect(a.y >= b.y + b.h || b.y >= a.y + a.h || a.x >= rightEdge(b) || b.x >= rightEdge(a)).toBe(true);
         }
       }
-      return { length, crossings };
+      return { length, crossings, labelHits };
     }
 
     const [compact, short, crossings] = modes.map(metrics);
@@ -244,8 +258,10 @@ describe('generic tree layout', () => {
     expect(short.length).toBeLessThan(crossings.length);
     expect(crossings.crossings).toBeLessThan(short.crossings);
     expect(crossings.crossings).toBeLessThan(compact.crossings);
-    expect(defaultTreeLayoutMode).toBe('short');
-    expect(layoutTree(nodes, edges, anchor)).toEqual(layoutTree(nodes, edges, anchor, 'short'));
+    expect(crossings.labelHits).toBe(0);
+    expect(short.labelHits).toBeGreaterThan(0);
+    expect(defaultTreeLayoutMode).toBe('crossings');
+    expect(layoutTree(nodes, edges, anchor)).toEqual(layoutTree(nodes, edges, anchor, 'crossings'));
 
     const ids = nodes.map(({ id }) => id);
     const board = boardWith(ids, Object.fromEntries(edges.map((edge) => [edge.from + edge.to, edge])));

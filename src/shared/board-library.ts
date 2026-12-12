@@ -24,6 +24,7 @@ export interface PreviewBox extends Rect, BoardStyle {
   label: string;
   lines: string[];
   fontSize: number;
+  labelPadding?: number;
 }
 
 export interface BoardMiniature {

@@ -11,7 +11,7 @@ const resolve = { extensions: ['.tsx', '.ts', '.js', '.json'] };
 export default {
   packagerConfig: {
     asar: true,
-    extraResource: ['./src/renderer/assets/OFL.txt'],
+    extraResource: ['./src/renderer/assets/OFL.txt', './src/renderer/assets/Plex-OFL.txt'],
     appBundleId: 'local.whiteboard.desktop',
     extendInfo: {
       CFBundleDocumentTypes: [{

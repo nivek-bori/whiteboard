@@ -40,6 +40,10 @@ export function BoardLibraryPreview({ path, preview, onVisible }: BoardLibraryPr
             <path key={id} className="wb-library-preview-arrow" data-board-color={color}
               d={`M ${start.x} ${start.y} L ${end.x} ${end.y} M ${left.x} ${left.y} L ${end.x} ${end.y} L ${right.x} ${right.y}`} />
           ))}
+          {miniature.boxes.map(({ id, x, y, w, h, labelPadding }) => labelPadding !== undefined && (
+            <rect key={id} x={x - labelPadding} y={y - labelPadding}
+              width={w + 2 * labelPadding} height={h + 2 * labelPadding} fill="var(--wb-canvas)" />
+          ))}
           {miniature.boxes.map(({ id, x, y, lines, fontSize, color, font }) => (
             <text key={id} x={x} y={y} fontSize={fontSize} data-board-color={color} data-board-font={font}>
               {lines.map((line, i) => (

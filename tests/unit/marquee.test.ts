@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import type { Board } from '../../src/shared/board';
 import { screenToWorld, worldToScreen } from '../../src/shared/geometry';
 import { marqueeSelection, rectBetween } from '../../src/renderer/editor/marquee';
-import { arrowStrokeWidth } from '../../src/renderer/editor/viewport';
+import { arrowStrokeWidth, getVisibleArrows, hitArrow } from '../../src/renderer/editor/viewport';
 
 const boxes = [
   { id: 'partial', rect: { x: 4, y: 4, w: 8, h: 8 } },
@@ -54,6 +55,25 @@ describe('marquee geometry', () => {
     expect(selected(10, radius + 0.01, 8)).toEqual([]);
     expect(selected(-radius, 0)).toEqual(['horizontal']);
     expect(selected(-radius, radius)).toEqual([]);
+  });
+
+  it('excludes the cleared part of a tree arrow from marquee and point hits', () => {
+    const board: Board = {
+      schemaVersion: 1,
+      boxes: { source: { x: 0, y: 0, text: 'Source' }, target: { x: 200, y: 0, text: 'Target' } },
+      arrows: { edge: { from: 'source', to: 'target' } },
+      trees: { branch: { x: 0, y: 0, members: ['source'] } },
+    };
+    const measured = Object.entries(board.boxes).map(([id, box]) => ({
+      id, box, rect: { x: box.x, y: box.y, w: 100, h: 40 },
+    }));
+    const arrows = getVisibleArrows(board, measured);
+    expect(arrows[0].geometry.start).toEqual({ x: 109, y: 20 });
+    expect(arrows[0].geometry.end).toEqual({ x: 200, y: 20 });
+    expect(hitArrow(arrows, { x: 102, y: 20 }, 1)).toBeUndefined();
+    expect(hitArrow(arrows, { x: 110, y: 20 }, 1)).toBe('edge');
+    expect(marqueeSelection({ x: 102, y: 19, w: 2, h: 2 }, measured, arrows, [])).toEqual([]);
+    expect(marqueeSelection({ x: 110, y: 19, w: 2, h: 2 }, measured, arrows, [])).toEqual(['edge']);
   });
 
   it('adds to the original selection and drops provisional hits as the marquee shrinks', () => {

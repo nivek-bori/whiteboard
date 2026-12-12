@@ -1,4 +1,4 @@
-import { distanceToSegment, type Point, type Rect } from '../../shared/geometry';
+import { distanceToSegment, segmentIntersectsRect, type Point, type Rect } from '../../shared/geometry';
 import { arrowStrokeWidth, type VisibleArrow } from './viewport';
 import type { PositionedBox } from './layout';
 
@@ -27,13 +27,7 @@ function strokeOverlaps(start: Point, end: Point, rect: Rect, radius: number): b
   };
   if (!overlaps(rect, padded)) return false;
 
-  // With overlapping axis projections, the remaining separating axis is normal to the segment.
-  if (overlaps(rect, bounds)) {
-    const nx = start.y - end.y;
-    const ny = end.x - start.x;
-    const centerProjection = nx * (rect.x + rect.w / 2 - start.x) + ny * (rect.y + rect.h / 2 - start.y);
-    if (Math.abs(centerProjection) <= (Math.abs(nx) * rect.w + Math.abs(ny) * rect.h) / 2) return true;
-  }
+  if (segmentIntersectsRect(start, end, rect)) return true;
 
   // For disjoint shapes, a nearest pair includes a segment endpoint or a rectangle corner.
   if (distanceToRect(start, rect) <= radius || distanceToRect(end, rect) <= radius) return true;

@@ -1,11 +1,11 @@
 import {
-  clipArrow, distanceToArrowHead, distanceToSegment, pointInRect,
-  type Camera, type Point, type Rect,
+  clipArrow, clipArrowToPoint, distanceToArrowHead, distanceToSegment, pointInRect, TREE_ARROW_CLEARANCE,
+  type ArrowGeometry, type Camera, type Point, type Rect,
 } from '../../shared/geometry';
-import type { Board } from '../../shared/board';
+import { treeMembership, type Board } from '../../shared/board';
 import type { PositionedBox } from './layout';
 
-export type VisibleArrow = { id: string; geometry: NonNullable<ReturnType<typeof clipArrow>> };
+export type VisibleArrow = { id: string; geometry: ArrowGeometry };
 
 const ARROW_HIT_RADIUS = 6;
 const ARROW_STROKE_WIDTH = 3.5;
@@ -16,19 +16,26 @@ export function arrowStrokeWidth(scale: number): number {
   return Math.max(ARROW_STROKE_WIDTH, 1 / scale);
 }
 
-export function minimumArrowArm(scale: number): number {
-  return 3 / scale;
+export function boundArrow(
+  source: PositionedBox, target: PositionedBox, membership: ReadonlyMap<string, string>, scale: number,
+): ArrowGeometry | null {
+  return clipArrow(source.rect, target.rect, {
+    startClearance: membership.has(source.id) ? TREE_ARROW_CLEARANCE : 0,
+    endClearance: membership.has(target.id) ? TREE_ARROW_CLEARANCE : 0,
+    minimumArm: 3 / scale,
+  });
 }
 
 export const initialCamera: Camera = { x: 0, y: 0, scale: 1 };
 
 export function getVisibleArrows(board: Board, boxes: readonly PositionedBox[], scale = 1): VisibleArrow[] {
-  const bounds = new Map(boxes.map(({ id, rect }) => [id, rect]));
+  const byId = new Map(boxes.map((box) => [box.id, box]));
+  const membership = treeMembership(board);
   const arrows: VisibleArrow[] = [];
   for (const [id, { from, to }] of Object.entries(board.arrows)) {
-    const source = bounds.get(from);
-    const target = bounds.get(to);
-    const geometry = source && target && clipArrow(source, target, minimumArrowArm(scale));
+    const source = byId.get(from);
+    const target = byId.get(to);
+    const geometry = source && target && boundArrow(source, target, membership, scale);
     if (geometry) arrows.push({ id, geometry });
   }
   return arrows;
@@ -70,11 +77,7 @@ export function arrowPath({ start, end, left, right }: VisibleArrow['geometry'])
   return `M ${start.x} ${start.y} L ${end.x} ${end.y} M ${left.x} ${left.y} L ${end.x} ${end.y} L ${right.x} ${right.y}`;
 }
 
-export function freeArrowPath(source: Rect, cursor: Point): string {
-  const center = { x: source.x + source.w / 2, y: source.y + source.h / 2 };
-  const dx = cursor.x - center.x;
-  const dy = cursor.y - center.y;
-  const edge = Math.min((source.w / 2) / Math.abs(dx), (source.h / 2) / Math.abs(dy));
-  const fraction = edge < 1 ? edge : 0;
-  return `M ${center.x + fraction * dx} ${center.y + fraction * dy} L ${cursor.x} ${cursor.y}`;
+export function freeArrowPath(source: Rect, cursor: Point, grouped: boolean): string | undefined {
+  const start = clipArrowToPoint(source, cursor, grouped ? TREE_ARROW_CLEARANCE : 0);
+  if (start) return `M ${start.x} ${start.y} L ${cursor.x} ${cursor.y}`;
 }

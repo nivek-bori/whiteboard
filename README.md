@@ -24,7 +24,7 @@ The Apple Silicon bundle is **out/Whiteboard-darwin-arm64/Whiteboard.app**. Open
 
 - Double-click blank space, type a label and press **⌘ Enter**. Return inserts a newline. **T**, then a drag, sets a fixed wrapping width.
 - Press **A** once. Drag anywhere inside a source label to anywhere inside a destination label. Continue dragging to connect more labels. **V** or **Esc** returns to Select.
-- Select text to choose its font and colour. A selected connector also has a colour control. A style change on a multi-selection is one undo step.
+- Select text to choose its colour from the swatch grid or its typeface from the four Aa icons. Hover a control to see its name. A selected connector also has a colour control. A style change on a multi-selection is one undo step.
 - Drag a label to move it. Selected side handles resize it. Delete removes a label and its incident arrows in one undoable step.
 - With the Select pointer, scroll with two fingers to pan. Click and drag from empty space to select any label or arrow the rectangle touches. Shift-drag adds to the selection. Escape cancels. Pinch zooms around the pointer. Click the lower-left percentage for Zoom In, Zoom Out, and Fit.
 - **⌘ S** chooses the first save location. Subsequent committed edits autosave. During conflicting edits, **Save My Copy** preserves the local draft separately, and **Use Disk Version** loads the external version.
@@ -33,7 +33,7 @@ The Apple Silicon bundle is **out/Whiteboard-darwin-arm64/Whiteboard.app**. Open
 
 **Tree / Untree** — select nodes and press **⌘T**, or use the right-click menu. **A** draws parent → child arrows. Children sit below their parents. Separate branches can share vertical space wherever their labels fit. Shared children appear once and keep all incoming arrows.
 
-**Settings → Tree layout** changes the active canvas and previews. Try **Compact branches** to pack related branches together, **Short connections** to draw linked nodes closer, and **Fewer crossings** to follow shared descendants more easily. The preference applies to this app profile. Changing the setting alone leaves the saved board bytes and undo history intact.
+**Fewer crossings** is the default on a fresh profile. Existing profiles keep their saved choice. Tree connectors leave a small margin around their labels. **Settings → Tree layout** changes the active canvas and previews. Try **Compact branches** to pack related branches together, **Short connections** to draw linked nodes closer, and **Fewer crossings** to follow shared descendants more easily. The preference applies to this app profile. Changing the setting alone leaves the saved board bytes and undo history intact.
 
 **Move or release** — dragging any member moves the group. Clicking one member selects only that member. Press **⌘T** on a member to release it at its current position. To extend or combine trees, select eligible nodes from the groups and choose Tree. External connectors follow their endpoints. A cycle inside a tree is rejected.
 

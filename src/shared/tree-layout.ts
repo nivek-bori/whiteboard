@@ -1,4 +1,4 @@
-import { clipArrow, type Point, type Rect } from './geometry';
+import { clipArrowShaft, segmentIntersectsRect, TREE_ARROW_CLEARANCE, type ArrowShaft, type Point, type Rect } from './geometry';
 import { compactCenters } from './tree-layout-compact';
 import type { TreeLayoutMode } from './tree-layout-mode';
 
@@ -15,13 +15,15 @@ type Centers = ReadonlyMap<LayoutNode, number>;
 type Positions = Map<LayoutNode, Rect>;
 type LayoutEdge = readonly [LayoutNode, LayoutNode];
 
-const NODE_GAP = 56;
-const COMPONENT_GAP = 144;
-const EDGE_GAP = 64;
-const CROSS_RANK_Y_GAP = 24;
-const CROSS_RANK_X_PADDING = 8;
+const NODE_GAP = 63;
+const COMPONENT_GAP = 162;
+const EDGE_GAP = 72;
+const CROSS_RANK_Y_GAP = 27;
+const CROSS_RANK_X_PADDING = 9;
+const LABEL_PADDING = 4;
 const SWEEPS = 8;
 const MAX_EXACT_EDGES = 200;
+const MAX_LABEL_CHECKS = 20_000;
 
 function componentsOf(ranked: readonly LayoutNode[]) {
   const membership = new Map<LayoutNode, LayoutNode[]>();
@@ -181,7 +183,7 @@ function oppositeSigns(a: number, b: number) {
   return (a < 0 && b > 0) || (a > 0 && b < 0);
 }
 
-function crossingCount(segments: readonly { start: Point; end: Point }[]) {
+function crossingCount(segments: readonly ArrowShaft[]) {
   let count = 0;
   for (const [i, a] of segments.entries()) {
     for (let j = 0; j < i; j++) {
@@ -224,26 +226,40 @@ function rankCrossings(edges: readonly LayoutEdge[], positions: Positions) {
 interface ScoredLayout {
   positions: Positions;
   crossings: number;
+  labelHits: number;
   length: number;
 }
 
-function score(positions: Positions, edges: readonly LayoutEdge[], short: boolean): ScoredLayout {
-  const segments = [];
+function score(positions: Positions, edges: readonly LayoutEdge[], short: boolean, maxCrossings = Infinity): ScoredLayout {
+  const segments: (ArrowShaft & { source: Rect; target: Rect })[] = [];
   let length = 0;
   for (const [parent, child] of edges) {
-    const segment = clipArrow(positions.get(parent)!, positions.get(child)!);
+    const source = positions.get(parent)!;
+    const target = positions.get(child)!;
+    const segment = clipArrowShaft(source, target, TREE_ARROW_CLEARANCE, TREE_ARROW_CLEARANCE);
     if (!segment) continue;
-    segments.push(segment);
-    length += Math.hypot(segment.end.x - segment.start.x, segment.end.y - segment.start.y);
+    const { start, end } = segment;
+    segments.push({ start, end, source, target });
+    length += Math.hypot(end.x - start.x, end.y - start.y);
   }
   const crossings = short ? 0 : edges.length <= MAX_EXACT_EDGES
     ? crossingCount(segments) : rankCrossings(edges, positions);
-  return { positions, length, crossings };
+  let labelHits = 0;
+  if (!short && crossings <= maxCrossings && positions.size * edges.length <= MAX_LABEL_CHECKS) {
+    for (const { start, end, source, target } of segments) {
+      for (const label of positions.values()) {
+        if (label === source || label === target || !segmentIntersectsRect(start, end, label, LABEL_PADDING)) continue;
+        labelHits += segmentIntersectsRect(start, end, label) ? 2 : 1;
+      }
+    }
+  }
+  return { positions, length, crossings, labelHits };
 }
 
 function improves(candidate: ScoredLayout, current: ScoredLayout) {
-  return candidate.crossings < current.crossings
-    || (candidate.crossings === current.crossings && candidate.length < current.length - 0.001);
+  if (candidate.crossings !== current.crossings) return candidate.crossings < current.crossings;
+  if (candidate.labelHits !== current.labelHits) return candidate.labelHits < current.labelHits;
+  return candidate.length < current.length - 0.001;
 }
 
 function rowsOf(ranked: LayoutNode[]) {
@@ -262,7 +278,7 @@ function sweepRows(ranked: LayoutNode[], initial: Positions, edges: LayoutEdge[]
 
   for (let sweep = 0; sweep < SWEEPS; sweep++) {
     arrangeRows(rows, centers, sweep % 2 === Number(upwards), short);
-    const candidate = score(compactVertically(ranked, centers), edges, short);
+    const candidate = score(compactVertically(ranked, centers), edges, short, best.crossings);
     if (improves(candidate, best)) best = candidate;
   }
 
@@ -271,7 +287,7 @@ function sweepRows(ranked: LayoutNode[], initial: Positions, edges: LayoutEdge[]
 
 function reduceCrossings(ranked: LayoutNode[], edges: LayoutEdge[], initial: Positions, shortest: Positions) {
   let best = sweepRows(ranked, initial, edges, false);
-  const shortCandidate = score(shortest, edges, false);
+  const shortCandidate = score(shortest, edges, false, best.crossings);
   if (improves(shortCandidate, best)) best = shortCandidate;
 
   // Independent seeds avoid committing to one primary-parent forest order.
@@ -310,7 +326,7 @@ function reduceCrossings(ranked: LayoutNode[], edges: LayoutEdge[], initial: Pos
         const shift = (a.w - b.w) / 2;
         centers.set(b, ax - shift);
         centers.set(a, bx - shift);
-        const candidate = score(compactVertically(ranked, centers), edges, false);
+        const candidate = score(compactVertically(ranked, centers), edges, false, best.crossings);
         if (improves(candidate, best)) {
           best = candidate;
           row[i - 1] = b;
@@ -322,20 +338,32 @@ function reduceCrossings(ranked: LayoutNode[], edges: LayoutEdge[], initial: Pos
       }
     }
   }
-  // An exchange can leave a long edge crossing a different rank. Try a
-  // horizontal translation of each rank to find room around such edges.
+  // Translate ranks to give long edges room around intervening nodes.
   for (const row of rows) {
     const prior = row.map((node) => centers.get(node)!);
     let bestShift = 0;
     for (const shift of [-2 * NODE_GAP, -NODE_GAP, NODE_GAP, 2 * NODE_GAP]) {
       for (const [i, node] of row.entries()) centers.set(node, prior[i] + shift);
-      const candidate = score(compactVertically(ranked, centers), edges, false);
+      const candidate = score(compactVertically(ranked, centers), edges, false, best.crossings);
       if (improves(candidate, best)) {
         best = candidate;
         bestShift = shift;
       }
     }
     for (const [i, node] of row.entries()) centers.set(node, prior[i] + bestShift);
+  }
+  // Open gaps within a rank when moving it as a whole cannot clear a label.
+  for (const gap of [2 * NODE_GAP, NODE_GAP]) {
+    for (const row of [...rows].reverse()) {
+      for (let i = 1; i < row.length; i++) {
+        for (const [start, stop, shift] of [[0, i, -gap], [i, row.length, gap]]) {
+          for (let j = start; j < stop; j++) centers.set(row[j], centers.get(row[j])! + shift);
+          const candidate = score(compactVertically(ranked, centers), edges, false, best.crossings);
+          if (improves(candidate, best)) best = candidate;
+          else for (let j = start; j < stop; j++) centers.set(row[j], centers.get(row[j])! - shift);
+        }
+      }
+    }
   }
   return best.positions;
 }

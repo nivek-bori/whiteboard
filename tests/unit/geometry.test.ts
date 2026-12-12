@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   clipArrow, distanceToArrowHead, distanceToSegment, fitCamera, pointInRect,
-  screenToWorld, worldToScreen, zoomAt, type Rect,
+  screenToWorld, worldToScreen, zoomAt, type Point, type Rect,
 } from '../../src/shared/geometry';
 
 const a: Rect = { x: 0, y: 0, w: 100, h: 40 };
@@ -42,6 +42,35 @@ describe('center-line clipping', () => {
     expect(clipArrow(a, { ...a, x: 60 })).toBeNull();
     expect(clipArrow(a, { x: 25, y: 10, w: 50, h: 20 })).toBeNull();
     expect(clipArrow(a, { ...a, x: 101 })).not.toBeNull();
+  });
+
+  it('leaves the full exterior margin along an oblique shaft and around a corner', () => {
+    const square = { x: 0, y: 0, w: 40, h: 40 };
+    const diagonal = { ...square, x: 150, y: 150 };
+    const offset = { startClearance: 9, endClearance: 9 };
+    const oblique = clipArrow(a, b, offset)!;
+    expect(oblique.start).toEqual({ x: 109, y: 34.75 });
+    expect(oblique.end.x).toBeCloseTo(191);
+    expect(oblique.end.y).toBeCloseTo(55.25);
+
+    function cornerDistance(point: Point, corner: number) {
+      return Math.hypot(point.x - corner, point.y - corner);
+    }
+    const corner = clipArrow(square, diagonal, offset)!;
+    expect(corner.start.x).toBeCloseTo(corner.start.y);
+    expect(corner.end.x).toBeCloseTo(corner.end.y);
+    expect(cornerDistance(corner.start, 40)).toBeCloseTo(9);
+    expect(cornerDistance(corner.end, 150)).toBeCloseTo(9);
+  });
+
+  it('shares the available clearance across nearby endpoints while retaining a shaft', () => {
+    const close = { ...a, x: 101 };
+    const both = clipArrow(a, close, { startClearance: 9, endClearance: 9 })!;
+    expect(both.start.x).toBeCloseTo(100.25);
+    expect(both.end.x).toBeCloseTo(100.75);
+    const sourceOnly = clipArrow(a, close, { startClearance: 9 })!;
+    expect(sourceOnly.start.x).toBeCloseTo(100.5);
+    expect(sourceOnly.end.x).toBeCloseTo(101);
   });
 
   it.each([[1, 1], [10, 3.5], [30, 6], [100, 10.5]])(

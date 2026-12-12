@@ -1,5 +1,6 @@
 import { hasOwn, type Board } from '../../shared/board';
 import { colors, defaultColor, defaultFont, fonts, type BoardColor, type BoardFont, type BoardStyle } from '../../shared/board-style';
+import { fontGlyphs } from '../assets/selection-inspector-font-glyphs';
 import './selection-inspector.css';
 
 type InspectorProps = {
@@ -30,29 +31,28 @@ export function SelectionInspector({ board, selection, onStyle }: InspectorProps
   const font = shared(selectedFonts);
   return (
     <aside className="wb-selection-inspector" aria-label="Selection style" data-selection-inspector>
-      <div role="group" aria-label={color === undefined ? 'Color, mixed' : 'Color'}>
-        <div className="wb-style-heading">Color{color === undefined && <span>Mixed</span>}</div>
-        <div className="wb-style-colors">
-          {(Object.keys(colors) as BoardColor[]).map((value) => (
-            <button type="button" key={value} data-board-color={value}
-              aria-label={colors[value]} title={colors[value]} aria-pressed={color === value}
-              onClick={(event) => onStyle({ color: value }, event.detail > 0)}>
-              <span className="wb-style-swatch" />
-            </button>
-          ))}
-        </div>
+      <div className="wb-style-options" role="group" aria-label={color === undefined ? 'Color, mixed' : 'Color'}>
+        {(Object.keys(colors) as BoardColor[]).map((value) => (
+          <button type="button" key={value} className="wb-style-option" data-board-color={value}
+            aria-label={colors[value]} title={`Color — ${colors[value]}`} aria-pressed={color === value}
+            onClick={(event) => onStyle({ color: value }, event.detail > 0)}>
+            <svg className="wb-style-swatch" aria-hidden="true" viewBox="0 0 30 30">
+              <circle cx="15" cy="15" r="13" />
+            </svg>
+          </button>
+        ))}
       </div>
       {selectedFonts.length > 0 && (
-        <div role="group" aria-label={font === undefined ? 'Font, mixed' : 'Font'}>
-          <div className="wb-style-heading">Font{font === undefined && <span>Mixed</span>}</div>
-          <div className="wb-style-fonts">
-            {(Object.keys(fonts) as BoardFont[]).map((value) => (
-              <button type="button" key={value} data-board-font={value} aria-pressed={font === value}
-                onClick={(event) => onStyle({ font: value }, event.detail > 0)}>
-                {fonts[value]}
-              </button>
-            ))}
-          </div>
+        <div className="wb-style-options" role="group" aria-label={font === undefined ? 'Font, mixed' : 'Font'}>
+          {(Object.keys(fonts) as BoardFont[]).map((value) => (
+            <button type="button" key={value} className="wb-style-option" data-board-font={value}
+              aria-label={fonts[value]} title={`Font — ${fonts[value]}`} aria-pressed={font === value}
+              onClick={(event) => onStyle({ font: value }, event.detail > 0)}>
+              <svg className="wb-style-font-glyph" aria-hidden="true" viewBox="0 0 30 30">
+                <path d={fontGlyphs[value]} />
+              </svg>
+            </button>
+          ))}
         </div>
       )}
     </aside>

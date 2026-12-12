@@ -1,8 +1,8 @@
 import type { TreeLayoutMode } from './tree-layout-mode';
-import type { Board } from './board';
+import { treeMembership, type Board } from './board';
 import { estimateBoardLayout, estimatedCharacterWidth } from './estimated-bounds';
 import { orderedBoxes } from './commands';
-import { clipArrow } from './geometry';
+import { clipArrow, TREE_ARROW_CLEARANCE } from './geometry';
 
 import { previewSize, type BoardMiniature, type PreviewBox } from './board-library';
 
@@ -50,8 +50,10 @@ export function makeBoardMiniature(board: Board, mode?: TreeLayoutMode): BoardMi
   const scale = Math.min(1.25, (previewSize.width - 2 * margin) / width, (previewSize.height - 2 * margin) / height);
   const offsetX = (previewSize.width - width * scale) / 2;
   const offsetY = (previewSize.height - height * scale) / 2;
+  const membership = treeMembership(board);
   const positioned = boxes.map(({ x, y, w, h, ...box }) => ({
     ...box,
+    ...(membership.has(box.id) ? { labelPadding: 4 * scale } : {}),
     fontSize: box.fontSize * scale,
     x: (x - left) * scale + offsetX,
     y: (y - top) * scale + offsetY,
@@ -60,13 +62,17 @@ export function makeBoardMiniature(board: Board, mode?: TreeLayoutMode): BoardMi
   }));
 
   const byId = new Map(positioned.map((box) => [box.id, box]));
+  const clearance = TREE_ARROW_CLEARANCE * scale;
   const arrows: BoardMiniature['arrows'] = [];
   for (const [id, { from, to, color }] of Object.entries(board.arrows)) {
     if (arrows.length >= 120) break;
     const start = byId.get(from);
     const end = byId.get(to);
     if (!start || !end) continue;
-    const arrow = clipArrow(start, end);
+    const arrow = clipArrow(start, end, {
+      startClearance: membership.has(from) ? clearance : 0,
+      endClearance: membership.has(to) ? clearance : 0,
+    });
     if (arrow) arrows.push({ id, ...arrow, ...(color === undefined ? {} : { color }) });
   }
 
