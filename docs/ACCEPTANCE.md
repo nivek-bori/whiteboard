@@ -1,5 +1,31 @@
 # Whiteboard acceptance report
 
+## Whiteboard 1.6.0
+
+Build `dce362e` passed TypeScript, 196 unit and filesystem tests, and 39 packaged Electron tests on Apple Silicon. The release app passed strict macOS signature verification.
+
+### Measured tree layouts
+
+Reviewed the rendered layouts in the packaged app using the connected component of a private board snapshot. The disposable test document groups its 83 connected labels and all 91 arrows. Eight isolated labels were outside the comparison. The previous release and all three options used the same members, edge directions, fonts and window size. Distances below are mean visible shaft lengths in world units, rounded to the nearest unit. Crossings count interior intersections of two unrelated arrow shafts.
+
+| Layout | Mean shaft length | Crossings | Overlapping boxes |
+| --- | ---: | ---: | ---: |
+| Previous release | 881 | 5 | 0 |
+| Compact branches | 382 | 15 | 0 |
+| Short connections | 249 | 7 | 0 |
+| Fewer crossings | 249 | 2 | 0 |
+
+Short connections produced the shortest total length. Fewer crossings retained almost the same length and made the shared branches easier to trace. The settings persisted after relaunch. Cycling through the three choices changed rendered coordinates and preserved the open test file's bytes. Compact packing allows branches at separate depths to use the same vertical band. An overlapping x interval and each direct parent still constrain node placement.
+
+### Desktop interactions
+
+- At 10% zoom, the connector layer retained a one-CSS-pixel shaft and a visible tip. Light and Dark checks covered geometry, clipped endpoints and selection. Marquee tests used the drawn stroke and chevrons.
+- Selecting text exposed twelve tldraw colours and four font families. Mixed selection, one-step undo/redo, font-dependent bounds, existing files, save/reopen, previews and clipboard round trips passed. Arrow-only selection exposed colour.
+- The switcher pruned confirmed missing files and directories that replaced files. It kept malformed files discoverable. Typing from the grid or an empty screen preserved the first character. Keyboard navigation, Escape, native Add Folder and scroll pagination passed.
+- Settings and switcher content are approximately 10% larger. Light and Dark chat composers kept a visible neutral focus cue.
+
+[Selection inspector](acceptance/style-inspector.png) · [Tree layout settings](acceptance/layout-settings.png) · [Filename search](acceptance/filename-search.png) · [Implementation plan](LAYOUT_STYLE_PLAN.md)
+
 ## Whiteboard 1.5.0 — branch spacing, pointer selection and quiet chat
 
 **Release result.** Build `068b15b` passed strict TypeScript and the complete suite: **182 unit/filesystem tests and 33 packaged desktop tests, 215 total**. Tested on Apple Silicon with macOS 15.7.4.
