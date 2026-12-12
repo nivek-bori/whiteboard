@@ -1,5 +1,21 @@
 # Whiteboard acceptance report
 
+## Whiteboard 1.9.0
+
+**Tree review.** Compared the 83 connected nodes and all 91 arrows of the private comparison board against 1.8. The packaged app rendered full-tree and close-up views at structure settings 0%, 25%, 50%, 75% and 100%, each with the distance slider at its minimum, midpoint and maximum.
+
+- At 0% structure, the original six-child family had consecutive clear gaps of 63, 287, 1274, 1332 and 63 world units. Equal-width gaps for this family measured 63 at minimum distance, 126 at the midpoint, and 189 at maximum, throughout the five structure settings. Label widths were preserved.
+- Early revisions improved the middle of the blend but left the small branches outside the main family at the endpoints. Reserving interior slots for leaves and narrow chains improved the fan. Follow-up ordering and hub positioning used intersections, departure crowding, lengths and turns on the routed paths, including curved detours.
+- Re-solving the horizontal order on each distance change sometimes increased a gap as the slider moved left. Scaling the positive gaps of a single ordering made the distance control linear in both axes. Alternatives that widened already even fans or added detours without clearer separation were dropped.
+- All 15 combinations retained 15 aligned ranks and zero overlapping labels. An independent, curve-subdividing check examined shafts, arrowheads and unrelated rectangles, accounting for the width of the stroke and a conservative bound on the curve approximation. The smallest measured clearance exceeded 6 world units. Equal head arm lengths held across all visible connectors at each camera scale. The geometry caps a head only when the full shaft is too short.
+- Crossing counts can trade against spacing and detour length. At 0%, 25%, 50%, 75% and 100%, pairs of unrelated shafts crossing in the fit-to-board views measured 18, 16, 16, 9 and 10. Corresponding baseline counts were 19, 17, 18, 7 and 9.
+
+**Draft review.** The eye on the Draft badge toggles the proposal for comparison with the live canvas. The preview covers the old text bounds when a proposed replacement is shorter. A live Codex turn staged a new label and connector, answered a question about the pending work, and wrote the board only after Apply.
+
+**Checks.** TypeScript, 95 affected unit tests and 11 packaged desktop scenarios passed. The scenarios covered spacing persistence, curve selection, marquee, zoom, preview geometry, draft visibility, conflict handling, Apply, Discard and undo. The release archive was extracted and its Apple Silicon app signature checked.
+
+[Implementation plan](READABILITY_PLAN.md)
+
 ## Whiteboard 1.8.0
 
 Release source `481811d`. Verification was scoped to the changed features: TypeScript, 118 distinct relevant unit tests, and 21 distinct packaged desktop scenarios. Focused reruns covered the final changes to draft framing, measured previews and enclosed endpoints.
