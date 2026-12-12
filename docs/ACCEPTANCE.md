@@ -1,5 +1,24 @@
 # Whiteboard acceptance report
 
+## Whiteboard 1.7.0
+
+Build `fb22144` passed TypeScript, 203 unit and filesystem tests, and 41 packaged desktop tests on Apple Silicon. The extracted release passed strict macOS signature verification.
+
+| Grouped snapshot of testing.whiteboard | 1.6 Fewer crossings | 1.7 Fewer crossings |
+| --- | ---: | ---: |
+| Boxes / arrows | 83 / 91 | 83 / 91 |
+| Crossings of unrelated arrow shafts | 2 | 1 |
+| Overlapping labels | 0 | 0 |
+| Shaft intersections with unrelated label bounds before masking | 12 | 11 |
+| Median endpoint gap from the measured label rectangle | 0 | 9 world units |
+| Mean shaft length | 249 | 263 world units |
+
+The new default increases base horizontal, vertical and component gaps by 12.5%. A fresh profile used Fewer crossings. An explicit alternate layout persisted across relaunch. Some straight shafts still pass behind other labels. The canvas and preview place a four-unit background margin around grouped labels to keep the text legible. Very short arrows reduce the endpoint gap proportionally.
+
+The picker uses a four-column swatch grid and four Aa glyphs. The packaged UI measured 148 CSS pixels wide with 36-pixel cells and 32-pixel selected tiles. Checks covered both appearances, hover, keyboard focus and activation, accessible control names, mixed selection, styling and undo. The packaged suite also checked open-document events, file switching, and in-flight AI edits.
+
+[Dark picker](acceptance/picker-dark.png) · [Light picker](acceptance/picker-light.png) · [UI reference](SELECTION_INSPECTOR_REFERENCE.md) · [Concurrent edit proposals](BACKGROUND_EDITING_OPTIONS.md) · [Five chat concepts](CHAT_CONCEPTS.pdf)
+
 ## Whiteboard 1.6.0
 
 Build `dce362e` passed TypeScript, 196 unit and filesystem tests, and 39 packaged Electron tests on Apple Silicon. The release app passed strict macOS signature verification.
