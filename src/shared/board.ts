@@ -1,8 +1,9 @@
 import type { ErrorObject } from 'ajv';
 import { parseTree, printParseErrorCode, type Node, type ParseError } from 'jsonc-parser';
 import validateSchema from '../../schema/whiteboard-v1.validator';
+import type { BoardColor, BoardStyle } from './board-style';
 
-export interface Box {
+export interface Box extends BoardStyle {
   x: number;
   y: number;
   text: string;
@@ -13,6 +14,7 @@ export interface Box {
 export interface Arrow {
   from: string;
   to: string;
+  color?: BoardColor;
 }
 
 export interface Tree {
@@ -199,6 +201,9 @@ function schemaError(error: ErrorObject): Error {
     case 'uniqueItems':
       correction = 'remove duplicate tree members';
       break;
+    case 'enum':
+      correction = `use one of ${params.allowedValues.join(', ')}`;
+      break;
   }
   return new Error(`${field}: ${correction}`);
 }
@@ -288,15 +293,19 @@ export function serializeBoard(board: Board): string {
   const canonical = emptyBoard();
   for (const id of Object.keys(board.boxes).sort()) {
     const original = board.boxes[id];
-    const { x, y, text, width, z } = original;
+    const { x, y, text, width, z, color, font } = original;
     const box: Box = { x, y, text };
     if (hasOwn(original, 'width') && width !== undefined) box.width = width;
     if (hasOwn(original, 'z') && z !== undefined) box.z = z;
+    if (hasOwn(original, 'color') && color !== undefined) box.color = color;
+    if (hasOwn(original, 'font') && font !== undefined) box.font = font;
     canonical.boxes[id] = box;
   }
   for (const id of Object.keys(board.arrows).sort()) {
-    const { from, to } = board.arrows[id];
+    const original = board.arrows[id];
+    const { from, to, color } = original;
     canonical.arrows[id] = { from, to };
+    if (hasOwn(original, 'color') && color !== undefined) canonical.arrows[id].color = color;
   }
   if (board.trees !== undefined) {
     const trees: Record<string, Tree> = Object.create(null);

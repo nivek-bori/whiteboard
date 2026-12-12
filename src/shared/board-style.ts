@@ -1,0 +1,28 @@
+export const colors = {
+  black: 'Black',
+  grey: 'Grey',
+  'light-violet': 'Light violet',
+  violet: 'Violet',
+  blue: 'Blue',
+  'light-blue': 'Light blue',
+  yellow: 'Yellow',
+  orange: 'Orange',
+  green: 'Green',
+  'light-green': 'Light green',
+  'light-red': 'Light red',
+  red: 'Red',
+} as const;
+
+export const fonts = {
+  draw: 'Draw',
+  sans: 'Sans',
+  serif: 'Serif',
+  mono: 'Mono',
+} as const;
+
+export type BoardColor = keyof typeof colors;
+export type BoardFont = keyof typeof fonts;
+export type BoardStyle = { color?: BoardColor; font?: BoardFont };
+
+export const defaultColor: BoardColor = 'black';
+export const defaultFont: BoardFont = 'draw';

@@ -82,23 +82,23 @@ test('brush selects arrow strokes and restores the starting selection after canc
   await expect(desk.boxes).toHaveCount(2);
 });
 
-test('wide tree keeps subtrees separate, shared children unique and labels readable across themes',async({desk},info)=>{
+test('wide tree keeps boxes apart, shared children unique and labels readable across themes',async({desk},info)=>{
   const {page}=desk,file=path.join(desk.dir,'Field study.whiteboard');
   await copyFile(path.resolve('examples/field-study.whiteboard'),file);await desk.open(file);
   const diagram=await disk(file);await expect(desk.boxes).toHaveCount(Object.keys(diagram.boxes).length);
   await expect(desk.arrows).toHaveCount(Object.keys(diagram.arrows).length);
-  await expect(page.locator('[data-tree-guide],.wb-world-svg line')).toHaveCount(0);
+  await expect(page.locator('[data-tree-guide],.wb-arrow-layer line')).toHaveCount(0);
   const rect=async(id:string)=>(await page.locator('[data-box-id="'+id+'"]').boundingBox())!;
   for(const [id,arrow] of Object.entries(diagram.arrows)){
     const from=await rect(arrow.from),to=await rect(arrow.to);
     expect(to.y, id).toBeGreaterThan(from.y+from.height);
   }
-  const design=await rect('design'),sites=await rect('sites'),replicates=await rect('replicates');
-  const instruments=await rect('instruments'),calibration=await rect('calibration'),notes=await rect('notes');
-  const designFamily=[design,sites,replicates],fieldFamily=[instruments,calibration,notes];
-  const span=(family:typeof designFamily)=>({left:Math.min(...family.map(i=>i.x)),right:Math.max(...family.map(i=>i.x+i.width))});
-  const first=span(designFamily),second=span(fieldFamily);
-  expect(first.right<second.left||second.right<first.left).toBe(true);
+  const boxes=await Promise.all(Object.keys(diagram.boxes).map(rect));
+  for(const [i,a] of boxes.entries()) {
+    for(const b of boxes.slice(0,i)) {
+      expect(a.x>=b.x+b.width||b.x>=a.x+a.width||a.y>=b.y+b.height||b.y>=a.y+a.height).toBe(true);
+    }
+  }
   await mkdir(info.outputDir,{recursive:true});
   for (const theme of ['dark','light'] as const){
     await nativeAppearance(desk.app,theme);

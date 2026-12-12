@@ -1,4 +1,6 @@
 .codex-sidebar {
+  --chat-background: #f1f2f3;
+  --composer-focus: #767980;
   --codex-muted: color-mix(in srgb, var(--wb-ink) 72%, var(--wb-surface));
   box-sizing: border-box;
   display: flex;
@@ -8,7 +10,7 @@
   min-height: 0;
   padding-top: 44px;
   border-inline-start: 1px solid var(--wb-panel-border);
-  background: var(--wb-surface);
+  background: var(--chat-background);
   color: var(--wb-ink);
   font: 13px/1.45 system-ui, sans-serif;
 }
@@ -59,7 +61,7 @@
   color: var(--codex-muted);
 }
 
-.codex-sidebar :is(button, textarea, [tabindex]):focus-visible {
+.codex-sidebar :is(button, [tabindex]):focus-visible {
   outline: 2px solid var(--wb-selection);
   outline-offset: 1px;
 }
@@ -160,4 +162,17 @@
 
 .codex-sidebar button.codex-sidebar-send:enabled:hover {
   filter: brightness(.91);
+}
+
+.codex-sidebar textarea:focus {
+  border-color: var(--composer-focus);
+  outline: none;
+  box-shadow: 0 0 0 1px var(--composer-focus);
+}
+
+@media (prefers-color-scheme: dark) {
+  .codex-sidebar {
+    --chat-background: #1c1d20;
+    --composer-focus: #9a9ca2;
+  }
 }

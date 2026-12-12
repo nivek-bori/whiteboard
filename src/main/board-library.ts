@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { mkdir, open, readdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { dialog, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import { parseBoard } from '../shared/board';
 import { makeBoardMiniature } from '../shared/board-library-preview';
 import { boardLibraryIpc, type BoardCatalog, type BoardPreview } from '../shared/board-library';
+import type { TreeLayoutMode } from '../shared/tree-layout-mode';
 
 const maxRecent = 100;
 const maxPreviewBytes = 2 * 1024 * 1024;
@@ -21,6 +22,7 @@ interface BoardLibraryOptions {
   window(): BrowserWindow | null;
   trusted(event: IpcMainInvokeEvent): boolean;
   open(path: string): Promise<boolean>;
+  layoutMode?(): TreeLayoutMode;
 }
 
 function profilePaths(paths: unknown): string[] {
@@ -57,7 +59,16 @@ async function isCanonical(path: string) {
   return await realpath(path).catch(() => null) === path;
 }
 
-async function loadPreview(path: string): Promise<BoardPreview> {
+async function isMissingBoard(path: string): Promise<boolean> {
+  try {
+    return (await lstat(path)).isDirectory();
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' || code === 'ENOTDIR';
+  }
+}
+
+async function loadPreview(path: string, mode?: TreeLayoutMode): Promise<BoardPreview> {
   try {
     if (!await isCanonical(path)) return unavailable;
 
@@ -77,7 +88,7 @@ async function loadPreview(path: string): Promise<BoardPreview> {
       if (length > maxPreviewBytes) return { kind: 'too-large' };
 
       const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks, length));
-      return { kind: 'ready', miniature: makeBoardMiniature(parseBoard(text)) };
+      return { kind: 'ready', miniature: makeBoardMiniature(parseBoard(text), mode) };
     } finally {
       await file.close();
     }
@@ -86,7 +97,7 @@ async function loadPreview(path: string): Promise<BoardPreview> {
   }
 }
 
-export function initBoardLibrary({ userData, window, trusted, open: openDocument }: BoardLibraryOptions) {
+export function initBoardLibrary({ userData, window, trusted, open: openDocument, layoutMode }: BoardLibraryOptions) {
   const profilePath = join(userData, 'board-library.json');
   const profile = readProfile(profilePath);
   const filenameOrder = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
@@ -108,6 +119,28 @@ export function initBoardLibrary({ userData, window, trusted, open: openDocument
       stored.recent = [canonical, ...stored.recent.filter((item) => item !== canonical)].slice(0, maxRecent);
       await writeProfile(profilePath, stored);
     }).catch(() => {});
+  }
+
+  function refresh() {
+    const target = window();
+    if (target && !target.isDestroyed()) target.webContents.send(boardLibraryIpc.refresh);
+  }
+
+  async function pruneRecent(stored: CatalogProfile, recent: string[]) {
+    if (recent.length === stored.recent.length) return;
+    stored.recent = recent;
+    await writeProfile(profilePath, stored).catch(() => {
+      // Keep the live catalog usable if the local profile cannot be written.
+    });
+  }
+
+  function pruneIfMissing(path: string): Promise<void> {
+    return withProfile(async (stored) => {
+      if (!permitted.has(path) || !await isMissingBoard(path)) return;
+      await pruneRecent(stored, stored.recent.filter((item) => item !== path));
+      permitted.delete(path);
+      refresh();
+    });
   }
 
   async function scan(stored: CatalogProfile): Promise<BoardCatalog> {
@@ -132,7 +165,13 @@ export function initBoardLibrary({ userData, window, trusted, open: openDocument
       filenameOrder.compare(basename(a), basename(b)) || filenameOrder.compare(a, b) ||
       (a < b ? -1 : a === b ? 0 : 1),
     );
-    const paths = [...new Set([...stored.recent, ...alphabetical])];
+    const candidates = [...new Set([...stored.recent, ...alphabetical])];
+    // Recents can outlive their files. Directory listings already check each entry's type.
+    const missing = new Set((await Promise.all(stored.recent.map(async (path) =>
+      await isMissingBoard(path) ? path : null,
+    ))).filter((path) => path !== null));
+    await pruneRecent(stored, stored.recent.filter((path) => !missing.has(path)));
+    const paths = candidates.filter((path) => !missing.has(path));
     permitted = new Set(paths);
     return {
       entries: paths.map((path) => ({ path, filename: basename(path), folder: dirname(path) })),
@@ -145,43 +184,50 @@ export function initBoardLibrary({ userData, window, trusted, open: openDocument
     return withProfile(scan);
   });
 
-  ipcMain.handle(boardLibraryIpc.addFolder, async (event) => {
-    if (!trusted(event)) return null;
+  async function addFolder(): Promise<void> {
     const target = window();
-    if (!target || target.isDestroyed()) return null;
+    if (!target || target.isDestroyed()) return;
 
     const choice = await dialog.showOpenDialog(target, {
       title: 'Add Whiteboard Folder',
       properties: ['openDirectory'],
     });
-    if (choice.canceled || !choice.filePaths[0] || !trusted(event)) return null;
+    if (choice.canceled || !choice.filePaths[0] || target.isDestroyed() || window() !== target) return;
     const folder = await realpath(choice.filePaths[0]);
-    if (!(await stat(folder)).isDirectory()) return null;
+    if (!(await stat(folder)).isDirectory()) return;
 
-    return withProfile(async (stored) => {
+    await withProfile(async (stored) => {
       if (!stored.folders.includes(folder)) {
         const folders = [...stored.folders, folder];
         await writeProfile(profilePath, { ...stored, folders });
         stored.folders = folders;
       }
-      return scan(stored);
+      refresh();
     });
-  });
+  }
 
   ipcMain.handle(boardLibraryIpc.preview, (event, path: unknown) => {
     if (!trusted(event) || typeof path !== 'string' || !permitted.has(path)) return unavailable;
-    const preview = previewQueue.then(() => loadPreview(path));
+    const preview = previewQueue.then(async () => {
+      if (!permitted.has(path)) return unavailable;
+      const result = await loadPreview(path, layoutMode?.());
+      if (result.kind === 'unavailable') await pruneIfMissing(path);
+      return result;
+    });
     previewQueue = preview.catch(() => {});
     return preview;
   });
 
   ipcMain.handle(boardLibraryIpc.open, async (event, path: unknown) => {
-    if (!trusted(event) || typeof path !== 'string' || !permitted.has(path) || !await isCanonical(path)) {
+    if (!trusted(event) || typeof path !== 'string' || !permitted.has(path)) return false;
+    if (!await isCanonical(path) || !(await stat(path).catch(() => null))?.isFile()) {
+      await pruneIfMissing(path);
       return false;
     }
-    if (!(await stat(path).catch(() => null))?.isFile()) return false;
-    return openDocument(path);
+    const opened = await openDocument(path);
+    if (!opened) await pruneIfMissing(path);
+    return opened;
   });
 
-  return { remember };
+  return { remember, addFolder };
 }

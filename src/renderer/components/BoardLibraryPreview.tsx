@@ -36,12 +36,12 @@ export function BoardLibraryPreview({ path, preview, onVisible }: BoardLibraryPr
           viewBox={`0 0 ${previewSize.width} ${previewSize.height}`}
           focusable="false"
         >
-          {miniature.arrows.map(({ id, start, end, left, right }) => (
-            <path key={id} className="wb-library-preview-arrow"
+          {miniature.arrows.map(({ id, start, end, left, right, color }) => (
+            <path key={id} className="wb-library-preview-arrow" data-board-color={color}
               d={`M ${start.x} ${start.y} L ${end.x} ${end.y} M ${left.x} ${left.y} L ${end.x} ${end.y} L ${right.x} ${right.y}`} />
           ))}
-          {miniature.boxes.map(({ id, x, y, lines, fontSize }) => (
-            <text key={id} x={x} y={y} fontSize={fontSize}>
+          {miniature.boxes.map(({ id, x, y, lines, fontSize, color, font }) => (
+            <text key={id} x={x} y={y} fontSize={fontSize} data-board-color={color} data-board-font={font}>
               {lines.map((line, i) => (
                 <tspan key={i} x={x} y={y + fontSize * (1 + 1.35 * i)}>{line}</tspan>
               ))}

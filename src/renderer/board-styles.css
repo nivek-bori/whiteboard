@@ -1,0 +1,28 @@
+/* Solid inks from the tldraw v5.7.0 default theme, in light and dark order. */
+[data-board-color="black"] { --wb-object-color: light-dark(#1d1d1d, #f2f2f2); }
+[data-board-color="grey"] { --wb-object-color: light-dark(#9fa8b2, #9398b0); }
+[data-board-color="light-violet"] { --wb-object-color: light-dark(#e085f4, #e599f7); }
+[data-board-color="violet"] { --wb-object-color: light-dark(#ae3ec9, #ae3ec9); }
+[data-board-color="blue"] { --wb-object-color: light-dark(#4465e9, #4f72fc); }
+[data-board-color="light-blue"] { --wb-object-color: light-dark(#4ba1f1, #4dabf7); }
+[data-board-color="yellow"] { --wb-object-color: light-dark(#f1ac4b, #ffc034); }
+[data-board-color="orange"] { --wb-object-color: light-dark(#e16919, #f76707); }
+[data-board-color="green"] { --wb-object-color: light-dark(#099268, #099268); }
+[data-board-color="light-green"] { --wb-object-color: light-dark(#4cb05e, #40c057); }
+[data-board-color="light-red"] { --wb-object-color: light-dark(#f87777, #ff8787); }
+[data-board-color="red"] { --wb-object-color: light-dark(#e03131, #e03131); }
+
+[data-board-font="sans"] {
+  --wb-object-font: system-ui, sans-serif;
+  --wb-object-font-variations: normal;
+}
+
+[data-board-font="serif"] {
+  --wb-object-font: Georgia, serif;
+  --wb-object-font-variations: normal;
+}
+
+[data-board-font="mono"] {
+  --wb-object-font: Menlo, monospace;
+  --wb-object-font-variations: normal;
+}

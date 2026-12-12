@@ -8,17 +8,27 @@ import type { PositionedBox } from './layout';
 export type VisibleArrow = { id: string; geometry: NonNullable<ReturnType<typeof clipArrow>> };
 
 const ARROW_HIT_RADIUS = 6;
-export const ARROW_STROKE_WIDTH = 3.5;
+const ARROW_STROKE_WIDTH = 3.5;
+
+// Measured in world units. At overview scales the stroke and chevron keep a
+// screen-space floor so both Retina and standard-density displays can resolve them.
+export function arrowStrokeWidth(scale: number): number {
+  return Math.max(ARROW_STROKE_WIDTH, 1 / scale);
+}
+
+export function minimumArrowArm(scale: number): number {
+  return 3 / scale;
+}
 
 export const initialCamera: Camera = { x: 0, y: 0, scale: 1 };
 
-export function getVisibleArrows(board: Board, boxes: readonly PositionedBox[]): VisibleArrow[] {
+export function getVisibleArrows(board: Board, boxes: readonly PositionedBox[], scale = 1): VisibleArrow[] {
   const bounds = new Map(boxes.map(({ id, rect }) => [id, rect]));
   const arrows: VisibleArrow[] = [];
   for (const [id, { from, to }] of Object.entries(board.arrows)) {
     const source = bounds.get(from);
     const target = bounds.get(to);
-    const geometry = source && target && clipArrow(source, target);
+    const geometry = source && target && clipArrow(source, target, minimumArrowArm(scale));
     if (geometry) arrows.push({ id, geometry });
   }
   return arrows;

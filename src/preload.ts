@@ -14,6 +14,7 @@ function subscribe<T>(channel: string, callback: (value: T) => void) {
 }
 
 const bridge: BoardBridge = {
+  setTreeLayout: (mode) => ipcRenderer.invoke(ipc.setTreeLayout, mode),
   start: () => ipcRenderer.invoke(ipc.start),
   action: (action, token) => ipcRenderer.invoke(ipc.action, action, token),
   update: (update) => { ipcRenderer.send(ipc.update, update); },

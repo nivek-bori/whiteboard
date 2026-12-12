@@ -1,22 +1,22 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { KeyboardEvent } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { searchBoardCatalog, type BoardCatalog, type BoardPreview } from '../../shared/board-library';
 import { BoardLibraryPreview } from './BoardLibraryPreview';
 import './board-switcher.css';
 
 export interface BoardSwitcherProps {
   onDismiss(): void;
-  onNew(): void;
-  onOpenFile(): void;
 }
 
 const pageSize = 48;
 
-export function BoardSwitcher({ onDismiss, onNew, onOpenFile }: BoardSwitcherProps) {
+export function BoardSwitcher({ onDismiss }: BoardSwitcherProps) {
   const search = useRef<HTMLInputElement>(null);
   const grid = useRef<HTMLUListElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  const nextPage = useRef<HTMLDivElement>(null);
   const mounted = useRef(false);
-  const pending = useRef<string | null>(null);
+  const pending = useRef(false);
   const previewRequests = useRef(new Set<string>());
   const searchId = useId();
   const titleId = useId();
@@ -32,22 +32,72 @@ export function BoardSwitcher({ onDismiss, onNew, onOpenFile }: BoardSwitcherPro
   const matches = useMemo(() => searchBoardCatalog(catalog?.entries ?? [], query), [catalog, query]);
   const visible = matches.slice(0, visibleCount);
   const activeIndex = Math.max(0, visible.findIndex(({ path }) => path === activePath));
+  const hasMore = matches.length > visibleCount;
 
   useLayoutEffect(() => search.current?.focus(), []);
+
+  useLayoutEffect(() => {
+    if (activePath && document.activeElement === document.body && !matches.some(({ path }) => path === activePath)) {
+      search.current?.focus();
+    }
+  }, [activePath, matches]);
 
   useEffect(() => {
     mounted.current = true;
     let active = true;
-    void window.boardLibrary.list().then((result) => {
-      if (active) setCatalog(result);
-    }).catch(() => {
-      if (active) setError('Couldn’t load whiteboards.');
-    });
+    let request = 0;
+    function refreshCatalog() {
+      const revision = ++request;
+      void window.boardLibrary.list().then((result) => {
+        if (active && revision === request) setCatalog(result);
+      }).catch(() => {
+        if (active && revision === request) setError('Couldn’t load whiteboards.');
+      });
+    }
+    const unsubscribe = window.boardLibrary.onRefresh(refreshCatalog);
+    window.addEventListener('focus', refreshCatalog);
+    refreshCatalog();
     return () => {
       active = false;
       mounted.current = false;
+      unsubscribe();
+      window.removeEventListener('focus', refreshCatalog);
     };
   }, []);
+
+  useEffect(() => {
+    if (!hasMore || !nextPage.current) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      setVisibleCount(visibleCount + pageSize);
+    }, { root: scroll.current, rootMargin: '0px 0px 160px' });
+    observer.observe(nextPage.current);
+    return () => observer.disconnect();
+  }, [hasMore, query, visibleCount]);
+
+  useEffect(() => {
+    function focusSearch(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing) return;
+      const { key } = event;
+      if (key === 'Escape' && event.keyCode !== 229) {
+        event.preventDefault();
+        event.stopPropagation();
+        onDismiss();
+        return;
+      }
+      if (event.target === search.current || event.metaKey ||
+          (event.ctrlKey && !event.getModifierState('AltGraph'))) return;
+      // Space activates a focused card. Other text input follows the native
+      // keydown default to the search field after focus moves.
+      if (key === ' ' && event.target instanceof HTMLButtonElement && !event.altKey) return;
+      if ([...key].length === 1 || key === 'Dead' || key === 'Process' || event.keyCode === 229) {
+        search.current?.focus({ preventScroll: true });
+      }
+    }
+    document.addEventListener('keydown', focusSearch);
+    return () => document.removeEventListener('keydown', focusSearch);
+  }, [onDismiss]);
 
   const loadPreview = useCallback((path: string) => {
     if (previewRequests.current.has(path)) return;
@@ -58,36 +108,23 @@ export function BoardSwitcher({ onDismiss, onNew, onOpenFile }: BoardSwitcherPro
     });
   }, []);
 
-  async function runOperation(key: string, message: string, operation: () => Promise<void>) {
-    if (pending.current !== null) return;
-    pending.current = key;
-    setBusy(key);
+  async function openBoard(path: string) {
+    if (pending.current) return;
+    pending.current = true;
+    setActivePath(path);
+    setBusy(path);
     setError(null);
     try {
-      await operation();
-    } catch {
-      if (mounted.current) setError(message);
-    } finally {
-      pending.current = null;
-      if (mounted.current) setBusy(null);
-    }
-  }
-
-  function openBoard(path: string) {
-    setActivePath(path);
-    void runOperation(path, 'Couldn’t open this whiteboard.', async () => {
       const opened = await window.boardLibrary.open(path);
       if (!mounted.current) return;
       if (opened) onDismiss();
       else loadPreview(path);
-    });
-  }
-
-  function addFolder() {
-    void runOperation('folder', 'Couldn’t add this folder.', async () => {
-      const result = await window.boardLibrary.addFolder();
-      if (result && mounted.current) setCatalog(result);
-    });
+    } catch {
+      if (mounted.current) setError('Couldn’t open this whiteboard.');
+    } finally {
+      pending.current = false;
+      if (mounted.current) setBusy(null);
+    }
   }
 
   function focusCard(index: number) {
@@ -98,14 +135,8 @@ export function BoardSwitcher({ onDismiss, onNew, onOpenFile }: BoardSwitcherPro
     }
   }
 
-  function handleKeyDown(event: KeyboardEvent<HTMLElement>) {
-    if (event.nativeEvent.isComposing) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      onDismiss();
-      return;
-    }
+  function handleKeyDown(event: ReactKeyboardEvent<HTMLElement>) {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === 'Tab') {
       const controls = event.currentTarget.querySelectorAll<HTMLElement>(
         'input, button:not(:disabled):not([tabindex="-1"])',
@@ -123,7 +154,7 @@ export function BoardSwitcher({ onDismiss, onNew, onOpenFile }: BoardSwitcherPro
     if (event.target === search.current) {
       if (event.key === 'Enter') {
         event.preventDefault();
-        openBoard(visible[activeIndex].path);
+        void openBoard(visible[activeIndex].path);
       } else if (event.key === 'ArrowDown') {
         event.preventDefault();
         focusCard(Math.min(activeIndex + 1, visible.length - 1));
@@ -166,17 +197,12 @@ export function BoardSwitcher({ onDismiss, onNew, onOpenFile }: BoardSwitcherPro
                 setQuery(event.target.value);
                 setActivePath(null);
                 setVisibleCount(pageSize);
+                if (scroll.current) scroll.current.scrollTop = 0;
               }} />
-          </div>
-          <div className="wb-library-actions">
-            <button type="button" disabled={busy !== null} onClick={onNew}>New</button>
-            <button type="button" disabled={busy !== null} onClick={onOpenFile}>Open File…</button>
-            <button type="button" disabled={busy !== null} onClick={addFolder}>Add Folder…</button>
-            <button type="button" className="wb-library-close" aria-label="Close switcher" onClick={onDismiss}>×</button>
           </div>
           <h1 className="wb-library-sr-only" id={titleId}>Switch Whiteboard</h1>
         </header>
-        <div className="wb-library-scroll">
+        <div className="wb-library-scroll" ref={scroll}>
           {error && <p className="wb-library-notice" role="alert">{error}</p>}
           {catalog && catalog.unavailableFolders.length > 0 && (
             <p className="wb-library-notice" role="status" title={catalog.unavailableFolders.join('\n')}>
@@ -201,7 +227,7 @@ export function BoardSwitcher({ onDismiss, onNew, onOpenFile }: BoardSwitcherPro
                       aria-disabled={busy !== null} aria-busy={busy === entry.path}
                       data-active={index === activeIndex} tabIndex={index === activeIndex ? 0 : -1}
                       onFocus={() => setActivePath(entry.path)}
-                      onClick={() => openBoard(entry.path)}>
+                      onClick={() => { void openBoard(entry.path); }}>
                       <BoardLibraryPreview path={entry.path} preview={preview} onVisible={loadPreview} />
                       <span className="wb-library-filename" dir="auto">{entry.filename}</span>
                       <span className="wb-library-folder"><bdi>{entry.folder}</bdi></span>
@@ -211,15 +237,7 @@ export function BoardSwitcher({ onDismiss, onNew, onOpenFile }: BoardSwitcherPro
               })}
             </ul>
           )}
-          {matches.length > visibleCount && (
-            <div className="wb-library-more">
-              <button type="button" onClick={() => {
-                setVisibleCount(visibleCount + pageSize);
-                setActivePath(matches[visibleCount].path);
-                requestAnimationFrame(() => grid.current?.querySelectorAll('button')[visibleCount]?.focus());
-              }}>Show more</button>
-            </div>
-          )}
+          {hasMore && <div className="wb-library-page-end" ref={nextPage} aria-hidden="true" />}
         </div>
       </div>
     </section>

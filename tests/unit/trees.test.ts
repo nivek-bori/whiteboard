@@ -3,7 +3,8 @@ import {
   BOARD_COORDINATE_LIMIT, emptyBoard, parseBoard, serializeBoard, validateBoard, type Arrow, type Board, type Tree,
 } from '../../src/shared/board';
 import { addBox, canConnect, connect, removeEntity, updateBox } from '../../src/shared/commands';
-import type { Rect } from '../../src/shared/geometry';
+import { clipArrow, type Point, type Rect } from '../../src/shared/geometry';
+import { defaultTreeLayoutMode, type TreeLayoutMode } from '../../src/shared/tree-layout-mode';
 import {
   canTreeConnect, groupNodes, layoutTree, layoutTrees, materializeTreePositions, moveNodes, TreeNode, ungroupNodes,
 } from '../../src/shared/trees';
@@ -63,7 +64,7 @@ describe('generic tree layout', () => {
   const center = (rect: Rect) => rect.x + rect.w / 2;
   const rightEdge = (rect: Rect) => rect.x + rect.w;
 
-  it('packs unequal branch spans, centers parents, and separates disconnected roots', () => {
+  it('centers compact branches over their children and separates disconnected roots', () => {
     const root = genericNode('root', 90, 34);
     const nodes = [
       root, genericNode('left', 120, 100), genericNode('right', 70),
@@ -77,7 +78,7 @@ describe('generic tree layout', () => {
       { from: 'isolated', to: 'isolatedTip' },
     ];
     const anchor = { x: 500, y: 300 };
-    const layout = layoutTree(nodes, edges, anchor);
+    const layout = layoutTree(nodes, edges, anchor, 'compact');
     const { placements } = layout;
     const rects = Object.fromEntries(placements.map(({ node, rect }) => [node.id, rect]));
     const { left, right, short, wide, tip1, tip2, isolated, isolatedTip } = rects;
@@ -87,7 +88,7 @@ describe('generic tree layout', () => {
     expect(wide.w).toBe(360);
     expect(center(left)).toBeCloseTo((short.x + rightEdge(wide)) / 2);
     expect(center(right)).toBeCloseTo((tip1.x + rightEdge(tip2)) / 2);
-    expect(center(rects.root)).toBeCloseTo((short.x + rightEdge(tip2)) / 2);
+    expect(center(rects.root)).toBeCloseTo((left.x + rightEdge(right)) / 2);
     expect(center(isolated)).toBeCloseTo(center(isolatedTip));
     expect((short.x + rightEdge(isolatedTip)) / 2).toBeCloseTo(anchor.x);
 
@@ -95,11 +96,11 @@ describe('generic tree layout', () => {
     const branchGap = tip1.x - rightEdge(wide);
     const rootGap = isolatedTip.x - rightEdge(tip2);
     expect(leafGap).toBeGreaterThan(36);
-    expect(branchGap).toBeGreaterThan(leafGap);
-    expect(rootGap).toBeGreaterThan(branchGap);
+    expect(branchGap).toBeGreaterThan(36);
+    expect(rootGap).toBeGreaterThan(leafGap);
     expect(rootGap).toBeLessThan(200);
     expect(short.y - (left.y + left.h)).toBeGreaterThan(36);
-    expect(layoutTree(nodes, [...edges].reverse(), anchor)).toEqual(layout);
+    expect(layoutTree(nodes, [...edges].reverse(), anchor, 'compact')).toEqual(layout);
     expect(Object.keys(layout)).toEqual(['placements']);
   });
 
@@ -123,7 +124,22 @@ describe('generic tree layout', () => {
     expect(a.y - busy.y).toBeGreaterThan(chainStep);
   });
 
-  it('draws a shared target once and pulls it toward its other parent within its family', () => {
+  it('centers a many-child sibling ahead of a many-parent leaf', () => {
+    const ids = ['root', 'otherA', 'otherB', 'otherC', 'busy', 'shared', 'spare', 'tipA', 'tipB'];
+    const nodes = ids.map((id) => genericNode(id, 64));
+    const edges = [
+      ...['busy', 'shared', 'spare'].map((to) => ({ from: 'root', to })),
+      ...['otherA', 'otherB', 'otherC'].map((from) => ({ from, to: 'shared' })),
+      { from: 'busy', to: 'tipA' }, { from: 'busy', to: 'tipB' },
+    ];
+    const { placements } = layoutTree(nodes, edges, { x: 0, y: 0 }, 'compact');
+    const rects = Object.fromEntries(placements.map(({ node, rect }) => [node.id, rect]));
+    expect(center(rects.busy)).toBeCloseTo(center(rects.root));
+    expect(center(rects.busy)).toBeGreaterThan(Math.min(center(rects.shared), center(rects.spare)));
+    expect(center(rects.busy)).toBeLessThan(Math.max(center(rects.shared), center(rects.spare)));
+  });
+
+  it('draws a shared target once and pulls it toward its other parent', () => {
     const nodes = [
       genericNode('root', 40), genericNode('left', 60), genericNode('right', 1500),
       genericNode('shared', 60), genericNode('sibling', 60),
@@ -139,11 +155,9 @@ describe('generic tree layout', () => {
     const rects = Object.fromEntries(dag.placements.map(({ node, rect }) => [node.id, rect]));
     expect(dag.placements).toHaveLength(nodes.length);
     expect(dag).toEqual(layoutTree(nodes, [...dagEdges].reverse(), anchor));
-    expect(center(unshared.shared)).toBeLessThan(center(unshared.sibling));
-    expect(center(rects.shared)).toBeGreaterThan(center(rects.sibling));
-    expect(center(rects.right) - center(rects.shared)).toBeLessThan(center(unshared.right) - center(unshared.shared));
-    expect(rightEdge(rects.shared)).toBeLessThan(rects.right.x);
-    expect(center(rects.left)).toBeCloseTo((rects.sibling.x + rightEdge(rects.shared)) / 2);
+    expect(Math.abs(center(rects.right) - center(rects.shared)))
+      .toBeLessThan(Math.abs(center(unshared.right) - center(unshared.shared)));
+    for (const parent of [rects.left, rects.right]) expect(rects.shared.y).toBeGreaterThan(parent.y + parent.h);
   });
 
   it('uses the deepest parent, preserves isolated roots, and ignores arrows outside the tree', () => {
@@ -165,9 +179,84 @@ describe('generic tree layout', () => {
     expect(positions.get('b')!.y).toBe(positions.get('c')!.y);
     expect(positions.get('e')!.y).toBeGreaterThan(positions.get('c')!.y + 150);
     expect(positions.get('d')!.y).toBeGreaterThan(positions.get('e')!.y);
-    expect(center(positions.get('d')!)).toBe(center(positions.get('e')!));
     const fewerEdges = removeEntity(board, 'ed');
-    expect(layoutTrees(fewerEdges, bounds).positions.get('d')!.y).toBe(positions.get('e')!.y);
+    const reduced = layoutTrees(fewerEdges, bounds).positions;
+    expect(reduced.get('d')!.y).toBeLessThan(reduced.get('e')!.y);
+    expect(reduced.get('d')!.y).toBeGreaterThan(reduced.get('b')!.y + reduced.get('b')!.h);
+  });
+
+  const modes = ['compact', 'short', 'crossings'] as const;
+
+  it.each(modes)('interleaves unrelated branches without collisions in %s mode', (mode) => {
+    const nodes = [
+      genericNode('root', 60, 24), genericNode('tall', 60, 200), genericNode('low', 60, 24),
+      genericNode('belowTall', 60, 24), genericNode('belowLow', 60, 24),
+    ];
+    const edges = [
+      { from: 'root', to: 'tall' }, { from: 'root', to: 'low' },
+      { from: 'tall', to: 'belowTall' }, { from: 'low', to: 'belowLow' },
+    ];
+    const { placements } = layoutTree(nodes, edges, { x: 0, y: 0 }, mode);
+    const rects = Object.fromEntries(placements.map(({ node, rect }) => [node.id, rect]));
+    expect(rects.belowLow.y).toBeLessThan(rects.tall.y + rects.tall.h);
+    expect(rects.belowLow.x >= rightEdge(rects.tall) || rects.tall.x >= rightEdge(rects.belowLow)).toBe(true);
+    for (const { from, to } of edges) expect(rects[to].y).toBeGreaterThan(rects[from].y + rects[from].h);
+  });
+
+  it('improves different geometric objectives on a multi-parent DAG', () => {
+    const sizes = [[100, 168], [100, 72], [80, 120], [60, 168], [80, 24], [100, 120], [100, 120], [80, 120]];
+    const nodes = Array.from('abcdefgh', (id, i) => genericNode(id, sizes[i][0], sizes[i][1]));
+    const edges = ['ab', 'be', 'bf', 'bg', 'cd', 'ch', 'de', 'fg', 'gh']
+      .map(([from, to]) => ({ from, to }));
+    const anchor = { x: 73, y: 55 };
+
+    const orientation = (a: Point, b: Point, p: Point) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+    function metrics(mode: TreeLayoutMode) {
+      const layout = layoutTree(nodes, edges, anchor, mode);
+      expect(layoutTree(nodes, [...edges].reverse(), anchor, mode)).toEqual(layout);
+      const rects = new Map(layout.placements.map(({ node, rect }) => [node.id, rect]));
+      const shafts = edges.map(({ from, to }) => {
+        const parent = rects.get(from)!;
+        const child = rects.get(to)!;
+        expect(child.y).toBeGreaterThan(parent.y + parent.h);
+        return clipArrow(parent, child)!;
+      });
+      let length = 0;
+      let crossings = 0;
+      for (const [i, { start: a, end: b }] of shafts.entries()) {
+        length += Math.hypot(a.x - b.x, a.y - b.y);
+        for (const { start: c, end: d } of shafts.slice(0, i)) {
+          if (orientation(a, b, c) * orientation(a, b, d) < 0
+            && orientation(c, d, a) * orientation(c, d, b) < 0) crossings++;
+        }
+      }
+      const rectangles = [...rects.values()];
+      for (const [i, a] of rectangles.entries()) {
+        for (const b of rectangles.slice(0, i)) {
+          expect(a.y >= b.y + b.h || b.y >= a.y + a.h || a.x >= rightEdge(b) || b.x >= rightEdge(a)).toBe(true);
+        }
+      }
+      return { length, crossings };
+    }
+
+    const [compact, short, crossings] = modes.map(metrics);
+    expect(short.length).toBeLessThan(compact.length);
+    expect(short.length).toBeLessThan(crossings.length);
+    expect(crossings.crossings).toBeLessThan(short.crossings);
+    expect(crossings.crossings).toBeLessThan(compact.crossings);
+    expect(defaultTreeLayoutMode).toBe('short');
+    expect(layoutTree(nodes, edges, anchor)).toEqual(layoutTree(nodes, edges, anchor, 'short'));
+
+    const ids = nodes.map(({ id }) => id);
+    const board = boardWith(ids, Object.fromEntries(edges.map((edge) => [edge.from + edge.to, edge])));
+    const grouped = { ...board, trees: { example: { ...anchor, members: ids } } };
+    const measured = new Map(nodes.map(({ id, bounds }) => [id, bounds]));
+    const compactPositions = layoutTrees(grouped, measured, 'compact').positions;
+    const crossingPositions = layoutTrees(grouped, measured, 'crossings').positions;
+    expect(crossingPositions).not.toEqual(compactPositions);
+    const materialized = materializeTreePositions(grouped, measured, 'crossings');
+    for (const [id, { x, y }] of crossingPositions) expect(materialized.boxes[id]).toMatchObject({ x, y });
+    expect(materializeTreePositions(materialized, measured, 'crossings')).toBe(materialized);
   });
 
   it('validates and lays out long chains iteratively', () => {

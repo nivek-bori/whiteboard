@@ -3,6 +3,8 @@ import {
   validateBoard, type Arrow, type Board, type Box, type Tree,
 } from './board';
 import type { Point, Rect } from './geometry';
+import { arrangeTree, type LayoutNode } from './tree-layout';
+import { defaultTreeLayoutMode, type TreeLayoutMode } from './tree-layout-mode';
 
 export class TreeNode<T> {
   constructor(
@@ -12,167 +14,42 @@ export class TreeNode<T> {
   ) {}
 }
 
-const SIBLING_GAP = 56;
-const BRANCH_GAP = 96;
-const ROOT_GAP = 144;
-const ROW_GAP = 64;
-const FAN_OUT_GAP = 8;
-const MAX_FAN_OUT_GAP = 56;
-
-interface LayoutBranch<T> {
-  node: TreeNode<T>;
-  degree: number;
-  parents: LayoutBranch<T>[];
-  primaryParent?: LayoutBranch<T>;
-  children: LayoutBranch<T>[];
-  childSpan: number;
-  width: number;
-  offset: number;
-  center: number;
-}
-
-function siblingGap<T>(left: LayoutBranch<T>, right: LayoutBranch<T>) {
-  return left.children.length || right.children.length ? BRANCH_GAP : SIBLING_GAP;
-}
-
-/** Build outward from the busiest sibling, filling the shorter side first. */
-function centerBusyBranches<T>(siblings: LayoutBranch<T>[]) {
-  if (siblings.length < 3 || siblings.every(({ degree }) => degree === siblings[0].degree)) return;
-  const [center, ...ranked] = [...siblings].sort((a, b) => b.degree - a.degree);
-  const left: LayoutBranch<T>[] = [];
-  const right: LayoutBranch<T>[] = [];
-  let leftWidth = 0;
-  let rightWidth = 0;
-  for (const branch of ranked) {
-    if (leftWidth <= rightWidth) {
-      leftWidth += siblingGap(left.at(-1) ?? center, branch) + branch.width;
-      left.push(branch);
-    } else {
-      rightWidth += siblingGap(right.at(-1) ?? center, branch) + branch.width;
-      right.push(branch);
-    }
-  }
-
-  let index = 0;
-  for (let i = left.length - 1; i >= 0; i--) siblings[index++] = left[i];
-  siblings[index++] = center;
-  for (const branch of right) siblings[index++] = branch;
-}
-
-function measureFamily<T>(family: LayoutBranch<T>[], roots: boolean): number {
-  let width = 0;
-  for (const [index, branch] of family.entries()) {
-    if (index > 0) width += roots ? ROOT_GAP : siblingGap(family[index - 1], branch);
-    branch.offset = width + branch.width / 2;
-    width += branch.width;
-  }
-  return width;
-}
-
-function positionBranches<T>(branches: LayoutBranch<T>[], roots: LayoutBranch<T>[], orderByDegree: boolean) {
-  // Each branch gets the greater of its own width and its packed children's full span.
-  // Reverse topological order computes that span once, even on deep chains.
-  for (let i = branches.length - 1; i >= 0; i--) {
-    const branch = branches[i];
-    if (orderByDegree) centerBusyBranches(branch.children);
-    branch.childSpan = measureFamily(branch.children, false);
-    branch.width = Math.max(branch.node.bounds.w, branch.childSpan);
-  }
-  const forestWidth = measureFamily(roots, true);
-  for (const root of roots) root.center = root.offset - forestWidth / 2;
-  for (const parent of branches) {
-    const left = parent.center - parent.childSpan / 2;
-    for (const child of parent.children) child.center = left + child.offset;
-  }
-}
-
-/** Let shared edges pull their endpoints toward one another within each sibling family. */
-function orderSharedBranches<T>(branches: LayoutBranch<T>[]): boolean {
-  const neighbors = new Map<LayoutBranch<T>, { sum: number; count: number }>();
-  function include(branch: LayoutBranch<T>, neighbor: LayoutBranch<T>) {
-    const entry = neighbors.get(branch) ?? { sum: branch.center, count: 1 };
-    entry.sum += neighbor.center;
-    entry.count++;
-    neighbors.set(branch, entry);
-  }
-  for (const branch of branches) {
-    for (const parent of branch.parents) {
-      if (parent === branch.primaryParent) continue;
-      include(branch, parent);
-      include(parent, branch);
-    }
-  }
-  if (neighbors.size === 0) return false;
-
-  function barycenter(branch: LayoutBranch<T>) {
-    const entry = neighbors.get(branch);
-    return entry ? entry.sum / entry.count : branch.center;
-  }
-  let reordered = false;
-  for (const { children } of branches) {
-    if (children.length < 2 || !children.some((child) => neighbors.has(child))) continue;
-    children.sort((a, b) => barycenter(a) - barycenter(b));
-    reordered = true;
-  }
-  return reordered;
-}
-
 export function layoutTree<T>(
   nodes: readonly TreeNode<T>[],
   edges: readonly Arrow[],
   anchor: Point,
+  mode: TreeLayoutMode = defaultTreeLayoutMode,
 ): { placements: { node: TreeNode<T>; rect: Rect }[] } {
-  const placements: { node: TreeNode<T>; rect: Rect }[] = [];
-  if (nodes.length === 0) return { placements };
-
+  const byId = new Map<string, LayoutNode>();
   const children = treeChildren(nodes.map(({ id }) => id), edges);
   const depths = treeDepths(children);
   if (depths.size !== nodes.length) throw new Error('Arrows within a tree cannot form a cycle.');
 
-  const byId = new Map<string, LayoutBranch<T>>();
-  for (const node of nodes) {
-    byId.set(node.id, {
-      node, degree: children.get(node.id)!.size, parents: [], children: [],
-      childSpan: 0, width: 0, offset: 0, center: 0,
-    });
+  const ranks: LayoutNode[][] = [];
+  for (const [index, { id, bounds: { w, h } }] of nodes.entries()) {
+    const rank = depths.get(id)!;
+    const node: LayoutNode = { index, rank, w, h, parents: [], children: [] };
+    byId.set(id, node);
+    (ranks[rank] ??= []).push(node);
   }
   for (const [id, parent] of byId) {
     for (const child of children.get(id)!) byId.get(child)!.parents.push(parent);
   }
-  const rows: LayoutBranch<T>[][] = [];
-  for (const [id, branch] of byId) {
-    const depth = depths.get(id)!;
-    (rows[depth] ??= []).push(branch);
-    // At least one parent is on the preceding rank. Use member order to break ties.
-    const primary = branch.parents.find(({ node }) => depths.get(node.id) === depth - 1);
-    if (primary) {
-      branch.primaryParent = primary;
-      primary.children.push(branch);
-    }
+  // Each target's parent list is already in member order. Build the reverse
+  // lists in target member order so input arrow order cannot change geometry.
+  for (const child of byId.values()) {
+    for (const parent of child.parents) parent.children.push(child);
   }
-  const branches = Array.from(depths.keys(), (id) => byId.get(id)!);
-  positionBranches(branches, rows[0], true);
-  if (orderSharedBranches(branches)) positionBranches(branches, rows[0], false);
-
-  let y = anchor.y;
-  for (const members of rows) {
-    let height = 0;
-    let fanOut = 0;
-    for (const { node, center, degree } of members) {
-      const { w, h } = node.bounds;
-      placements.push({ node, rect: { x: anchor.x + center - w / 2, y, w, h } });
-      height = Math.max(height, h);
-      fanOut = Math.max(fanOut, degree);
-    }
-    y += height + ROW_GAP + Math.min(MAX_FAN_OUT_GAP, Math.max(0, fanOut - 1) * FAN_OUT_GAP);
-  }
-  return { placements };
+  const ranked = ranks.flat();
+  const rectangles = arrangeTree(ranked, anchor, mode);
+  return { placements: ranked.map(({ index }) => ({ node: nodes[index], rect: rectangles[index] })) };
 }
 
 /** Returns effective bounds for grouped members, as overrides for the measured bounds. */
 export function layoutTrees(
   board: Board,
   bounds: ReadonlyMap<string, Rect>,
+  mode: TreeLayoutMode = defaultTreeLayoutMode,
 ): { positions: Map<string, Rect> } {
   const positions = new Map<string, Rect>();
   if (!board.trees) return { positions };
@@ -187,7 +64,7 @@ export function layoutTrees(
     }
     // A partial measurement would reorder or overlap members while the caller measures them.
     if (nodes.length !== tree.members.length) continue;
-    const { placements } = layoutTree(nodes, edges.get(treeId) ?? [], tree);
+    const { placements } = layoutTree(nodes, edges.get(treeId) ?? [], tree, mode);
     for (const { node, rect } of placements) positions.set(node.id, rect);
   }
   return { positions };
@@ -364,9 +241,13 @@ export function moveNodes(board: Board, ids: readonly string[], dx: number, dy: 
   return { ...board, boxes, trees };
 }
 
-export function materializeTreePositions(board: Board, bounds: ReadonlyMap<string, Rect>): Board {
+export function materializeTreePositions(
+  board: Board,
+  bounds: ReadonlyMap<string, Rect>,
+  mode: TreeLayoutMode = defaultTreeLayoutMode,
+): Board {
   if (!board.trees) return board;
-  const { positions } = layoutTrees(board, bounds);
+  const { positions } = layoutTrees(board, bounds, mode);
   const boxes = placeBoxes(board, positions.keys(), positions);
   return boxes === board.boxes ? board : { ...board, boxes };
 }

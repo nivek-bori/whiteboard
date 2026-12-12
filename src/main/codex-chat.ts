@@ -1,3 +1,4 @@
+import type { TreeLayoutMode } from '../shared/tree-layout-mode';
 import { dialog, ipcMain } from 'electron';
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron';
 import { randomUUID } from 'node:crypto';
@@ -19,6 +20,7 @@ interface EditBase {
 }
 
 interface CodexChatOptions {
+  layoutMode?(): TreeLayoutMode;
   userData: string;
   window: () => BrowserWindow | null;
   trusted: (event: IpcMainInvokeEvent) => boolean;
@@ -157,7 +159,7 @@ export function initCodexChat(options: CodexChatOptions): { reset(): void } {
         }
         let updated: Board;
         try {
-          updated = applyCodexProposal(source.board, question, proposal);
+          updated = applyCodexProposal(source.board, question, proposal, options.layoutMode?.());
         } catch (error) {
           const detail = error instanceof Error ? error.message : 'Codex proposed an invalid board edit.';
           return { kind: 'error', detail };

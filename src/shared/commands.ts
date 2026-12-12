@@ -1,4 +1,5 @@
 import { hasOwn, treeMembership, validateBoard, type Board, type Box } from './board';
+import { defaultColor, defaultFont, type BoardColor, type BoardStyle } from './board-style';
 import { canTreeConnect, moveNodes, ungroupNodes } from './trees';
 
 function copyMap<T>(records: Record<string, T>): Record<string, T> {
@@ -36,21 +37,21 @@ export function updateBox(board: Board, id: string, patch: Partial<Box>): Board 
   const updated = { ...previous, ...patch };
   if (updated.width === undefined) delete updated.width;
   if (updated.z === undefined) delete updated.z;
+  if (updated.color === undefined) delete updated.color;
+  if (updated.font === undefined) delete updated.font;
 
   const boxes = copyMap(board.boxes);
   boxes[id] = updated;
   const next = { ...board, boxes };
   validateBoard(next);
-  if (
-    updated.x === previous.x && updated.y === previous.y &&
-    updated.text === previous.text && updated.width === previous.width &&
-    updated.z === previous.z
-  ) return board;
+  const sameProperties = updated.text === previous.text && updated.width === previous.width
+    && updated.z === previous.z && updated.color === previous.color && updated.font === previous.font;
+  if (updated.x === previous.x && updated.y === previous.y && sameProperties) return board;
   // A left-handle resize can include x as well as width. The tree anchor stays at its original position.
   if (board.trees && !hasOwn(patch, 'width') && (updated.x !== previous.x || updated.y !== previous.y)
     && treeMembership(board).has(id)) {
     const moved = moveNodes(board, [id], updated.x - previous.x, updated.y - previous.y);
-    if (updated.text === previous.text && updated.z === previous.z) return moved;
+    if (sameProperties) return moved;
 
     const { x, y } = moved.boxes[id];
     const movedBoxes = moved === board ? boxes : moved.boxes;
@@ -60,20 +61,44 @@ export function updateBox(board: Board, id: string, patch: Partial<Box>): Board 
   return next;
 }
 
+export function styleSelection(board: Board, ids: readonly string[], { color, font }: BoardStyle): Board {
+  let boxes: Board['boxes'] | undefined;
+  let arrows: Board['arrows'] | undefined;
+  for (const id of ids) {
+    if (hasOwn(board.boxes, id)) {
+      const box = (boxes ?? board.boxes)[id];
+      const changeColor = color !== undefined && color !== (box.color ?? defaultColor);
+      const changeFont = font !== undefined && font !== (box.font ?? defaultFont);
+      if (!changeColor && !changeFont) continue;
+      boxes ??= copyMap(board.boxes);
+      boxes[id] = { ...box, ...(changeColor ? { color } : {}), ...(changeFont ? { font } : {}) };
+    } else if (color !== undefined && hasOwn(board.arrows, id)) {
+      const arrow = (arrows ?? board.arrows)[id];
+      if (color === (arrow.color ?? defaultColor)) continue;
+      arrows ??= copyMap(board.arrows);
+      arrows[id] = { ...arrow, color };
+    }
+  }
+  if (!boxes && !arrows) return board;
+  const next = { ...board, boxes: boxes ?? board.boxes, arrows: arrows ?? board.arrows };
+  validateBoard(next);
+  return next;
+}
+
 export function canConnect(board: Board, from: string, to: string): boolean {
   return from !== to && hasOwn(board.boxes, from) && hasOwn(board.boxes, to)
     && !Object.values(board.arrows).some((arrow) => arrow.from === from && arrow.to === to)
     && canTreeConnect(board, from, to);
 }
 
-export function connect(board: Board, id: string, from: string, to: string): Board {
+export function connect(board: Board, id: string, from: string, to: string, color?: BoardColor): Board {
   if (hasOwn(board.boxes, id) || hasOwn(board.arrows, id) || (board.trees && hasOwn(board.trees, id))
     || !canConnect(board, from, to)) {
     return board;
   }
 
   const arrows = copyMap(board.arrows);
-  arrows[id] = { from, to };
+  arrows[id] = color === undefined ? { from, to } : { from, to, color };
   const next = { ...board, arrows };
   validateBoard(next);
   return next;

@@ -1,7 +1,9 @@
+import type { TreeLayoutMode } from './tree-layout-mode';
 import type { Board } from './board';
 
 export const ipc = {
   start: 'boards:start',
+  setTreeLayout: 'boards:set-tree-layout',
   state: 'boards:state',
   update: 'boards:update',
   reload: 'boards:reload',
@@ -31,6 +33,7 @@ export interface DocumentState {
 
 export interface WindowState extends DocumentState {
   sequence: number;
+  layoutMode: TreeLayoutMode;
 }
 
 export interface EditorUpdate {
@@ -60,6 +63,7 @@ export interface EditorResult {
 
 export interface BoardBridge {
   start(): Promise<WindowState>;
+  setTreeLayout(mode: TreeLayoutMode): Promise<void>;
   action(action: FileAction, token: string): Promise<void | boolean>;
   update(update: EditorUpdate): void;
   acknowledgeReload(response: ReloadResponse): void;

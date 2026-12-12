@@ -2,12 +2,14 @@
 "use strict";
 module.exports = validate20;
 module.exports.default = validate20;
-const schema31 = {"$schema":"https://json-schema.org/draft/2020-12/schema","title":"Whiteboard v1","type":"object","required":["schemaVersion","boxes","arrows"],"additionalProperties":false,"properties":{"schemaVersion":{"type":"integer","const":1},"boxes":{"type":"object","propertyNames":{"$ref":"#/$defs/id"},"additionalProperties":{"$ref":"#/$defs/box"}},"arrows":{"type":"object","propertyNames":{"$ref":"#/$defs/id"},"additionalProperties":{"$ref":"#/$defs/arrow"}},"trees":{"type":"object","propertyNames":{"$ref":"#/$defs/id"},"additionalProperties":{"$ref":"#/$defs/tree"}}},"$defs":{"id":{"type":"string","pattern":"^[A-Za-z][A-Za-z0-9_-]{0,63}$"},"coordinate":{"type":"number","minimum":-1000000,"maximum":1000000},"box":{"type":"object","required":["x","y","text"],"additionalProperties":false,"properties":{"x":{"$ref":"#/$defs/coordinate"},"y":{"$ref":"#/$defs/coordinate"},"text":{"type":"string","maxLength":32768,"pattern":"\\S"},"width":{"type":"number","minimum":16,"maximum":16384},"z":{"type":"integer","minimum":0,"maximum":9007199254740991}}},"arrow":{"type":"object","required":["from","to"],"additionalProperties":false,"properties":{"from":{"$ref":"#/$defs/id"},"to":{"$ref":"#/$defs/id"}}},"tree":{"type":"object","required":["members","x","y"],"additionalProperties":false,"properties":{"members":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","$ref":"#/$defs/id"}},"x":{"$ref":"#/$defs/coordinate"},"y":{"$ref":"#/$defs/coordinate"}}}}};
+const schema31 = {"$schema":"https://json-schema.org/draft/2020-12/schema","title":"Whiteboard v1","type":"object","required":["schemaVersion","boxes","arrows"],"additionalProperties":false,"properties":{"schemaVersion":{"type":"integer","const":1},"boxes":{"type":"object","propertyNames":{"$ref":"#/$defs/id"},"additionalProperties":{"$ref":"#/$defs/box"}},"arrows":{"type":"object","propertyNames":{"$ref":"#/$defs/id"},"additionalProperties":{"$ref":"#/$defs/arrow"}},"trees":{"type":"object","propertyNames":{"$ref":"#/$defs/id"},"additionalProperties":{"$ref":"#/$defs/tree"}}},"$defs":{"id":{"type":"string","pattern":"^[A-Za-z][A-Za-z0-9_-]{0,63}$"},"coordinate":{"type":"number","minimum":-1000000,"maximum":1000000},"color":{"type":"string","enum":["black","grey","light-violet","violet","blue","light-blue","yellow","orange","green","light-green","light-red","red"]},"font":{"type":"string","enum":["draw","sans","serif","mono"]},"box":{"type":"object","required":["x","y","text"],"additionalProperties":false,"properties":{"x":{"$ref":"#/$defs/coordinate"},"y":{"$ref":"#/$defs/coordinate"},"text":{"type":"string","maxLength":32768,"pattern":"\\S"},"width":{"type":"number","minimum":16,"maximum":16384},"z":{"type":"integer","minimum":0,"maximum":9007199254740991},"color":{"$ref":"#/$defs/color"},"font":{"$ref":"#/$defs/font"}}},"arrow":{"type":"object","required":["from","to"],"additionalProperties":false,"properties":{"from":{"$ref":"#/$defs/id"},"to":{"$ref":"#/$defs/id"},"color":{"$ref":"#/$defs/color"}}},"tree":{"type":"object","required":["members","x","y"],"additionalProperties":false,"properties":{"members":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","$ref":"#/$defs/id"}},"x":{"$ref":"#/$defs/coordinate"},"y":{"$ref":"#/$defs/coordinate"}}}}};
 const schema32 = {"type":"string","pattern":"^[A-Za-z][A-Za-z0-9_-]{0,63}$"};
 const func0 = Object.prototype.hasOwnProperty;
 const pattern4 = new RegExp("^[A-Za-z][A-Za-z0-9_-]{0,63}$", "u");
-const schema33 = {"type":"object","required":["x","y","text"],"additionalProperties":false,"properties":{"x":{"$ref":"#/$defs/coordinate"},"y":{"$ref":"#/$defs/coordinate"},"text":{"type":"string","maxLength":32768,"pattern":"\\S"},"width":{"type":"number","minimum":16,"maximum":16384},"z":{"type":"integer","minimum":0,"maximum":9007199254740991}}};
+const schema33 = {"type":"object","required":["x","y","text"],"additionalProperties":false,"properties":{"x":{"$ref":"#/$defs/coordinate"},"y":{"$ref":"#/$defs/coordinate"},"text":{"type":"string","maxLength":32768,"pattern":"\\S"},"width":{"type":"number","minimum":16,"maximum":16384},"z":{"type":"integer","minimum":0,"maximum":9007199254740991},"color":{"$ref":"#/$defs/color"},"font":{"$ref":"#/$defs/font"}}};
 const schema34 = {"type":"number","minimum":-1000000,"maximum":1000000};
+const schema36 = {"type":"string","enum":["black","grey","light-violet","violet","blue","light-blue","yellow","orange","green","light-green","light-red","red"]};
+const schema37 = {"type":"string","enum":["draw","sans","serif","mono"]};
 const func71 = require("ajv/dist/runtime/ucs2length").default;
 const pattern5 = new RegExp("\\S", "u");
 
@@ -31,7 +33,7 @@ return false;
 else {
 const _errs1 = errors;
 for(const key0 of Object.keys(data)){
-if(!(((((key0 === "x") || (key0 === "y")) || (key0 === "text")) || (key0 === "width")) || (key0 === "z"))){
+if(!(((((((key0 === "x") || (key0 === "y")) || (key0 === "text")) || (key0 === "width")) || (key0 === "z")) || (key0 === "color")) || (key0 === "font"))){
 validate21.errors = [{instancePath,schemaPath:"#/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key0},message:"must NOT have additional properties"}];
 return false;
 break;
@@ -174,6 +176,42 @@ var valid0 = _errs12 === errors;
 else {
 var valid0 = true;
 }
+if(valid0){
+if(data.color !== undefined && func0.call(data, "color")){
+let data5 = data.color;
+const _errs14 = errors;
+if(typeof data5 !== "string"){
+validate21.errors = [{instancePath:instancePath+"/color",schemaPath:"#/$defs/color/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+if(!((((((((((((data5 === "black") || (data5 === "grey")) || (data5 === "light-violet")) || (data5 === "violet")) || (data5 === "blue")) || (data5 === "light-blue")) || (data5 === "yellow")) || (data5 === "orange")) || (data5 === "green")) || (data5 === "light-green")) || (data5 === "light-red")) || (data5 === "red"))){
+validate21.errors = [{instancePath:instancePath+"/color",schemaPath:"#/$defs/color/enum",keyword:"enum",params:{allowedValues: schema36.enum},message:"must be equal to one of the allowed values"}];
+return false;
+}
+var valid0 = _errs14 === errors;
+}
+else {
+var valid0 = true;
+}
+if(valid0){
+if(data.font !== undefined && func0.call(data, "font")){
+let data6 = data.font;
+const _errs17 = errors;
+if(typeof data6 !== "string"){
+validate21.errors = [{instancePath:instancePath+"/font",schemaPath:"#/$defs/font/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+if(!((((data6 === "draw") || (data6 === "sans")) || (data6 === "serif")) || (data6 === "mono"))){
+validate21.errors = [{instancePath:instancePath+"/font",schemaPath:"#/$defs/font/enum",keyword:"enum",params:{allowedValues: schema37.enum},message:"must be equal to one of the allowed values"}];
+return false;
+}
+var valid0 = _errs17 === errors;
+}
+else {
+var valid0 = true;
+}
+}
+}
 }
 }
 }
@@ -191,7 +229,7 @@ return errors === 0;
 }
 validate21.evaluated = {"props":true,"dynamicProps":false,"dynamicItems":false};
 
-const schema37 = {"type":"object","required":["from","to"],"additionalProperties":false,"properties":{"from":{"$ref":"#/$defs/id"},"to":{"$ref":"#/$defs/id"}}};
+const schema39 = {"type":"object","required":["from","to"],"additionalProperties":false,"properties":{"from":{"$ref":"#/$defs/id"},"to":{"$ref":"#/$defs/id"},"color":{"$ref":"#/$defs/color"}}};
 
 function validate23(data, {instancePath="", parentData, parentDataProperty, rootData=data, dynamicAnchors={}}={}){
 let vErrors = null;
@@ -213,7 +251,7 @@ return false;
 else {
 const _errs1 = errors;
 for(const key0 of Object.keys(data)){
-if(!((key0 === "from") || (key0 === "to"))){
+if(!(((key0 === "from") || (key0 === "to")) || (key0 === "color"))){
 validate23.errors = [{instancePath,schemaPath:"#/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key0},message:"must NOT have additional properties"}];
 return false;
 break;
@@ -263,6 +301,24 @@ var valid0 = _errs5 === errors;
 else {
 var valid0 = true;
 }
+if(valid0){
+if(data.color !== undefined && func0.call(data, "color")){
+let data2 = data.color;
+const _errs8 = errors;
+if(typeof data2 !== "string"){
+validate23.errors = [{instancePath:instancePath+"/color",schemaPath:"#/$defs/color/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+if(!((((((((((((data2 === "black") || (data2 === "grey")) || (data2 === "light-violet")) || (data2 === "violet")) || (data2 === "blue")) || (data2 === "light-blue")) || (data2 === "yellow")) || (data2 === "orange")) || (data2 === "green")) || (data2 === "light-green")) || (data2 === "light-red")) || (data2 === "red"))){
+validate23.errors = [{instancePath:instancePath+"/color",schemaPath:"#/$defs/color/enum",keyword:"enum",params:{allowedValues: schema36.enum},message:"must be equal to one of the allowed values"}];
+return false;
+}
+var valid0 = _errs8 === errors;
+}
+else {
+var valid0 = true;
+}
+}
 }
 }
 }
@@ -277,7 +333,7 @@ return errors === 0;
 }
 validate23.evaluated = {"props":true,"dynamicProps":false,"dynamicItems":false};
 
-const schema41 = {"type":"object","required":["members","x","y"],"additionalProperties":false,"properties":{"members":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","$ref":"#/$defs/id"}},"x":{"$ref":"#/$defs/coordinate"},"y":{"$ref":"#/$defs/coordinate"}}};
+const schema44 = {"type":"object","required":["members","x","y"],"additionalProperties":false,"properties":{"members":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","$ref":"#/$defs/id"}},"x":{"$ref":"#/$defs/coordinate"},"y":{"$ref":"#/$defs/coordinate"}}};
 
 function validate25(data, {instancePath="", parentData, parentDataProperty, rootData=data, dynamicAnchors={}}={}){
 let vErrors = null;

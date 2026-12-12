@@ -1,4 +1,6 @@
+import type { TreeLayoutMode } from './tree-layout-mode';
 import type { Board, Box } from './board';
+import { defaultFont, type BoardFont } from './board-style';
 import { layoutTrees } from './trees';
 import type { Rect } from './geometry';
 
@@ -10,9 +12,15 @@ function lineColumns(line: string) {
   return columns;
 }
 
+const averageCharacterWidth: Record<BoardFont, number> = { draw: 13, sans: 12, serif: 12, mono: 14.45 };
+
+export function estimatedCharacterWidth(font = defaultFont) {
+  return averageCharacterWidth[font];
+}
+
 function estimateBox(box: Box) {
   const columns = box.text.split(/\r\n?|\n/).map(lineColumns);
-  const characterWidth = 13;
+  const characterWidth = estimatedCharacterWidth(box.font);
   const lineHeight = 32.4;
   const wrapAt = box.width === undefined ? Infinity : Math.max(1, Math.floor(box.width / characterWidth));
   let width = 16;
@@ -25,10 +33,10 @@ function estimateBox(box: Box) {
 }
 
 /** Approximate text metrics for consumers without the canvas's DOM measurement. */
-export function estimateBoardLayout(board: Board) {
+export function estimateBoardLayout(board: Board, mode?: TreeLayoutMode) {
   const bounds = new Map<string, Rect>();
   for (const [id, box] of Object.entries(board.boxes)) bounds.set(id, estimateBox(box));
-  const { positions } = layoutTrees(board, bounds);
+  const { positions } = layoutTrees(board, bounds, mode);
   for (const [id, rect] of positions) bounds.set(id, rect);
   return { bounds };
 }

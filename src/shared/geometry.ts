@@ -19,7 +19,7 @@ export interface Camera extends Point {
   scale: number;
 }
 
-export function clipArrow(a: Rect, b: Rect): ArrowGeometry | null {
+export function clipArrow(a: Rect, b: Rect, minimumArm = 0): ArrowGeometry | null {
   const ax = a.x + a.w / 2;
   const ay = a.y + a.h / 2;
   const bx = b.x + b.w / 2;
@@ -38,7 +38,7 @@ export function clipArrow(a: Rect, b: Rect): ArrowGeometry | null {
   const end = { x: bx - tB * dx, y: by - tB * dy };
   const length = Math.hypot(end.x - start.x, end.y - start.y);
   if (length === 0) return null;
-  const arm = Math.min(length, Math.max(3.5, Math.min(10.5, length / 5)));
+  const arm = Math.min(length, Math.max(3.5, Math.min(10.5, length / 5), Math.min(minimumArm, length / 2)));
   const centerDistance = Math.hypot(dx, dy);
   const backX = -dx * arm / centerDistance;
   const backY = -dy * arm / centerDistance;

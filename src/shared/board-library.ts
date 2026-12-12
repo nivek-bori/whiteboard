@@ -1,9 +1,10 @@
 import type { ArrowGeometry, Rect } from './geometry';
+import type { BoardColor, BoardStyle } from './board-style';
 
 export const boardLibraryIpc = {
   list: 'board-library:list',
   preview: 'board-library:preview',
-  addFolder: 'board-library:add-folder',
+  refresh: 'board-library:refresh',
   open: 'board-library:open',
 } as const;
 
@@ -18,7 +19,7 @@ export interface BoardCatalog {
   unavailableFolders: string[];
 }
 
-export interface PreviewBox extends Rect {
+export interface PreviewBox extends Rect, BoardStyle {
   id: string;
   label: string;
   lines: string[];
@@ -27,7 +28,7 @@ export interface PreviewBox extends Rect {
 
 export interface BoardMiniature {
   boxes: PreviewBox[];
-  arrows: (ArrowGeometry & { id: string })[];
+  arrows: (ArrowGeometry & { id: string; color?: BoardColor })[];
 }
 
 export type BoardPreview =
@@ -38,7 +39,7 @@ export type BoardPreview =
 export interface BoardLibraryBridge {
   list(): Promise<BoardCatalog>;
   preview(path: string): Promise<BoardPreview>;
-  addFolder(): Promise<BoardCatalog | null>;
+  onRefresh(callback: () => void): () => void;
   open(path: string): Promise<boolean>;
 }
 

@@ -33,7 +33,7 @@ describe('board miniature', () => {
     expect(arrows).toEqual([]);
   });
 
-  it('shows grouped branches and their arrows without rank lines', () => {
+  it('shows compact branches centered over their children and draws their arrows', () => {
     const board = emptyBoard();
     board.boxes.root = { x: 0, y: 0, text: 'Root' };
     board.boxes.left = { x: 0, y: 0, text: 'A wider child' };
@@ -42,7 +42,7 @@ describe('board miniature', () => {
     board.arrows.first = { from: 'root', to: 'left' };
     board.arrows.second = { from: 'root', to: 'right' };
 
-    const miniature = makeBoardMiniature(board);
+    const miniature = makeBoardMiniature(board, 'compact');
     expect(Object.keys(miniature)).toEqual(['boxes', 'arrows']);
     const { root, left, right } = Object.fromEntries(miniature.boxes.map((box) => [box.id, box]));
     expect(root.y + root.h).toBeLessThan(left.y);

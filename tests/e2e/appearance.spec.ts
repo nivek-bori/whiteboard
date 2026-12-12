@@ -103,7 +103,7 @@ function canvasSnapshot(desk: Desktop) {
       id: box.getAttribute('data-box-id'),
       bounds: box.getBoundingClientRect().toJSON(),
     })),
-    paths: Array.from(world.querySelectorAll('[data-arrow-id]'), (arrow) => arrow.getAttribute('d')),
+    paths: Array.from(world.parentElement!.querySelectorAll('[data-arrow-id]'), (arrow) => arrow.getAttribute('d')),
     navigationStart: performance.timeOrigin,
   }));
 }

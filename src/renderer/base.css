@@ -1,3 +1,5 @@
+@import './board-styles.css';
+
 @font-face {
   font-family: 'Shantell Sans';
   src: url('./assets/ShantellSans.ttf') format('truetype');

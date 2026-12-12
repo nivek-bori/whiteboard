@@ -1,14 +1,18 @@
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initBoardLibrary } from '../../src/main/board-library';
+import { parseBoard } from '../../src/shared/board';
 import { boardLibraryIpc, searchBoardCatalog } from '../../src/shared/board-library';
+import { makeBoardMiniature } from '../../src/shared/board-library-preview';
+import type { TreeLayoutMode } from '../../src/shared/tree-layout-mode';
 
 const electron = vi.hoisted(() => ({
   handlers: new Map<string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown>(),
   showOpenDialog: vi.fn(),
+  send: vi.fn(),
 }));
 
 vi.mock('electron', () => ({
@@ -18,7 +22,7 @@ vi.mock('electron', () => ({
 
 const mainFrame = {} as IpcMainInvokeEvent;
 const otherFrame = {} as IpcMainInvokeEvent;
-const window = { isDestroyed: () => false } as BrowserWindow;
+const window = { isDestroyed: () => false, webContents: { send: electron.send } } as unknown as BrowserWindow;
 const blank = '{"schemaVersion":1,"boxes":{},"arrows":{}}';
 const diagram = (text: string) => JSON.stringify({
   schemaVersion: 1,
@@ -30,13 +34,15 @@ describe('board library', () => {
   let root: string;
   let userData: string;
   const open = vi.fn<(path: string) => Promise<boolean>>();
-  const init = () => initBoardLibrary({ userData, open, trusted: (event) => event === mainFrame, window: () => window });
+  const init = (layoutMode?: () => TreeLayoutMode) =>
+    initBoardLibrary({ userData, open, trusted: (event) => event === mainFrame, window: () => window, layoutMode });
   const invoke = <T,>(command: keyof typeof boardLibraryIpc, event = mainFrame, ...args: unknown[]) =>
     Promise.resolve(electron.handlers.get(boardLibraryIpc[command])!(event, ...args)) as Promise<T>;
   const list = () => invoke<Awaited<ReturnType<Window['boardLibrary']['list']>>>('list');
-  const choose = (folder: string) => {
+  const choose = async (library: ReturnType<typeof initBoardLibrary>, folder: string) => {
     electron.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [folder] });
-    return invoke<Awaited<ReturnType<Window['boardLibrary']['addFolder']>>>('addFolder');
+    await library.addFolder();
+    return list();
   };
 
   beforeEach(async () => {
@@ -44,6 +50,7 @@ describe('board library', () => {
     userData = join(root, 'profile');
     electron.handlers.clear();
     electron.showOpenDialog.mockReset();
+    electron.send.mockClear();
     open.mockReset().mockResolvedValue(true);
   });
 
@@ -91,18 +98,19 @@ describe('board library', () => {
       writeFile(hidden, blank), writeFile(join(first, 'Ignore.txt'), blank),
     ]);
     await symlink(hidden, join(first, 'Link.whiteboard'));
-    init();
+    const library = init();
 
     expect(await list()).toEqual({ entries: [], unavailableFolders: [] });
-    expect((await choose(first))?.entries.map(({ path }) => path)).toEqual([firstCopy, later]);
+    expect((await choose(library, first)).entries.map(({ path }) => path)).toEqual([firstCopy, later]);
     expect(electron.showOpenDialog).toHaveBeenCalledWith(window, {
       title: 'Add Whiteboard Folder',
       properties: ['openDirectory'],
     });
-    const added = await choose(second);
-    expect(added?.entries.map(({ path }) => path)).toEqual([firstCopy, secondCopy, later]);
-    expect(searchBoardCatalog(added?.entries ?? [], 'bOaRD 2').map(({ folder }) => folder)).toEqual([first, second]);
-    expect(searchBoardCatalog(added?.entries ?? [], 'second')).toEqual([]);
+    expect(electron.send).toHaveBeenLastCalledWith(boardLibraryIpc.refresh);
+    const added = await choose(library, second);
+    expect(added.entries.map(({ path }) => path)).toEqual([firstCopy, secondCopy, later]);
+    expect(searchBoardCatalog(added.entries, 'bOaRD 2').map(({ folder }) => folder)).toEqual([first, second]);
+    expect(searchBoardCatalog(added.entries, 'second')).toEqual([]);
     expect(await invoke('open', mainFrame, hidden)).toBe(false);
     expect(await invoke('open', mainFrame, secondCopy)).toBe(true);
     expect(open).toHaveBeenCalledExactlyOnceWith(secondCopy);
@@ -118,9 +126,10 @@ describe('board library', () => {
   });
 
   it('leaves the catalog unchanged when the chooser is canceled', async () => {
-    init();
+    const library = init();
     electron.showOpenDialog.mockResolvedValue({ canceled: true, filePaths: [] });
-    expect(await invoke('addFolder')).toBeNull();
+    await library.addFolder();
+    expect(electron.send).not.toHaveBeenCalled();
     expect((await list()).entries).toEqual([]);
   });
 
@@ -132,7 +141,6 @@ describe('board library', () => {
     await list();
 
     expect(await invoke('list', otherFrame)).toEqual({ entries: [], unavailableFolders: [] });
-    expect(await invoke('addFolder', otherFrame)).toBeNull();
     expect(await invoke('preview', otherFrame, path)).toEqual({ kind: 'unavailable' });
     expect(await invoke('preview', mainFrame, unknown)).toEqual({ kind: 'unavailable' });
     expect(await invoke('open', otherFrame, path)).toBe(false);
@@ -155,7 +163,7 @@ describe('board library', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
-  it('reads fresh validated previews, draws their edges and tolerates invalid or missing files', async () => {
+  it('reads fresh validated previews, retains malformed files and prunes deleted files', async () => {
     const path = join(root, 'Graph.whiteboard');
     await writeFile(path, diagram('First'));
     init().remember(path);
@@ -175,11 +183,56 @@ describe('board library', () => {
 
     await writeFile(path, '{"schemaVersion":1,"boxes":{},"boxes":{},"arrows":{}}');
     expect(await invoke('preview', mainFrame, path)).toEqual({ kind: 'unavailable' });
+    expect((await list()).entries.map((entry) => entry.path)).toEqual([path]);
+    expect(electron.send).not.toHaveBeenCalled();
     await rm(path);
     expect(await invoke('preview', mainFrame, path)).toEqual({ kind: 'unavailable' });
+    expect(electron.send).toHaveBeenCalledExactlyOnceWith(boardLibraryIpc.refresh);
     expect(await invoke('open', mainFrame, path)).toBe(false);
     expect(open).not.toHaveBeenCalled();
+    expect((await list()).entries).toEqual([]);
+    expect(JSON.parse(await readFile(join(userData, 'board-library.json'), 'utf8')).recent).toEqual([]);
+  });
+
+  it('prunes missing recents on listing and a board replaced by a directory on open', async () => {
+    const missing = join(root, 'Missing.whiteboard');
+    const replaced = join(root, 'Replaced.whiteboard');
+    await Promise.all([writeFile(missing, blank), writeFile(replaced, blank)]);
+    const library = init();
+    library.remember(missing);
+    library.remember(replaced);
+    expect((await list()).entries).toHaveLength(2);
+
+    await rm(missing);
+    expect((await list()).entries.map((entry) => entry.path)).toEqual([replaced]);
+    await rm(replaced);
+    await mkdir(replaced);
+    expect(await invoke('open', mainFrame, replaced)).toBe(false);
+    expect(open).not.toHaveBeenCalled();
+    expect(electron.send).toHaveBeenCalledExactlyOnceWith(boardLibraryIpc.refresh);
+    expect((await list()).entries).toEqual([]);
+    expect(JSON.parse(await readFile(join(userData, 'board-library.json'), 'utf8')).recent).toEqual([]);
+  });
+
+  it.skipIf(process.getuid?.() === 0 || process.platform === 'win32')('retains recents when filesystem access is denied', async () => {
+    const folder = join(root, 'Restricted');
+    const path = join(folder, 'Board.whiteboard');
+    await mkdir(folder);
+    await writeFile(path, blank);
+    init().remember(path);
+    await list();
+
+    await chmod(folder, 0o000);
+    try {
+      expect((await list()).entries.map((entry) => entry.path)).toEqual([path]);
+      expect(await invoke('preview', mainFrame, path)).toEqual({ kind: 'unavailable' });
+      expect(await invoke('open', mainFrame, path)).toBe(false);
+      expect(electron.send).not.toHaveBeenCalled();
+    } finally {
+      await chmod(folder, 0o700);
+    }
     expect((await list()).entries.map((entry) => entry.path)).toEqual([path]);
+    expect(await invoke('preview', mainFrame, path)).toMatchObject({ kind: 'ready' });
   });
 
   it('limits preview size and delegates opening a large board to the document guard', async () => {
@@ -193,6 +246,25 @@ describe('board library', () => {
     expect(await invoke('open', mainFrame, path)).toBe(false);
     expect(await invoke('open', mainFrame, path)).toBe(true);
     expect(open.mock.calls).toEqual([[path], [path]]);
+  });
+
+  it('uses the current layout preference for each board preview', async () => {
+    const path = join(root, 'Tree.whiteboard');
+    const board = parseBoard(diagram('Root'));
+    board.boxes.extra = { x: 240, y: 100, text: 'A considerably wider child' };
+    board.arrows.second = { from: 'start', to: 'extra' };
+    board.trees = { branch: { x: 0, y: 0, members: ['start', 'end', 'extra'] } };
+    await writeFile(path, JSON.stringify(board));
+    let mode: TreeLayoutMode = 'compact';
+    init(() => mode).remember(path);
+    await list();
+
+    const compact = makeBoardMiniature(board, 'compact');
+    const short = makeBoardMiniature(board, 'short');
+    expect(short).not.toEqual(compact);
+    expect(await invoke('preview', mainFrame, path)).toEqual({ kind: 'ready', miniature: compact });
+    mode = 'short';
+    expect(await invoke('preview', mainFrame, path)).toEqual({ kind: 'ready', miniature: short });
   });
 
   it('recovers from a malformed local profile', async () => {

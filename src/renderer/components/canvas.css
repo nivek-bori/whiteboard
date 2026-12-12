@@ -29,20 +29,12 @@
   pointer-events: none;
 }
 
-.wb-world-svg {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 1px;
-  height: 1px;
-  overflow: visible;
-}
-
 /* Skip-level edges can pass through unrelated rows. Keep the labels legible. */
 .wb-label.wb-tree-member { background-color: var(--wb-canvas); }
 .wb-viewport[data-has-trees] .wb-screen-svg { z-index: 1; }
 .wb-viewport[data-has-trees] .wb-resize-handle { z-index: 1; }
 
+.wb-arrow-layer,
 .wb-screen-svg {
   position: absolute;
   inset: 0;
@@ -52,7 +44,7 @@
 }
 
 .wb-connector {
-  stroke: var(--wb-ink);
+  stroke: var(--wb-object-color, var(--wb-ink));
   stroke-linejoin: round;
   stroke-linecap: round;
   fill: none;
@@ -63,6 +55,10 @@
 }
 
 .wb-connector[data-selected="true"] {
+  stroke: var(--wb-object-color, var(--wb-selection));
+}
+
+.wb-connector-selection {
   stroke: var(--wb-selection);
 }
 
@@ -95,12 +91,12 @@
   padding: 0;
   margin: 0;
   background: transparent;
-  color: var(--wb-ink);
-  font-family: 'Shantell Sans', sans-serif;
+  color: var(--wb-object-color, var(--wb-ink));
+  font-family: var(--wb-object-font, 'Shantell Sans', sans-serif);
   font-size: 24px;
   font-style: normal;
   font-weight: 400;
-  font-variation-settings: 'INFM' 100, 'BNCE' 0, 'SPAC' 0;
+  font-variation-settings: var(--wb-object-font-variations, 'INFM' 100, 'BNCE' 0, 'SPAC' 0);
   line-height: 1.35;
   letter-spacing: normal;
   text-align: left;

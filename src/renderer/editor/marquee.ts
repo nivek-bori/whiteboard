@@ -1,5 +1,5 @@
 import { distanceToSegment, type Point, type Rect } from '../../shared/geometry';
-import { ARROW_STROKE_WIDTH, type VisibleArrow } from './viewport';
+import { arrowStrokeWidth, type VisibleArrow } from './viewport';
 import type { PositionedBox } from './layout';
 
 export function rectBetween(start: Point, end: Point): Rect {
@@ -20,8 +20,7 @@ function distanceToRect(point: Point, rect: Rect): number {
   );
 }
 
-function strokeOverlaps(start: Point, end: Point, rect: Rect): boolean {
-  const radius = ARROW_STROKE_WIDTH / 2;
+function strokeOverlaps(start: Point, end: Point, rect: Rect, radius: number): boolean {
   const bounds = rectBetween(start, end);
   const padded = {
     x: bounds.x - radius, y: bounds.y - radius, w: bounds.w + 2 * radius, h: bounds.h + 2 * radius,
@@ -50,13 +49,15 @@ export function marqueeSelection(
   boxes: readonly Pick<PositionedBox, 'id' | 'rect'>[],
   arrows: readonly VisibleArrow[],
   baseline: readonly string[],
+  scale = 1,
 ): string[] {
+  const radius = arrowStrokeWidth(scale) / 2;
   const ids = new Set(baseline);
   for (const box of boxes) {
     if (overlaps(rect, box.rect)) ids.add(box.id);
   }
   for (const { id, geometry: { start, end, left, right } } of arrows) {
-    if (strokeOverlaps(start, end, rect) || strokeOverlaps(left, end, rect) || strokeOverlaps(end, right, rect)) {
+    if (strokeOverlaps(start, end, rect, radius) || strokeOverlaps(left, end, rect, radius) || strokeOverlaps(end, right, rect, radius)) {
       ids.add(id);
     }
   }

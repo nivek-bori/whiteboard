@@ -215,9 +215,9 @@ export function pasteFragment(board: Board, fragment: Board, at: Point): PasteRe
     z = Math.min(Number.MAX_SAFE_INTEGER, z + 1);
     boxes[id] = { ...box, x: clampCoordinate(box.x + dx), y: clampCoordinate(box.y + dy), z };
   }
-  for (const { from, to } of Object.values(fragment.arrows)) {
+  for (const arrow of Object.values(fragment.arrows)) {
     const id = allocateId('a_', used);
-    arrows[id] = { from: boxIds.get(from)!, to: boxIds.get(to)! };
+    arrows[id] = { ...arrow, from: boxIds.get(arrow.from)!, to: boxIds.get(arrow.to)! };
     ids.push(id);
   }
   if (fragmentTrees.length) {

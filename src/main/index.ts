@@ -4,6 +4,8 @@ import { stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileActions, ipc } from '../shared/ipc';
 import type { EditorCommand, EditorRequest, EditorResult, EditorUpdate, FileAction, ReloadResponse, WindowState } from '../shared/ipc';
+import { readLayoutMode, saveLayoutMode } from './layout-preference';
+import { defaultTreeLayoutMode, type TreeLayoutMode } from '../shared/tree-layout-mode';
 import { readAppearance, writeAppearance } from './appearance';
 import type { Appearance } from './appearance';
 import { initWorkspaceShell, workspaceWindowOptions } from './workspace-shell';
@@ -19,6 +21,7 @@ let window: BrowserWindow | null = null;
 let document: BoardFile | null = null;
 let rendererReady = false;
 let sequence = 0;
+let layoutMode: TreeLayoutMode = defaultTreeLayoutMode;
 let nextRequest = 0;
 let actionQueue = Promise.resolve();
 let closingWindow = false;
@@ -39,7 +42,7 @@ const profile = app.commandLine.getSwitchValue('user-data-dir');
 if (profile) app.setPath('userData', resolve(profile));
 
 function state(source: BoardFile): WindowState {
-  return { ...source.snapshot(), sequence };
+  return { ...source.snapshot(), sequence, layoutMode };
 }
 
 function publish(source: BoardFile) {
@@ -351,6 +354,7 @@ function installMenu() {
         workspaceShell.newItem(menuAction('new')),
         { label: 'Open…', accelerator: 'CommandOrControl+O', click: menuAction('open') },
         workspaceShell.switcherItem(),
+        { label: 'Add Folder…', click: () => { void enqueue(() => library.addFolder()); } },
         { type: 'separator' },
         { label: 'Save', accelerator: 'CommandOrControl+S', click: menuAction('save') },
         { label: 'Save As…', accelerator: 'CommandOrControl+Shift+S', click: menuAction('save-as') },
@@ -440,6 +444,12 @@ function createWindow() {
   void target.loadURL(MAIN_WINDOW_WEBPACK_ENTRY);
 }
 
+ipcMain.handle(ipc.setTreeLayout, (event, mode: unknown) => {
+  if (!trusted(event)) throw new Error('Whiteboard renderer unavailable.');
+  if (mode === layoutMode) return;
+  layoutMode = saveLayoutMode(app.getPath('userData'), mode);
+  if (document) publish(document);
+});
 ipcMain.handle(ipc.start, (event) => {
   if (!trusted(event) || !document) throw new Error('Whiteboard renderer unavailable.');
   rendererReady = true;
@@ -486,7 +496,8 @@ app.on('open-file', (event, path) => {
   drainOpenEvents();
 });
 app.whenReady().then(() => {
-  const host = { userData: app.getPath('userData'), window: () => window, trusted };
+  layoutMode = readLayoutMode(app.getPath('userData'));
+  const host = { layoutMode: () => layoutMode, userData: app.getPath('userData'), window: () => window, trusted };
   initBoardClipboard({ trusted });
   workspaceShell = initWorkspaceShell({ ...host, refreshMenu: installMenu });
   library = initBoardLibrary({ ...host, open: async path => (await enqueue(() => openPath(path))) === true });

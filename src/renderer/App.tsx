@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { defaultTreeLayoutMode } from '../shared/tree-layout-mode';
 import type { Board } from '../shared/board';
 import type { EditorUpdate, FileAction, WindowState } from '../shared/ipc';
 import { Canvas, type CanvasHandle } from './components/Canvas';
@@ -26,6 +27,7 @@ export default function App() {
   const actionRunning = useRef(false);
   const [screen, setScreen] = useState<'board' | 'switcher' | 'settings'>('board');
   const [chatOpen, setChatOpen] = useState(false);
+  const layoutMode = state?.layoutMode ?? defaultTreeLayoutMode;
   const overlayOpen = screen !== 'board';
   const connection = useCodexConnection(state?.token, (chatOpen && screen === 'board') || screen === 'settings');
   const focusCanvas = useCallback(() => requestAnimationFrame(() => canvas.current?.focus()), []);
@@ -186,7 +188,7 @@ export default function App() {
       </div>
       <div className="workspace-content" inert={overlayOpen}>
         <div className="workspace-board">
-          <Canvas ref={canvas} onCommit={onCommit} onActivity={onActivity} />
+          <Canvas layoutMode={layoutMode} ref={canvas} onCommit={onCommit} onActivity={onActivity} />
           <FileStatus state={state} blocked={pointerActive || inAction || Boolean(state?.saving)}
             requestError={requestError} onAction={action} />
         </div>
@@ -199,12 +201,12 @@ export default function App() {
       </div>
       {screen === 'switcher' && (
         <div className="workspace-switcher-host" data-workspace-controls>
-          <BoardSwitcher onDismiss={dismissOverlay} onNew={() => action('new')} onOpenFile={() => action('open')} />
+          <BoardSwitcher onDismiss={dismissOverlay} />
         </div>
       )}
       {screen === 'settings' && (
         <div className="workspace-switcher-host" data-workspace-controls>
-          <WorkspaceSettings onDismiss={dismissOverlay} connection={connection} />
+          <WorkspaceSettings layoutMode={layoutMode} onDismiss={dismissOverlay} connection={connection} />
         </div>
       )}
     </main>

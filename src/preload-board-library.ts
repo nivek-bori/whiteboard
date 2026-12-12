@@ -10,7 +10,11 @@ declare global {
 const bridge: BoardLibraryBridge = {
   list: () => ipcRenderer.invoke(boardLibraryIpc.list),
   preview: (path) => ipcRenderer.invoke(boardLibraryIpc.preview, path),
-  addFolder: () => ipcRenderer.invoke(boardLibraryIpc.addFolder),
+  onRefresh: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on(boardLibraryIpc.refresh, listener);
+    return () => { ipcRenderer.removeListener(boardLibraryIpc.refresh, listener); };
+  },
   open: (path) => ipcRenderer.invoke(boardLibraryIpc.open, path),
 };
 

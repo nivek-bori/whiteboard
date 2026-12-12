@@ -6,7 +6,14 @@ import {
 } from '../../shared/workspace-shell';
 import type { CodexConnectionControls } from './useCodexConnection';
 import { useWorkspaceShortcuts } from './WorkspaceShell';
+import type { TreeLayoutMode } from '../../shared/tree-layout-mode';
 import './WorkspaceSettings.css';
+
+const layouts: { mode: TreeLayoutMode; label: string; detail: string }[] = [
+  { mode: 'compact', label: 'Compact branches', detail: 'Nest neighbouring branches into open space.' },
+  { mode: 'short', label: 'Short connections', detail: 'Bring connected nodes closer together.' },
+  { mode: 'crossings', label: 'Fewer crossings', detail: 'Untangle paths to shared descendants.' },
+];
 
 const isMac = navigator.platform.startsWith('Mac');
 const fixedShortcuts = [
@@ -22,6 +29,7 @@ const fixedShortcuts = [
 const modifierKeys = ['Meta', 'Control', 'Alt', 'Shift', 'AltGraph', 'CapsLock'];
 
 interface WorkspaceSettingsProps {
+  layoutMode: TreeLayoutMode;
   onDismiss(): void;
   connection: CodexConnectionControls;
 }
@@ -31,7 +39,7 @@ interface Capture {
   phase: 'starting' | 'ready';
 }
 
-export function WorkspaceSettings({ onDismiss, connection }: WorkspaceSettingsProps) {
+export function WorkspaceSettings({ onDismiss, connection, layoutMode }: WorkspaceSettingsProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const done = useRef<HTMLButtonElement>(null);
   const capture = useRef<Capture | null>(null);
@@ -43,6 +51,21 @@ export function WorkspaceSettings({ onDismiss, connection }: WorkspaceSettingsPr
   const statusId = useId();
   const shortcutsTitle = useId();
   const connectionTitle = useId();
+  const [pendingMode, setPendingMode] = useState<TreeLayoutMode | null>(null);
+  const [layoutError, setLayoutError] = useState(false);
+
+  async function changeLayout(mode: TreeLayoutMode) {
+    if (pendingMode || mode === layoutMode) return;
+    setLayoutError(false);
+    setPendingMode(mode);
+    try {
+      await window.boards.setTreeLayout(mode);
+    } catch {
+      setLayoutError(true);
+    } finally {
+      setPendingMode(null);
+    }
+  }
 
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -202,21 +225,34 @@ export function WorkspaceSettings({ onDismiss, connection }: WorkspaceSettingsPr
               </dl>
             </details>
           </section>
-          <section aria-labelledby={connectionTitle}>
-            <h2 id={connectionTitle}>Codex connection</h2>
-            <div className="wb-settings-connection">
-              <p className="wb-settings-connection-status" data-ready={ready && !checking} role="status">
-                {connectionStatus}
-              </p>
-              <div className="wb-settings-connection-actions">
-                <button type="button" disabled={!available || checking || sending}
-                  onClick={() => void check()}>{checkLabel}</button>
-                <button type="button" disabled={!available || checking || sending}
-                  onClick={() => void check('chooseBinary')}>Choose Codex…</button>
+          <div className="wb-settings-preferences">
+            <fieldset className="wb-layout-options" aria-busy={pendingMode !== null}>
+              <legend>Tree layout</legend>
+              {layouts.map(({ mode, label, detail }) => (
+                <label key={mode}>
+                  <input type="radio" name="tree-layout" value={mode} aria-label={label}
+                    checked={(pendingMode ?? layoutMode) === mode} onChange={() => void changeLayout(mode)} />
+                  <span><strong>{label}</strong><small>{detail}</small></span>
+                </label>
+              ))}
+              {layoutError && <p role="alert">Couldn’t save the tree layout. Try again.</p>}
+            </fieldset>
+            <section aria-labelledby={connectionTitle}>
+              <h2 id={connectionTitle}>Codex connection</h2>
+              <div className="wb-settings-connection">
+                <p className="wb-settings-connection-status" data-ready={ready && !checking} role="status">
+                  {connectionStatus}
+                </p>
+                <div className="wb-settings-connection-actions">
+                  <button type="button" disabled={!available || checking || sending}
+                    onClick={() => void check()}>{checkLabel}</button>
+                  <button type="button" disabled={!available || checking || sending}
+                    onClick={() => void check('chooseBinary')}>Choose Codex…</button>
+                </div>
+                {sending && <p className="wb-settings-waiting">Wait for the current reply or stop it in the sidebar.</p>}
               </div>
-              {sending && <p className="wb-settings-waiting">Wait for the current reply or stop it in the sidebar.</p>}
-            </div>
-          </section>
+            </section>
+          </div>
         </div>
       </div>
     </dialog>

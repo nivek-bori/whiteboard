@@ -1,6 +1,8 @@
+import type { TreeLayoutMode } from '../shared/tree-layout-mode';
 import Ajv from 'ajv';
 import { parseTree, type Node, type ParseError } from 'jsonc-parser';
 import { hasOwn, serializeBoard, validateBoard, type Board } from '../shared/board';
+import type { BoardColor } from '../shared/board-style';
 import { canTreeConnect, groupNodes, ungroupNodes } from '../shared/trees';
 import { estimateBoardLayout } from '../shared/estimated-bounds';
 import { addBox, canConnect, connect, removeEntity, updateBox } from '../shared/commands';
@@ -117,7 +119,7 @@ function requireUnusedId(board: Board, id: string) {
   }
 }
 
-function addArrow(board: Board, id: string, from: string, to: string): Board {
+function addArrow(board: Board, id: string, from: string, to: string, color?: BoardColor): Board {
   if (!entityIdPattern.test(from) || !entityIdPattern.test(to)) {
     throw new Error('Arrow endpoints must be valid box IDs.');
   }
@@ -126,10 +128,10 @@ function addArrow(board: Board, id: string, from: string, to: string): Board {
   if (from === to) throw new Error('An arrow cannot connect a box to itself.');
   if (!canTreeConnect(board, from, to)) throw new Error('This arrow would make the tree hierarchy invalid.');
   if (!canConnect(board, from, to)) throw new Error('An arrow already connects these boxes in this direction.');
-  return connect(board, id, from, to);
+  return connect(board, id, from, to, color);
 }
 
-function applyOperation(board: Board, edit: Operation): Board {
+function applyOperation(board: Board, edit: Operation, mode?: TreeLayoutMode): Board {
   const { id } = edit;
   if (!entityIdPattern.test(id)) throw new Error('The operation uses an invalid ID.');
 
@@ -138,10 +140,10 @@ function applyOperation(board: Board, edit: Operation): Board {
       requireUnusedId(board, id);
       if (!edit.members.length) throw new Error('A tree requires at least one member.');
       for (const member of edit.members) requireBox(board, member);
-      return groupNodes(board, edit.members, id, estimateBoardLayout(board).bounds);
+      return groupNodes(board, edit.members, id, estimateBoardLayout(board, mode).bounds);
     case 'ungroup-node':
       requireBox(board, id);
-      return ungroupNodes(board, [id], estimateBoardLayout(board).bounds);
+      return ungroupNodes(board, [id], estimateBoardLayout(board, mode).bounds);
     case 'add-box':
       requireUnusedId(board, id);
       return addBox(board, id, {
@@ -167,7 +169,7 @@ function applyOperation(board: Board, edit: Operation): Board {
       requireArrow(board, id);
       const arrow = board.arrows[id];
       if (arrow.from === edit.from && arrow.to === edit.to) return board;
-      return addArrow(removeEntity(board, id), id, edit.from, edit.to);
+      return addArrow(removeEntity(board, id), id, edit.from, edit.to, arrow.color);
     }
     case 'remove-arrow':
       requireArrow(board, id);
@@ -175,7 +177,7 @@ function applyOperation(board: Board, edit: Operation): Board {
   }
 }
 
-export function applyCodexProposal(board: Board, question: string, proposal: CodexProposal): Board {
+export function applyCodexProposal(board: Board, question: string, proposal: CodexProposal, mode?: TreeLayoutMode): Board {
   if (proposal.operations.length === 0) return board;
   if (!proposal.editRequest?.trim() || !question.includes(proposal.editRequest)) {
     throw new Error('Codex proposed board changes without identifying an edit request in your latest message.');
@@ -184,7 +186,7 @@ export function applyCodexProposal(board: Board, question: string, proposal: Cod
   let updated = board;
   for (const [index, edit] of proposal.operations.entries()) {
     try {
-      updated = applyOperation(updated, edit);
+      updated = applyOperation(updated, edit, mode);
     } catch (error) {
       const detail = error instanceof Error ? error.message : 'Invalid operation.';
       throw new Error(`Codex board operation ${index + 1} (${edit.kind}) is invalid. ${detail}`);

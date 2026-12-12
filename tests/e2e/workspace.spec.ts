@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { configureFixtureCodex, openSettings, nativeKey as shortcut } from './settings-helpers';
 import { test, expect, disk, templateFile, type Desktop } from './desktop';
@@ -53,17 +53,30 @@ test('switcher searches filenames, previews distinct boards and supports guarded
   const dialog=page.getByRole('dialog',{name:'Switch Whiteboard'});
   const search=dialog.getByRole('searchbox',{name:'Search whiteboards'});
   await expect(search).toBeFocused();
+  await expect(search).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+  await expect(search).toHaveCSS('outline-style','none');
+  await expect(dialog.locator('.wb-library-search')).toHaveCSS('border-bottom-width','1px');
   const research=dialog.getByRole('button',{name:'research.whiteboard',exact:true});
   const diagram=dialog.getByRole('button',{name:'diagram.whiteboard',exact:true});
   await expect(research).toBeVisible(); await expect(diagram).toBeVisible();
   await expect(research.locator('svg')).toBeVisible();
+  await expect(dialog.getByRole('button')).toHaveCount(2);
   await mkdir(info.outputDir,{recursive:true}); await page.screenshot({path:info.outputPath('workspace-switcher.png')});
-  await search.fill('RESEAR'); await expect(diagram).toHaveCount(0); await expect(research).toBeVisible();
+  await research.focus();
+  await expect(research).toBeFocused();
+  await page.keyboard.press('Shift+R');
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('R');
+  await page.keyboard.type('ESEAC');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.type('R');
+  await expect(search).toHaveValue('RESEAR');
+  await expect(diagram).toHaveCount(0); await expect(research).toBeVisible();
   await search.press('Enter'); await expect(dialog).toHaveCount(0);
   await expect(desk.box('What changed?')).toHaveCount(1);
   await switcherMenu(desk); await search.fill('nothing here'); await expect(research).toHaveCount(0);
   await search.press('Escape'); await expect(dialog).toHaveCount(0); await expect(desk.boxes).toHaveCount(2);
-  await switcherMenu(desk); await dialog.getByRole('button',{name:'New',exact:true}).click();
+  await switcherMenu(desk); await desk.menu('New');
   await expect(desk.boxes).toHaveCount(0); await expect(dialog).toHaveCount(0);
   await desk.create('Unfiled draft',210,200);
   await desk.app.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:2,checkboxChecked:false});});
@@ -86,13 +99,68 @@ test('folder opt-in discovers unopened boards and keyboard search opens the righ
   const cards=popup.getByRole('button',{name:'notes.whiteboard',exact:true});
   await expect(cards).toHaveCount(1);
   await desk.app.evaluate(({dialog},target)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[target]});},folder);
-  await popup.getByRole('button',{name:/Add Folder/i}).click();
+  await desk.menu('Add Folder');
   await expect(cards).toHaveCount(2);
   const paths=await cards.evaluateAll(els=>els.map(el=>el.getAttribute('title')));
   expect(new Set(paths).size).toBe(2);
   const search=popup.getByRole('searchbox');
   await search.fill('NOTES'); await search.press('ArrowDown'); await page.keyboard.press('Enter');
   await expect(popup).toHaveCount(0); await expect(desk.box('A separate board')).toBeVisible();
+});
+
+test('typing from the empty switcher uses search and Escape dismisses it',async({desk})=>{
+  const {page}=desk;
+  await switcherMenu(desk);
+  const popup=page.getByRole('dialog',{name:'Switch Whiteboard'});
+  const search=popup.getByRole('searchbox');
+  await expect(search).toBeFocused();
+  await popup.getByText('No whiteboards yet.').click();
+  await expect(search).not.toBeFocused();
+  await page.keyboard.press('q');
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('q');
+  await expect(popup.getByText('No whiteboards match your search.')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(popup).toHaveCount(0);
+  await expect(page.getByTestId('canvas')).toBeFocused();
+});
+
+test('the switcher scrolls through more cards and removes confirmed stale files',async({desk})=>{
+  const {page}=desk;
+  const folder=path.join(desk.dir,'many');
+  const names=Array.from({length:52},(_,index)=>`Board ${index+1}.whiteboard`);
+  await mkdir(folder);
+  await Promise.all(names.map(name=>copyFile(templateFile,path.join(folder,name))));
+  await desk.app.evaluate(({BrowserWindow,dialog},target)=>{
+    BrowserWindow.getAllWindows()[0].setSize(580,400);
+    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[target]});
+  },folder);
+  await desk.menu('Add Folder');
+  await switcherMenu(desk);
+  const popup=page.getByRole('dialog',{name:'Switch Whiteboard'});
+  const search=popup.getByRole('searchbox');
+  const cards=popup.getByRole('button');
+  await expect(cards).toHaveCount(48);
+  await popup.locator('.wb-library-scroll').evaluate(element=>{element.scrollTop=element.scrollHeight;});
+  await expect(cards).toHaveCount(52);
+  const stale=popup.getByRole('button',{name:names[50],exact:true});
+  await stale.scrollIntoViewIfNeeded();
+  await expect(stale.locator('svg')).toBeVisible();
+  await rm(path.join(folder,names[50]));
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(stale).toHaveCount(0);
+
+  const removed=path.join(folder,names[51]);
+  const last=popup.getByRole('button',{name:names[51],exact:true});
+  await last.scrollIntoViewIfNeeded();
+  await expect(last.locator('svg')).toBeVisible();
+  await rm(removed);
+  await last.press('Enter');
+  await expect(last).toHaveCount(0);
+  await expect(search).toBeFocused();
+  await search.fill('board 49');
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toHaveAccessibleName('Board 49.whiteboard');
 });
 
 test('right sidebar uses Codex, keeps turns when toggled, stops replies, and records new shortcuts', async({desk},info)=>{

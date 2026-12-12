@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { screenToWorld, worldToScreen } from '../../src/shared/geometry';
 import { marqueeSelection, rectBetween } from '../../src/renderer/editor/marquee';
-import { ARROW_STROKE_WIDTH } from '../../src/renderer/editor/viewport';
+import { arrowStrokeWidth } from '../../src/renderer/editor/viewport';
 
 const boxes = [
   { id: 'partial', rect: { x: 4, y: 4, w: 8, h: 8 } },
@@ -47,7 +47,7 @@ describe('marquee geometry', () => {
         left: { x: 25, y: -3 }, right: { x: 25, y: 3 },
       },
     };
-    const radius = ARROW_STROKE_WIDTH / 2;
+    const radius = arrowStrokeWidth(1) / 2;
     const selected = (x: number, y: number, h = 0) =>
       marqueeSelection({ x, y, w: 0, h }, [], [horizontal], []);
     expect(selected(10, radius, 8)).toEqual(['horizontal']);

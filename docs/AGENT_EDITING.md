@@ -82,6 +82,7 @@ Check that the result has three boxes and two edges. `supports` still points fro
 - **IDs** Match `^[A-Za-z][A-Za-z0-9_-]{0,63}$`. Compare exact, case-sensitive strings.
 - **Text and position** Preserve spaces and newlines. Text needs a non-whitespace character and can contain up to 32,768 Unicode code points. The box’s top-left `x` and `y` must be finite numbers from −1,000,000 through 1,000,000.
 - **Layout** Optional `width` spans 16–16,384 world units. Optional `z` is a safe integer from 0 to 9,007,199,254,740,991 and defaults to 0. The app paints ascending by `z`, then ASCII ID.
+- **Appearance** Boxes and arrows accept an optional `color`: `black`, `grey`, `light-violet`, `violet`, `blue`, `light-blue`, `yellow`, `orange`, `green`, `light-green`, `light-red`, or `red`. Boxes also accept `font`: `draw`, `sans`, `serif`, or `mono`. Omitted styles use the default ink and Draw font. The active tree layout is a local application preference.
 - **Edge validity** Both ends must exist and differ. An ordered pair can appear once. The opposite direction is a separate ordered pair.
 - **Validation** Exit 0 means the CLI accepted the file. Exit 1 reports a location and what to correct. Fix the temporary file before replacing the original.
 
@@ -95,7 +96,7 @@ Check that the result has three boxes and two edges. `supports` still points fro
 
 A tree in `trees` records an ordered list of drawable IDs, its world-space center `x`, and the top of its first row `y`. A drawable may belong to one tree. Arrows are separate records. Internal arrows point from parent to child and must form an acyclic graph. Cross-tree and standalone arrows keep their ordinary bindings.
 
-- Add or remove an internal arrow in the document to reflow its tree on the open canvas. A node occupies the row below its deepest parent. Each family reserves the width its descendants need. Parents center over their branches; a shared child uses one deepest parent for horizontal placement and keeps every incoming arrow.
+- Add or remove an internal arrow in the document to reflow its tree on the open canvas. A node occupies the row below its deepest parent. Visual placement depends on the selected layout. Different levels in adjacent branches may share vertical space. Shared children keep every incoming arrow.
 - Move a whole tree in a raw JSON edit by changing its anchor. Members' stored x/y coordinates are useful fallback positions; the editor derives exact positions from this anchor, arrows and measured extents. A UI edit materializes current positions in the next committed snapshot.
-- To detach a node in a raw edit, remove its ID from the membership list and preserve its last displayed position. Remove an empty group. Never place an arrow ID in the member list. Older 1.3 and earlier editors can open ordinary files without a trees section; use 1.4 or newer for grouped boards.
+- To detach a node in a raw edit, remove its ID from the membership list and preserve its last displayed position. Remove an empty group. Never place an arrow ID in the member list. Use version 1.4 or newer for grouped boards and 1.6 or newer for files containing colour or font attributes.
 - The Codex sidebar can use `group-tree` and `ungroup-node` alongside the existing box and arrow operations. See [the branching fixture](../examples/field-study.whiteboard).

@@ -1,0 +1,102 @@
+import { writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { colors } from '../../src/shared/board-style';
+import { nativeAppearance } from './appearance-helper';
+import { test, expect, disk } from './desktop';
+
+test('styles mixed canvas selections in one undo and renders saved styles in both themes and previews', async ({ desk }) => {
+  const { page } = desk;
+  const file = path.join(desk.dir, 'Styled graph.whiteboard');
+  await writeFile(file, JSON.stringify({
+    schemaVersion: 1,
+    boxes: {
+      source: { x: 100, y: 100, text: 'iiiiiiiiiiii', font: 'serif', color: 'red' },
+      target: { x: 340, y: 380, text: 'Target' },
+    },
+    arrows: { next: { from: 'source', to: 'target' } },
+  }));
+  await desk.open(file);
+  await nativeAppearance(desk.app, 'light');
+  const source = page.locator('[data-box-id="source"]');
+  const target = page.locator('[data-box-id="target"]');
+  const arrow = page.locator('[data-arrow-id="next"]');
+  const inspector = page.getByRole('complementary', { name: 'Selection style' });
+  await expect(arrow).toBeVisible();
+  await expect(inspector).toHaveCount(0);
+
+  const center = await arrow.evaluate((element) => {
+    const line = element as SVGPathElement;
+    const [x1, y1, x2, y2] = line.getAttribute('d')!.match(/-?(?:\d*\.)?\d+(?:e[+-]?\d+)?/gi)!.map(Number);
+    const point = new DOMPoint((x1 + x2) / 2, (y1 + y2) / 2).matrixTransform(line.getScreenCTM()!);
+    return { x: point.x, y: point.y };
+  });
+  await page.mouse.click(center.x, center.y);
+  const palette = inspector.getByRole('group', { name: 'Color', exact: true });
+  await expect(palette).toBeVisible();
+  await expect(inspector.getByRole('group', { name: 'Font' })).toHaveCount(0);
+  const swatches = await palette.getByRole('button').evaluateAll((buttons) => buttons.map((button) => ({
+    color: button.getAttribute('data-board-color'),
+    y: button.getBoundingClientRect().top,
+    height: button.getBoundingClientRect().height,
+  })));
+  expect(swatches.map(({ color }) => color)).toEqual(Object.keys(colors));
+  expect([...new Set(swatches.map(({ y }) => y))].map((y) => swatches.filter((swatch) => swatch.y === y).length))
+    .toEqual([4, 4, 4]);
+  expect(swatches.every(({ height }) => height >= 34)).toBe(true);
+  expect((await inspector.boundingBox())!.y).toBeGreaterThanOrEqual(54);
+  await palette.getByRole('button', { name: 'Blue', exact: true }).click();
+  await expect(arrow).toHaveCSS('stroke', 'rgb(68, 101, 233)');
+
+  await source.click({ modifiers: ['Shift'] });
+  await target.click({ modifiers: ['Shift'] });
+  await expect(page.locator('[data-selection="true"]')).toHaveCount(3);
+  const mixedColor = inspector.getByRole('group', { name: 'Color, mixed' });
+  const mixedFont = inspector.getByRole('group', { name: 'Font, mixed' });
+  await expect(mixedColor.getByRole('button', { pressed: true })).toHaveCount(0);
+  await expect(mixedFont.getByRole('button', { pressed: true })).toHaveCount(0);
+  await mixedColor.getByRole('button', { name: 'Yellow', exact: true }).click();
+  await expect(page.locator('[data-selection="true"][data-board-color="yellow"]')).toHaveCount(3);
+  await page.keyboard.press('Meta+z');
+  await expect(source).toHaveAttribute('data-board-color', 'red');
+  await expect(target).not.toHaveAttribute('data-board-color');
+  await expect(arrow).toHaveAttribute('data-board-color', 'blue');
+  await page.keyboard.press('Meta+Shift+z');
+  await expect(page.locator('[data-selection="true"][data-board-color="yellow"]')).toHaveCount(3);
+
+  const serifWidth = (await source.boundingBox())!.width;
+  const mono = mixedFont.getByRole('button', { name: 'Mono', exact: true });
+  await mono.press('Enter');
+  await expect(inspector.getByRole('button', { name: 'Mono' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(source).toHaveCSS('font-family', 'Menlo, monospace');
+  await expect(source).toHaveCSS('font-size', '24px');
+  await expect.poll(async () => (await source.boundingBox())!.width).toBeGreaterThan(serifWidth * 1.5);
+  await expect(target).toHaveAttribute('data-board-font', 'mono');
+  await expect(arrow).not.toHaveAttribute('data-board-font');
+  await page.keyboard.press('Meta+z');
+  await expect(source).toHaveAttribute('data-board-font', 'serif');
+  await expect(target).not.toHaveAttribute('data-board-font');
+  await page.keyboard.press('Meta+Shift+z');
+  await expect(target).toHaveAttribute('data-board-font', 'mono');
+  await expect.poll(async () => (await disk(file)).boxes.source.font).toBe('mono');
+
+  await nativeAppearance(desk.app, 'dark');
+  await expect(source).toHaveCSS('color', 'rgb(255, 192, 52)');
+  await expect(arrow).toHaveCSS('stroke', 'rgb(255, 192, 52)');
+  await source.dblclick();
+  await expect(inspector).toHaveCount(0);
+  await expect(desk.draft).toHaveCSS('font-family', 'Menlo, monospace');
+  await expect(desk.draft).toHaveCSS('color', 'rgb(255, 192, 52)');
+  await desk.draft.fill('Revised');
+  await page.keyboard.press('Meta+Enter');
+  await expect.poll(async () => (await disk(file)).boxes.source).toMatchObject({
+    x: 100, y: 100, text: 'Revised', font: 'mono', color: 'yellow',
+  });
+
+  await page.getByRole('button', { name: 'Switch Whiteboard', exact: true }).click();
+  const card = page.getByRole('button', { name: 'Styled graph.whiteboard', exact: true });
+  await expect(card.locator('svg text').filter({ hasText: 'Revised' })).toHaveCSS('font-family', 'Menlo, monospace');
+  await expect(card.locator('svg path')).toHaveCSS('stroke', 'rgb(255, 192, 52)');
+  await card.click();
+  await expect(page.getByRole('dialog', { name: 'Switch Whiteboard' })).toHaveCount(0);
+  await expect(source).toHaveAttribute('data-board-color', 'yellow');
+});

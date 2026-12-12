@@ -24,13 +24,16 @@ The Apple Silicon bundle is **out/Whiteboard-darwin-arm64/Whiteboard.app**. Open
 
 - Double-click blank space, type a label and press **⌘ Enter**. Return inserts a newline. **T**, then a drag, sets a fixed wrapping width.
 - Press **A** once. Drag anywhere inside a source label to anywhere inside a destination label. Continue dragging to connect more labels. **V** or **Esc** returns to Select.
+- Select text to choose its font and colour. A selected connector also has a colour control. A style change on a multi-selection is one undo step.
 - Drag a label to move it. Selected side handles resize it. Delete removes a label and its incident arrows in one undoable step.
 - With the Select pointer, scroll with two fingers to pan. Click and drag from empty space to select any label or arrow the rectangle touches. Shift-drag adds to the selection. Escape cancels. Pinch zooms around the pointer. Click the lower-left percentage for Zoom In, Zoom Out, and Fit.
 - **⌘ S** chooses the first save location. Subsequent committed edits autosave. During conflicting edits, **Save My Copy** preserves the local draft separately, and **Use Disk Version** loads the external version.
 
 ## Trees and clipboard
 
-**Tree / Untree** — select nodes and press **⌘T**, or use the right-click menu. **A** draws parent → child arrows. Each child sits one level below its deepest parent. A branch reserves room for its descendants, parents sit over their children, and wider families get extra clearance. Shared children appear once and keep their arrows from all parents.
+**Tree / Untree** — select nodes and press **⌘T**, or use the right-click menu. **A** draws parent → child arrows. Children sit below their parents. Separate branches can share vertical space wherever their labels fit. Shared children appear once and keep all incoming arrows.
+
+**Settings → Tree layout** changes the active canvas and previews. Try **Compact branches** to pack related branches together, **Short connections** to draw linked nodes closer, and **Fewer crossings** to follow shared descendants more easily. The preference applies to this app profile. Changing the setting alone leaves the saved board bytes and undo history intact.
 
 **Move or release** — dragging any member moves the group. Clicking one member selects only that member. Press **⌘T** on a member to release it at its current position. To extend or combine trees, select eligible nodes from the groups and choose Tree. External connectors follow their endpoints. A cycle inside a tree is rejected.
 
@@ -49,7 +52,7 @@ The [field study example](examples/field-study.whiteboard) shows four branches a
 | Zoom in / out | **⌘+** or **⌘=** / **⌘−** | Changes canvas scale in 1.25× steps around the center of the visible board. |
 | Copy / Plain Copy | **⌘C** / **⌘⇧C** | Copies the selection as a Whiteboard fragment or as text. |
 | Cut / Paste | **⌘X** / **⌘V** | Cuts selected objects or pastes at the canvas cursor. |
-| Open Settings | **⌘,** | Shows Shortcuts and Codex connection. |
+| Open Settings | **⌘,** | Shows shortcuts, tree layout, and the Codex connection. |
 | Send a chat message | **⌘Return** | Sends your question, the current committed board graph and recent conversation to Codex. Return alone inserts a line break. |
 
 Open **Whiteboard → Settings** or click the gear. Select a shortcut to record a new binding for a workspace, tree, zoom, or canvas clipboard command. Escape cancels recording. Duplicate or reserved shortcuts are identified inline.
@@ -58,7 +61,7 @@ The other top-right controls open the switcher and sidebar. The filename floats 
 
 ### Find existing boards
 
-Recently opened or saved files appear automatically. **Add Folder…** includes `.whiteboard` files directly inside a chosen folder. **Open File…** opens a board anywhere. The catalog is local to this app profile. Larger diagrams receive simplified previews; files over 2 MiB remain openable and display a size notice.
+Recently opened or saved files appear automatically, and missing files drop out of the catalog. Type from the results grid to search by filename. Escape returns to the canvas. **File → Add Folder…** includes `.whiteboard` files directly inside a chosen folder. **File → Open…** opens a board anywhere. The catalog is local to this app profile. Larger diagrams receive simplified previews; files over 2 MiB remain openable and display a size notice.
 
 ### Connect Codex
 
