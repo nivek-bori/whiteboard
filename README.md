@@ -31,7 +31,7 @@ The Apple Silicon bundle is **out/Whiteboard-darwin-arm64/Whiteboard.app**. Open
 
 While editing a label, select characters and use **B**, **I**, or **U** in the formatting toolbar. Styles combine within a word or across lines. **⌘B** and **⌘U** also toggle bold and underline. **⌘I** opens a conversation about the selected passage.
 
-New text uses Times New Roman. Under **Settings → Text**, enter a maximum auto-width in canvas units to wrap long labels. Leaving the field blank lets labels grow with their contents. A width set by dragging or resizing takes precedence. Selecting Text or Arrow immediately opens the style picker on the upper-right of the canvas.
+New text uses Times New Roman. Flexible labels grow with their text. Right-click a text box to switch between fixed and flexible width. Fixing its width keeps the current size and wraps further typing. Selecting Text or Arrow immediately opens the style picker on the upper-right of the canvas.
 
 ## Version history
 
@@ -82,7 +82,7 @@ The current board occupies a 2 × 2 tile in a four-column grid, including when i
 
 ### Selection conversations
 
-Select an object, several objects, or a passage within a text box and press **⌘I**. Each conversation gets a color. Its objects have a tinted background and a passage has a background highlight. Selecting somewhere else keeps the conversation on the board. Click its colored chat icon to reopen it. The close button or Escape deletes that conversation, its markings and its pending draft. In the popup, Return sends and Shift-Return adds a line break. The assistant can reply normally, create new entities, or propose changes to the selected objects or text range. The app checks the scope again at Apply. Apply or discard the current proposal before staging another.
+Select an object, several objects, or a passage within a text box and press **⌘I**. Each conversation gets a color. Its objects have a tinted background and a passage has a background highlight. Selecting somewhere else keeps the conversation on the board. Click an annotated object to reopen its conversation. The colored chat icons let you choose between conversations on the same object. The close button or Escape deletes that conversation, its markings and its pending draft. In the popup, Return sends and Shift-Return adds a line break. The assistant can reply normally, create new entities, or propose changes to the selected objects or text range. The app checks the scope again at Apply. Apply or discard the current proposal before staging another.
 
 Saved-board conversations are stored under the board’s path in this Mac’s Whiteboard profile. An untitled board keeps them in memory until its first save. Sending a message supplies the current board, the selection, and recent messages from that conversation to the configured Codex model.
 

@@ -222,6 +222,7 @@
   background: var(--wb-canvas);
 }
 .codex-sidebar.global-chat {
+  --composer-focus: light-dark(#707070, #999);
   box-sizing: border-box;
   width: 100%;
   height: 100%;
@@ -277,4 +278,18 @@
   color: var(--wb-ink);
   background: var(--wb-canvas);
   border-color: var(--wb-button-border);
+}
+
+/* Keep connection and delivery messages on the same surface as the composer. */
+.global-chat .codex-sidebar-status.is-error {
+  background: transparent;
+  color: var(--wb-ink);
+}
+
+.global-chat .codex-sidebar-input {
+  background: transparent;
+}
+
+.global-chat .codex-sidebar-composer button:focus-visible {
+  outline-color: var(--composer-focus);
 }

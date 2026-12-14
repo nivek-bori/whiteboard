@@ -27,7 +27,6 @@ interface EditBase {
 interface CodexChatOptions {
   modelChoice?(): ModelChoice;
   layoutMode?(): TreeLayoutMode;
-  maxTextWidth?(): number | null;
   userData: string;
   window: () => BrowserWindow | null;
   trusted: (event: IpcMainInvokeEvent) => boolean;
@@ -154,6 +153,11 @@ export function initCodexChat(options: CodexChatOptions) {
   }
 
   ipcMain.handle(codexChatIpc.listRegions, (event, token) => regions.list(requireDocument(event, token)));
+  ipcMain.handle(codexChatIpc.activateRegion, (event, token, id: unknown) => {
+    const source = requireDocument(event, token);
+    if (typeof id !== 'string') throw new Error('Invalid selection chat.');
+    regions.activate(source, id);
+  });
   ipcMain.handle(codexChatIpc.deleteRegion, (event, token, id: unknown) => {
     const source = requireDocument(event, token);
     if (typeof id !== 'string') throw new Error('Invalid selection chat.');
@@ -232,7 +236,7 @@ export function initCodexChat(options: CodexChatOptions) {
           return { kind: 'error', detail: 'Apply or discard the pending draft in its original conversation before proposing another edit.' };
         }
         try {
-          const candidate = applyCodexProposal(working, question, proposal, options.layoutMode?.(), options.maxTextWidth?.());
+          const candidate = applyCodexProposal(working, question, proposal, options.layoutMode?.());
           if (thread) enforceEditScope(base, candidate, thread.anchor);
           draft = { id: randomUUID(), color: thread?.color ?? globalDraftColor, base, candidate, ...(thread && { threadId: thread.id }) };
         } catch (error) {

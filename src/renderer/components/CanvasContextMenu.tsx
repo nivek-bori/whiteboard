@@ -4,7 +4,8 @@ import type { Point } from '../../shared/geometry';
 import './canvas-context-menu.css';
 
 export type ClipboardAction = 'copy' | 'plain-copy' | 'cut' | 'paste';
-export type CanvasMenuAction = ClipboardAction | 'tree' | 'untree';
+export type TextWidthAction = 'fix-width' | 'flexible-width';
+export type CanvasMenuAction = ClipboardAction | TextWidthAction | 'tree' | 'untree';
 
 const clipboardItems = [
   { action: 'copy', label: 'Copy' },
@@ -19,11 +20,12 @@ type ContextMenuProps = {
   hasText: boolean;
   canTree: boolean;
   canUntree: boolean;
+  widthAction?: TextWidthAction;
   onAction(action: CanvasMenuAction): void;
   onDismiss(restoreFocus: boolean): void;
 };
 
-export function CanvasContextMenu({ position, selectionCount, hasText, canTree, canUntree, onAction, onDismiss }: ContextMenuProps) {
+export function CanvasContextMenu({ position, selectionCount, hasText, canTree, canUntree, widthAction, onAction, onDismiss }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const items = useRef<HTMLButtonElement[]>([]);
 
@@ -43,7 +45,7 @@ export function CanvasContextMenu({ position, selectionCount, hasText, canTree, 
     menu.style.top = `${Math.max(inset, Math.min(position.y, shell.clientHeight - menu.offsetHeight - inset))}px`;
     items.current = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'));
     items.current[0]?.focus();
-  }, [position, selectionCount, hasText, canTree, canUntree]);
+  }, [position, selectionCount, hasText, canTree, canUntree, widthAction]);
 
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === 'Tab') {
@@ -80,6 +82,11 @@ export function CanvasContextMenu({ position, selectionCount, hasText, canTree, 
           {label}<span className="wb-context-key" aria-hidden="true">{formatWorkspaceShortcut(keys[action], navigator.platform.startsWith('Mac'))}</span>
         </button>
       ))}
+      {widthAction && (
+        <button type="button" role="menuitem" tabIndex={-1} onClick={() => onAction(widthAction)}>
+          {widthAction === 'fix-width' ? 'Fix Width' : 'Use Flexible Width'}
+        </button>
+      )}
       {(canTree || canUntree) && (
         <button type="button" role="menuitem" tabIndex={-1} aria-label={canTree ? 'Tree' : 'Untree'}
           onClick={() => onAction(canTree ? 'tree' : 'untree')}>

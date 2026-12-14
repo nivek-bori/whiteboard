@@ -20,7 +20,7 @@ export function useRegionThreads(token: string | undefined, board: Board | undef
     const rows = entries.current;
     // A turn may finish after the anchor moved. Preserve its newest position.
     const prior = rows.find(row => row.id === thread.id);
-    set([...rows.filter(row => row.id !== thread.id), prior ? { ...thread, anchor: prior.anchor } : thread]);
+    set(prior ? rows.map(row => row === prior ? { ...thread, anchor: prior.anchor } : row) : [...rows, thread]);
   }, [token, set]);
 
   const remap = useCallback((rows: RegionThread[], before: Board | undefined, after: Board, token: string) => {
@@ -61,19 +61,44 @@ export function useRegionThreads(token: string | undefined, board: Board | undef
     if (rows.some((row,i) => row !== entries.current[i])) set(rows);
   }, [board,token,remap,set]);
 
+  const remember = useCallback((id: string) => {
+    const rows = entries.current;
+    const thread = rows.find(row => row.id === id);
+    if (thread && rows.at(-1) !== thread) set([...rows.filter(row => row !== thread), thread]);
+  }, [set]);
+
+  const navigate = useCallback(() => {
+    request.current++;
+    setActiveId(null);
+  }, []);
+
+  const activate = useCallback((id: string) => {
+    if (!token || current.current !== token || deleted.current.has(id)) return;
+    request.current++;
+    setActiveId(id);
+    if (entries.current.at(-1)?.id === id) return;
+    remember(id);
+    void window.codexChat.activateRegion(token, id).catch(() => {
+      if (current.current === token) setError('Couldn’t save the selection chat order.');
+    });
+  }, [token, remember]);
+
   const open = useCallback(async (anchor: RegionAnchor) => {
     if (!token) return;
     const serial = ++request.current;
     setError('');
     try {
       const thread = await window.codexChat.openRegion(token,anchor);
-      if (current.current !== token) return;
+      if (current.current !== token || deleted.current.has(thread.id)) return;
       update(thread);
-      if (serial === request.current) setActiveId(thread.id);
+      if (serial === request.current) {
+        remember(thread.id);
+        setActiveId(thread.id);
+      }
     } catch {
       if (current.current === token) setError('Couldn’t open the chat for this selection.');
     }
-  }, [token, update]);
+  }, [token, update, remember]);
   const remove = useCallback(async (id: string) => {
     if (!token || current.current !== token) return false;
     try {
@@ -88,5 +113,5 @@ export function useRegionThreads(token: string | undefined, board: Board | undef
       return false;
     }
   }, [token, set]);
-  return { threads, remove, active: threads.find(row => row.id === activeId), setActiveId, update, open, error, setError };
+  return { threads, remove, active: threads.find(row => row.id === activeId), navigate, activate, update, open, error, setError };
 }

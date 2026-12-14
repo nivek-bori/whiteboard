@@ -5,6 +5,7 @@ import type { RegionAnchor, RegionThread } from './region-chat';
 export const codexChatIpc = {
   listRegions: 'codex-chat:list-regions',
   openRegion: 'codex-chat:open-region',
+  activateRegion: 'codex-chat:activate-region',
   updateRegionAnchor: 'codex-chat:update-region-anchor',
   sendRegion: 'codex-chat:send-region',
   deleteRegion: 'codex-chat:delete-region',
@@ -44,6 +45,7 @@ export interface CodexChatBridge {
   listRegions(token: string): Promise<RegionThread[]>;
   deleteRegion(token: string, id: string): Promise<void>;
   openRegion(token: string, anchor: RegionAnchor): Promise<RegionThread>;
+  activateRegion(token: string, id: string): Promise<void>;
   updateRegionAnchor(token: string, id: string, anchor: RegionAnchor): Promise<void>;
   sendRegion(token: string, id: string, message: string): Promise<CodexReply>;
   connect(token: string): Promise<CodexConnection>;

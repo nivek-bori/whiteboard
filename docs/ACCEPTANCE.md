@@ -1,5 +1,14 @@
 # Whiteboard acceptance report
 
+## Whiteboard 1.11.1
+
+- A Select click reopened an existing object, arrow, or passage conversation. Direct passage clicks chose the highlighted text. The latest choice survived reopening the board, including navigation through the local graph. Dragging, modifier clicks and right-clicking did not launch a conversation.
+- Ordinary selection had an unfilled outline. Chat anchors retained their tint. The global chat composer and disconnected status used a neutral surface in both appearances.
+- Fix Width captured measured text width. Mixed selections, undo, redo, reopening, flexible multiline text, native clipboard routing and formatted text selection were checked. While testing the editor, actual keyboard input reached a foreground test window. The editor regression now drives a background test window.
+- TypeScript, 68 affected unit tests and 12 distinct packaged desktop scenarios passed across focused runs.
+
+[Implementation plan](CHAT_WIDTH_PLAN.md)
+
 ## Whiteboard 1.11.0
 
 - History tests traversed a 220-edit journal, exercised the 200-edit and 24-hour checkpoints, preserved named versions after branching, and verified Save As, external changes, storage failures and recovery. A packaged test quit and relaunched Whiteboard twice to verify undo and redo against the saved file. Viewing a named version kept file bytes intact until Restore Version.

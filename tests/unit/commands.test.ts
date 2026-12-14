@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { emptyBoard, serializeBoard } from '../../src/shared/board';
-import { addBox, connect, orderedBoxes, removeEntity, updateBox } from '../../src/shared/commands';
+import { addBox, connect, orderedBoxes, removeEntity, setTextWidths, updateBox } from '../../src/shared/commands';
 
 const box = { x: 20, y: 40, text: 'Repeated label' };
 
@@ -31,6 +31,18 @@ describe('graph transactions', () => {
     expect(next.boxes.a).toBe(board.boxes.a);
     expect(board.boxes.b.text).toBe(box.text);
     expect(updateBox(next, 'b', { width: undefined }).boxes.b).not.toHaveProperty('width');
+  });
+
+  it('changes or removes multiple explicit widths while preserving label data and positions', () => {
+    const board = updateBox(chain(), 'b', { width: 170, formats: [{ start: 0, end: 8, bold: true }] });
+    const next = setTextWidths(board, new Map<string, number | undefined>([['a', 132], ['b', undefined], ['missing', 80]]));
+    expect(next.boxes.a).toEqual({ ...board.boxes.a, width: 132 });
+    expect(next.boxes.b).not.toHaveProperty('width');
+    expect({ ...next.boxes.b, width: 170 }).toEqual(board.boxes.b);
+    expect(next.boxes.b.formats).toBe(board.boxes.b.formats);
+    expect(next.boxes.c).toBe(board.boxes.c);
+    expect(next.arrows).toBe(board.arrows);
+    expect(setTextWidths(next, new Map<string, number | undefined>([['a', 132], ['b', undefined]]))).toBe(next);
   });
 
   it('leaves cancelled, duplicate and identity operations as the same snapshot', () => {

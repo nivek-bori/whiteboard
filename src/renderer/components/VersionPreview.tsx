@@ -6,8 +6,8 @@ import { measureBoxes, positionBoxes, type BoxLayoutCache, type PositionedBox } 
 import { getArrowRoutes, initialCamera } from '../editor/viewport';
 import { RichLabel } from './RichLabel';
 
-export function VersionPreview({board, layoutMode, maxTextWidth, onExit}: {
-  board: Board; layoutMode: TreeLayoutMode; maxTextWidth?: number|null; onExit(): void;
+export function VersionPreview({board, layoutMode, onExit}: {
+  board: Board; layoutMode: TreeLayoutMode; onExit(): void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const mirror = useRef<HTMLDivElement>(null);
@@ -20,7 +20,7 @@ export function VersionPreview({board, layoutMode, maxTextWidth, onExit}: {
     let active = true;
     const fit = () => {
       if (!active || !mirror.current) return;
-      const measured = positionBoxes(board,measureBoxes(board,mirror.current,cache.current,maxTextWidth),layoutMode);
+      const measured = positionBoxes(board,measureBoxes(board,mirror.current,cache.current),layoutMode);
       setBoxes(measured);
       setCamera(fitCamera(measured.map(n=>n.rect),{w:el.clientWidth,h:el.clientHeight},1.5));
     };
@@ -36,7 +36,7 @@ export function VersionPreview({board, layoutMode, maxTextWidth, onExit}: {
     };
     el.addEventListener('wheel',wheel,{passive:false});
     return () => { active=false; observer.disconnect(); el.removeEventListener('wheel',wheel); };
-  },[board,layoutMode,maxTextWidth]);
+  },[board,layoutMode]);
   const paths = useMemo(()=>getArrowRoutes(board,boxes,camera.scale).arrows,[board,boxes,camera.scale]);
   return <div className="version-preview" ref={host} role="region" aria-label="Version preview" data-workspace-controls>
     <div ref={mirror} className="wb-text wb-measure"/>
@@ -47,7 +47,7 @@ export function VersionPreview({board, layoutMode, maxTextWidth, onExit}: {
       </g>
     </svg>
     <div className="wb-world" style={{transform:`translate(${camera.x}px,${camera.y}px) scale(${camera.scale})`}}>
-      {boxes.map(({id,box,rect})=><div key={id} className={'wb-label wb-text'+(box.width!==undefined||maxTextWidth!=null?' wb-text-fixed':'')}
+      {boxes.map(({id,box,rect})=><div key={id} className={'wb-label wb-text'+(box.width!==undefined?' wb-text-fixed':'')}
         data-version-box={id} data-board-color={box.color} data-board-font={box.font}
         style={{left:rect.x,top:rect.y,width:rect.w,height:rect.h}}><RichLabel box={box}/></div>)}
     </div>

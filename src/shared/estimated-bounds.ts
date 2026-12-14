@@ -18,11 +18,11 @@ export function estimatedCharacterWidth(font = defaultFont) {
   return averageCharacterWidth[font];
 }
 
-function estimateBox(box: Box, maxTextWidth?: number | null) {
+function estimateBox(box: Box) {
   const columns = box.text.split(/\r\n?|\n/).map(lineColumns);
   const characterWidth = estimatedCharacterWidth(box.font);
   const lineHeight = 32.4;
-  const limit = box.width ?? maxTextWidth ?? Infinity;
+  const limit = box.width ?? Infinity;
   const wrapAt = Math.max(1, Math.floor(limit / characterWidth));
   let width = 16;
   let lines = 0;
@@ -34,9 +34,9 @@ function estimateBox(box: Box, maxTextWidth?: number | null) {
 }
 
 /** Approximate text metrics for consumers without the canvas's DOM measurement. */
-export function estimateBoardLayout(board: Board, mode?: TreeLayoutMode, maxTextWidth?: number | null) {
+export function estimateBoardLayout(board: Board, mode?: TreeLayoutMode) {
   const bounds = new Map<string, Rect>();
-  for (const [id, box] of Object.entries(board.boxes)) bounds.set(id, estimateBox(box, maxTextWidth));
+  for (const [id, box] of Object.entries(board.boxes)) bounds.set(id, estimateBox(box));
   const { positions } = layoutTrees(board, bounds, mode);
   for (const [id, rect] of positions) bounds.set(id, rect);
   return { bounds };

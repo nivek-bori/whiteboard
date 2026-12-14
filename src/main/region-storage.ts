@@ -49,7 +49,7 @@ export class RegionStorage {
     if (this.token === source.token && path && this.threads.length) {
       // Preserve the conversation when an Untitled board is saved or the same board is saved as a copy.
       const ids = new Set(this.threads.map(t => t.id));
-      const combined = [...this.threads, ...saved.filter(t => !ids.has(t.id))];
+      const combined = [...saved.filter(t => !ids.has(t.id)), ...this.threads];
       writePreference(this.directory, this.filename(path), { threads: combined });
       this.threads = combined;
     } else {
@@ -72,7 +72,10 @@ export class RegionStorage {
   open(source: Source, anchor: RegionAnchor) {
     const threads = this.list(source);
     const match = threads.find(t => sameRegion(t.anchor, anchor));
-    if (match) return match;
+    if (match) {
+      this.activate(source, match.id);
+      return match;
+    }
     // Golden-angle spacing keeps adjacent thread colors visibly distinct.
     const used = new Set(threads.map(thread => thread.color));
     let color: string;
@@ -84,6 +87,15 @@ export class RegionStorage {
     const thread = { id: randomUUID(), color, anchor, history: [] };
     this.write([...threads, thread]);
     return thread;
+  }
+
+  // The persisted array is ordered from least to most recently opened.
+  activate(source: Source, id: string) {
+    const threads = this.list(source);
+    const index = threads.findIndex(thread => thread.id === id);
+    if (index >= 0 && index !== threads.length - 1) {
+      this.write([...threads.filter(thread => thread.id !== id), threads[index]]);
+    }
   }
 
   remove(source: Source, id: string) {

@@ -18,7 +18,8 @@ test('floating title, empty focus, selection and native traffic lights',async({d
   await expect(canvas).toHaveCSS('outline-style','none');
   await expect(desk.page.locator('.wb-outline')).toHaveCount(0);
   await desk.create('An observation',180,160);
-  await expect(desk.page.locator('.wb-outline')).toHaveCount(1);
+  await expect(desk.page.locator('.wb-outline')).toHaveCSS('fill', 'none');
+  await expect(desk.box('An observation')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   const file=await desk.save('Workspace study.whiteboard');
   const title=desk.page.getByText('Workspace study.whiteboard',{exact:true});
   await expect(title).toBeVisible();

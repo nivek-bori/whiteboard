@@ -8,7 +8,6 @@ import { stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileActions, ipc } from '../shared/ipc';
 import type { EditorCommand, EditorRequest, EditorResult, EditorUpdate, FileAction, ReloadResponse, WindowState } from '../shared/ipc';
-import { readMaxTextWidth, saveMaxTextWidth } from './text-preference';
 import { readLayoutMode, saveLayoutMode } from './layout-preference';
 import { defaultTreeLayoutMode, type TreeLayoutMode } from '../shared/tree-layout-mode';
 import { readAppearance, writeAppearance } from './appearance';
@@ -26,7 +25,6 @@ let window: BrowserWindow | null = null;
 let document: BoardFile | null = null;
 let rendererReady = false;
 let sequence = 0;
-let maxTextWidth: number | null = null;
 let layoutMode: TreeLayoutMode = defaultTreeLayoutMode;
 let nextRequest = 0;
 let actionQueue = Promise.resolve();
@@ -48,7 +46,7 @@ const profile = app.commandLine.getSwitchValue('user-data-dir');
 if (profile) app.setPath('userData', resolve(profile));
 
 function state(source: BoardFile): WindowState {
-  return { ...source.snapshot(), sequence, layoutMode, maxTextWidth };
+  return { ...source.snapshot(), sequence, layoutMode };
 }
 
 function publish(source: BoardFile) {
@@ -462,12 +460,6 @@ function createWindow() {
   void target.loadURL(MAIN_WINDOW_WEBPACK_ENTRY);
 }
 
-ipcMain.handle(ipc.setMaxTextWidth, (event, value: unknown) => {
-  if (!trusted(event)) throw new Error('Whiteboard renderer unavailable.');
-  if (value === maxTextWidth) return;
-  maxTextWidth = saveMaxTextWidth(app.getPath('userData'), value);
-  if (document) publish(document);
-});
 ipcMain.handle(ipc.setTreeLayout, (event, mode: unknown) => {
   if (!trusted(event)) throw new Error('Whiteboard renderer unavailable.');
   if (mode === layoutMode) return;
@@ -568,9 +560,8 @@ app.on('open-file', (event, path) => {
   drainOpenEvents();
 });
 app.whenReady().then(() => {
-  maxTextWidth = readMaxTextWidth(app.getPath('userData'));
   layoutMode = readLayoutMode(app.getPath('userData'));
-  const host = { maxTextWidth: () => maxTextWidth, layoutMode: () => layoutMode, userData: app.getPath('userData'), window: () => window, trusted };
+  const host = { layoutMode: () => layoutMode, userData: app.getPath('userData'), window: () => window, trusted };
   const models = createModelPreferences(host.userData);
   ipcMain.handle(modelIpc.list, event => {
     if (!trusted(event)) throw new Error('Whiteboard renderer unavailable.');

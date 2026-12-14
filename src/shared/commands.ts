@@ -90,6 +90,22 @@ export function styleSelection(board: Board, ids: readonly string[], { color, fo
   return next;
 }
 
+export function setTextWidths(board: Board, widths: ReadonlyMap<string, number | undefined>): Board {
+  let boxes: Board['boxes'] | undefined;
+  for (const [id, width] of widths) {
+    if (!hasOwn(board.boxes, id) || board.boxes[id].width === width) continue;
+    boxes ??= copyMap(board.boxes);
+    const box = { ...board.boxes[id] };
+    if (width === undefined) delete box.width;
+    else box.width = width;
+    boxes[id] = box;
+  }
+  if (!boxes) return board;
+  const next = { ...board, boxes };
+  validateBoard(next);
+  return next;
+}
+
 export function canConnect(board: Board, from: string, to: string): boolean {
   return from !== to && hasOwn(board.boxes, from) && hasOwn(board.boxes, to)
     && !Object.values(board.arrows).some((arrow) => arrow.from === from && arrow.to === to)

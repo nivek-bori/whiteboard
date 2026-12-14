@@ -154,7 +154,7 @@ function addArrow(board: Board, id: string, from: string, to: string, color?: Bo
   return connect(board, id, from, to, color);
 }
 
-function applyOperation(board: Board, edit: Operation, mode?: TreeLayoutMode, maxTextWidth?: number | null): Board {
+function applyOperation(board: Board, edit: Operation, mode?: TreeLayoutMode): Board {
   const { id } = edit;
   if (!entityIdPattern.test(id)) throw new Error('The operation uses an invalid ID.');
 
@@ -163,10 +163,10 @@ function applyOperation(board: Board, edit: Operation, mode?: TreeLayoutMode, ma
       requireUnusedId(board, id);
       if (!edit.members.length) throw new Error('A tree requires at least one member.');
       for (const member of edit.members) requireBox(board, member);
-      return groupNodes(board, edit.members, id, estimateBoardLayout(board, mode, maxTextWidth).bounds);
+      return groupNodes(board, edit.members, id, estimateBoardLayout(board, mode).bounds);
     case 'ungroup-node':
       requireBox(board, id);
-      return ungroupNodes(board, [id], estimateBoardLayout(board, mode, maxTextWidth).bounds);
+      return ungroupNodes(board, [id], estimateBoardLayout(board, mode).bounds);
     case 'add-box':
       requireUnusedId(board, id);
       return addBox(board, id, {
@@ -225,7 +225,7 @@ function applyOperation(board: Board, edit: Operation, mode?: TreeLayoutMode, ma
   }
 }
 
-export function applyCodexProposal(board: Board, question: string, proposal: CodexProposal, mode?: TreeLayoutMode, maxTextWidth?: number | null): Board {
+export function applyCodexProposal(board: Board, question: string, proposal: CodexProposal, mode?: TreeLayoutMode): Board {
   if (proposal.operations.length === 0) return board;
   if (!proposal.editRequest?.trim() || !question.includes(proposal.editRequest)) {
     throw new Error('Codex proposed board changes without identifying an edit request in your latest message.');
@@ -234,7 +234,7 @@ export function applyCodexProposal(board: Board, question: string, proposal: Cod
   let updated = board;
   for (const [index, edit] of proposal.operations.entries()) {
     try {
-      updated = applyOperation(updated, edit, mode, maxTextWidth);
+      updated = applyOperation(updated, edit, mode);
     } catch (error) {
       const detail = error instanceof Error ? error.message : 'Invalid operation.';
       throw new Error(`Codex board operation ${index + 1} (${edit.kind}) is invalid. ${detail}`);

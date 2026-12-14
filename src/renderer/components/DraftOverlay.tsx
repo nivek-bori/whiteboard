@@ -17,7 +17,6 @@ interface DraftOverlayProps {
   live: Board;
   camera: Camera;
   layoutMode: TreeLayoutMode;
-  maxTextWidth?: number | null;
 }
 
 export interface DraftOverlayHandle {
@@ -69,7 +68,7 @@ function routeChanges(before: Board, after: Board, beforeBoxes: PositionedBox[],
 }
 
 export const DraftOverlay = forwardRef<DraftOverlayHandle, DraftOverlayProps>(function DraftOverlay(
-  { draft, live, camera, onAffected, layoutMode, maxTextWidth, visible }, ref,
+  { draft, live, camera, onAffected, layoutMode, visible }, ref,
 ) {
   const mirror = useRef<HTMLDivElement>(null);
   const drawing = useRef<SVGGElement>(null);
@@ -94,10 +93,10 @@ export const DraftOverlay = forwardRef<DraftOverlayHandle, DraftOverlayProps>(fu
     setMeasured({
       comparison,
       layoutMode,
-      before: positionBoxes(before, measureBoxes(before, element, beforeCache.current, maxTextWidth), layoutMode),
-      after: positionBoxes(after, measureBoxes(after, element, afterCache.current, maxTextWidth), layoutMode),
+      before: positionBoxes(before, measureBoxes(before, element, beforeCache.current), layoutMode),
+      after: positionBoxes(after, measureBoxes(after, element, afterCache.current), layoutMode),
     });
-  }, [comparison, layoutMode, maxTextWidth]);
+  }, [comparison, layoutMode]);
 
   const { before, after } = comparison;
   const layouts = measured?.comparison === comparison && measured.layoutMode === layoutMode ? measured : null;
@@ -190,7 +189,7 @@ export const DraftOverlay = forwardRef<DraftOverlayHandle, DraftOverlayProps>(fu
       <div className="wb-world wb-draft-labels"
         style={{ transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.scale})` }}>
         {boxes.map(({ id, newBox }) => newBox && (
-          <div key={id} className={`wb-text wb-label wb-draft-box${newBox.box.width === undefined && maxTextWidth == null ? '' : ' wb-text-fixed'}`}
+          <div key={id} className={`wb-text wb-label wb-draft-box${newBox.box.width === undefined ? '' : ' wb-text-fixed'}`}
             data-draft-box-id={id} data-board-color={newBox.box.color} data-board-font={newBox.box.font}
             style={{ left: newBox.rect.x, top: newBox.rect.y, minWidth: Math.min(16, newBox.rect.w), width: newBox.rect.w, height: newBox.rect.h }}>
             <RichLabel box={newBox.box} />

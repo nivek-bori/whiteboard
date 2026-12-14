@@ -69,8 +69,6 @@
 .local-graph .graph-resizer { position:absolute; inset:0 auto 0 -1px; width:7px; cursor:col-resize; touch-action:none; z-index:2; }
 .graph-resizer:focus-visible { outline:1px solid var(--wb-selection); }
 .local-graph header { justify-content:flex-end; }
-.wb-screen-svg .wb-outline:not(.wb-target,.wb-width-guide,.wb-marquee) { fill:var(--wb-target-fill); }
-.wb-world .wb-label[data-selection="true"]:not(.wb-editor) { background:color-mix(in srgb,var(--wb-selection) 16%,var(--wb-canvas)); }
 .version-preview { position:absolute; inset:0; overflow:hidden; z-index:7; background:var(--wb-canvas); }
 .return-current { position:absolute; bottom:16px; left:50%; transform:translateX(-50%); padding:7px 12px; border-radius:6px;
   border:1px solid var(--wb-panel-border); color:var(--wb-ink); background:var(--wb-canvas); cursor:pointer; }

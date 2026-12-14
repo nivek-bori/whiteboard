@@ -9,7 +9,7 @@ import { ARROW_OBSTACLE_PADDING, TREE_ARROW_CLEARANCE, type Rect } from './geome
 import { previewArrowStrokeWidth, previewSize, type BoardMiniature, type PreviewBox } from './board-library';
 
 export function makeBoardMiniature(
-  board: Board, mode?: TreeLayoutMode, measuredBounds?: ReadonlyMap<string, Rect>, maxTextWidth?: number | null,
+  board: Board, mode?: TreeLayoutMode, measuredBounds?: ReadonlyMap<string, Rect>,
 ): BoardMiniature {
   const ordered = orderedBoxes(board);
   if (ordered.length === 0) return { boxes: [], arrows: [] };
@@ -20,7 +20,7 @@ export function makeBoardMiniature(
   let bottom = -Infinity;
   const boxes: PreviewBox[] = [];
   const bounds = measuredBounds?.size === ordered.length && ordered.every(([id]) => measuredBounds.has(id))
-    ? measuredBounds : estimateBoardLayout(board, mode, maxTextWidth).bounds;
+    ? measuredBounds : estimateBoardLayout(board, mode).bounds;
   const sampleCount = Math.min(ordered.length, 80);
   const sampleInterval = (ordered.length - 1) / Math.max(1, sampleCount - 1);
 
@@ -34,8 +34,7 @@ export function makeBoardMiniature(
       const label = box.text.trim().split(/\r\n?|\n/, 1)[0];
       const lines: string[] = [];
       const lineFormats: FormatRun[][] = [];
-      const limit = box.width ?? maxTextWidth;
-      const wrap = limit == null ? 96 : Math.max(1, Math.floor(limit / estimatedCharacterWidth(box.font)));
+      const wrap = box.width === undefined ? 96 : Math.max(1, Math.floor(box.width / estimatedCharacterWidth(box.font)));
       for (const match of box.text.matchAll(/([^\r\n]*)(?:\r\n?|\n|$)/g)) {
         const characters = Array.from(match[1].slice(0, 384));
         let offset = match.index;

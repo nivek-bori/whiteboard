@@ -16,6 +16,7 @@ test('tree nodes and arrows open a one-hop graph; the contextual tool follows se
   await page.locator('[data-box-id="b"]').click();
   await expect(pane).toHaveCount(0); await nativeKey(desk,'L');
   await expect(pane).toBeVisible();
+  await expect(pane.locator('[data-local-node="b"]')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(pane.locator('[data-local-node]')).toHaveCount(3);
   await expect(pane.locator('[data-local-arrow]')).toHaveCount(2);
   await nativeKey(desk,'L'); await expect(pane).toHaveCount(0);
@@ -55,6 +56,5 @@ test('Cmd-I anchors the selected substring, follows edits and reopens the same c
   await desk.open(file);
   await expect(page.locator('[data-text-highlight]')).toHaveText('red');
   await desk.box('Look at the red balloon').click();
-  await page.getByRole('button',{name:'Open chat: red', exact:true}).click();
   await expect(popup).toBeVisible();
 });

@@ -41,3 +41,20 @@ it('checks exact quotes and membership, including UTF-16 and detached ranges', (
   expect(validRegionAnchor({ ...quote, end: 1 })).toBe(false);
   expect(validRegionAnchor({ kind: 'objects', ids: ['a', 'a'] })).toBe(false);
 });
+
+it('remembers the last opened chat in the saved order', () => {
+  const path = join(dir, 'sample.whiteboard');
+  const source = { token: 'board', path };
+  const store = new RegionStorage(dir);
+  const firstAnchor = { kind: 'objects' as const, ids: ['a'] };
+  const first = store.open(source, firstAnchor);
+  const second = store.open(source, { kind: 'objects', ids: ['a', 'b'] });
+
+  store.activate(source, first.id);
+  store.update(source, second.id, thread => ({ ...thread, history: [{ question: 'Q', answer: 'A' }] }));
+  expect(new RegionStorage(dir).list(source).map(thread => thread.id)).toEqual([second.id, first.id]);
+
+  store.activate(source, second.id);
+  expect(store.open(source, firstAnchor).id).toBe(first.id);
+  expect(new RegionStorage(dir).list(source).map(thread => thread.id)).toEqual([second.id, first.id]);
+});

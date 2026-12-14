@@ -24,7 +24,6 @@ interface BoardLibraryOptions {
   trusted(event: IpcMainInvokeEvent): boolean;
   open(path: string): Promise<boolean>;
   layoutMode?(): TreeLayoutMode;
-  maxTextWidth?(): number | null;
   current?(): { path: string | null; token: string; generation: number; revision: number; board: Board } | null;
 }
 
@@ -86,7 +85,7 @@ async function isMissingBoard(path: string): Promise<boolean> {
   }
 }
 
-async function loadPreview(path: string, mode?: TreeLayoutMode, maxTextWidth?: number | null): Promise<BoardPreview> {
+async function loadPreview(path: string, mode?: TreeLayoutMode): Promise<BoardPreview> {
   try {
     if (!await isCanonical(path)) return unavailable;
 
@@ -106,7 +105,7 @@ async function loadPreview(path: string, mode?: TreeLayoutMode, maxTextWidth?: n
       if (length > maxPreviewBytes) return { kind: 'too-large' };
 
       const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks, length));
-      return { kind: 'ready', miniature: makeBoardMiniature(parseBoard(text), mode, undefined, maxTextWidth) };
+      return { kind: 'ready', miniature: makeBoardMiniature(parseBoard(text), mode) };
     } finally {
       await file.close();
     }
@@ -115,7 +114,7 @@ async function loadPreview(path: string, mode?: TreeLayoutMode, maxTextWidth?: n
   }
 }
 
-export function initBoardLibrary({ userData, window, trusted, open: openDocument, layoutMode, maxTextWidth, current }: BoardLibraryOptions) {
+export function initBoardLibrary({ userData, window, trusted, open: openDocument, layoutMode, current }: BoardLibraryOptions) {
   const profilePath = join(userData, 'board-library.json');
   const profile = readProfile(profilePath);
   const filenameOrder = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
@@ -235,12 +234,12 @@ export function initBoardLibrary({ userData, window, trusted, open: openDocument
     if (path.startsWith('current:')) {
       const doc = current?.();
       if (!doc || currentPreviewKey(doc) !== path) return unavailable;
-      return { kind: 'ready', miniature: makeBoardMiniature(doc.board, layoutMode?.(), undefined, maxTextWidth?.()) };
+      return { kind: 'ready', miniature: makeBoardMiniature(doc.board, layoutMode?.()) };
     }
     if (!permitted.has(path)) return unavailable;
     const preview = previewQueue.then(async () => {
       if (!permitted.has(path)) return unavailable;
-      const result = await loadPreview(path, layoutMode?.(), maxTextWidth?.());
+      const result = await loadPreview(path, layoutMode?.());
       if (result.kind === 'unavailable') await pruneIfMissing(path);
       return result;
     });

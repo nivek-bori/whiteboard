@@ -87,6 +87,11 @@ test('a signed-out provider leaves the empty chat with only the connection error
 
   const side = page.getByRole('complementary', { name: 'Chat' });
   await expect(side).toHaveText(connectionError, { useInnerText: true });
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect(side.getByRole('status')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(side.locator('.codex-sidebar-input')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  }
   await expect(side.getByRole('log', { name: 'Chat messages' })).toHaveCount(0);
   await expect(side.getByRole('textbox', { name: 'Message' })).toHaveValue('');
   await expect(side.getByRole('button', { name: 'Send' })).toBeDisabled();
