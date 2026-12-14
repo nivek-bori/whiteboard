@@ -186,6 +186,10 @@ export class BoardHistory {
     return this.reconstruct(Number(row.frame));
   }
 
+  get canUndo() {
+    return this.db.prepare('SELECT parent FROM frame WHERE id=?').get(this.track.cursor)?.parent != null;
+  }
+
   plan(direction: HistoryStep): Traversal | null {
     const { id, cursor } = this.track;
     const target = direction === 'undo'

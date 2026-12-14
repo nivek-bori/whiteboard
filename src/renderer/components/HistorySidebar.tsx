@@ -84,7 +84,7 @@ export function HistorySidebar({ token, version, previewActive, onDismiss, onPre
     </div>
     {error && <p role="alert">{error}</p>}
     <footer>
-      <button type="button" disabled={!selected || busy || loading || previewActive === false}
+      <button className="wb-primary-button" type="button" disabled={!selected || busy || loading || previewActive === false}
         onClick={() => { void restore(); }}>Restore Version</button>
     </footer>
   </aside>;
@@ -120,7 +120,7 @@ export function NamedVersionDialog({ token, onDismiss }: { token: string; onDism
         onChange={event => setName(event.target.value)} />
       {error && <p role="alert">{error}</p>}
       <div><button type="button" disabled={saving} onClick={onDismiss}>Cancel</button>
-        <button type="submit" disabled={saving || !name.trim()}>Save Version</button></div>
+        <button className="wb-primary-button" type="submit" disabled={saving || !name.trim()}>Save Version</button></div>
     </form>
   </div>;
 }

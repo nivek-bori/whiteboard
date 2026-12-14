@@ -14,7 +14,7 @@ test('moving a whole tree in a draft paints exactly one instance of each label a
   const chat=page.getByRole('complementary',{name:'Chat'});
   await chat.getByRole('textbox',{name:'Message'}).fill('Move the evidence tree to the right');
   await chat.getByRole('button',{name:'Send'}).click();
-  await expect(chat.getByRole('button',{name:'Apply',exact:true})).toBeVisible();
+  await expect(chat.getByRole('button',{name:'Apply to board',exact:true})).toBeVisible();
   for(const id of Object.keys(data.boxes)) {
     await expect(page.locator(`[data-box-id="${id}"], [data-draft-box-id="${id}"]`)).toHaveCount(1);
   }

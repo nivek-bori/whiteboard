@@ -2,6 +2,7 @@ import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { configureFixtureCodex, openSettings, nativeKey as shortcut } from './settings-helpers';
 import { test, expect, disk, templateFile, type Desktop } from './desktop';
+import { nativeAppearance } from './appearance-helper';
 
 async function nativeAccelerator(desk: Desktop, parent: string, label: string) {
   return desk.app.evaluate(({ Menu }, {parent, label}) => {
@@ -40,7 +41,7 @@ test('floating title, empty focus, selection and native traffic lights',async({d
   expect(await disk(file)).toMatchObject({schemaVersion:1});
 });
 
-test('switcher searches filenames, previews distinct boards and supports guarded new and open',async({desk},info)=>{
+test('switcher lists filenames and paths and supports guarded new and open',async({desk},info)=>{
   const {page}=desk;
   const first=path.join(desk.dir,'research.whiteboard'), second=path.join(desk.dir,'diagram.whiteboard');
   await copyFile(templateFile,first);
@@ -60,7 +61,13 @@ test('switcher searches filenames, previews distinct boards and supports guarded
   const research=dialog.getByRole('button',{name:'research.whiteboard',exact:true});
   const diagram=dialog.getByRole('button',{name:'diagram.whiteboard',exact:true});
   await expect(research).toBeVisible(); await expect(diagram).toBeVisible();
-  await expect(research.locator('svg')).toBeVisible();
+  await expect(research).toHaveText(/research\.whiteboard/);
+  await expect(research.locator('.wb-library-path')).toHaveText(/\/research\.whiteboard$/);
+  await expect(diagram).toHaveAttribute('aria-current', 'page');
+  await expect(dialog.locator('svg')).toHaveCount(0);
+  await nativeAppearance(desk.app, 'dark');
+  await expect(research.locator('.wb-library-filename')).toHaveCSS('color', 'rgb(255, 255, 255)');
+  await nativeAppearance(desk.app, 'light');
   await expect(dialog.getByRole('button')).toHaveCount(2);
   await mkdir(info.outputDir,{recursive:true}); await page.screenshot({path:info.outputPath('workspace-switcher.png')});
   await research.focus();
@@ -108,6 +115,8 @@ test('folder opt-in discovers unopened boards and keyboard search opens the righ
   const search=popup.getByRole('searchbox');
   await search.fill('NOTES');
   await search.press('ArrowDown');
+  await expect(cards.first()).toBeFocused();
+  await page.keyboard.press('ArrowDown');
   await expect(cards.nth(1)).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(popup).toHaveCount(0); await expect(desk.box('A separate board')).toBeVisible();
@@ -132,7 +141,7 @@ test('typing from the untitled board switcher uses search and Escape dismisses i
   await expect(page.getByTestId('canvas')).toBeFocused();
 });
 
-test('the switcher scrolls through more cards and removes confirmed stale files',async({desk})=>{
+test('the switcher scrolls through more rows and removes confirmed stale files',async({desk})=>{
   const {page}=desk;
   const folder=path.join(desk.dir,'many');
   const names=Array.from({length:52},(_,index)=>`Board ${index+1}.whiteboard`);
@@ -148,27 +157,25 @@ test('the switcher scrolls through more cards and removes confirmed stale files'
   const search=popup.getByRole('searchbox');
   const cards=popup.getByRole('button');
   await expect(cards).toHaveCount(48);
-  const dimensions = await popup.locator('.wb-library-grid').evaluate(grid => {
-    const [current, other] = Array.from(grid.children, el => el.getBoundingClientRect());
-    const gap = parseFloat(getComputedStyle(grid).gap);
-    return { columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
-      widthError: current.width - (2 * other.width + gap), heightError: current.height - (2 * other.height + gap) };
+  const dimensions = await popup.locator('.wb-library-list').evaluate(list => {
+    const row = list.getBoundingClientRect();
+    const [first, second] = Array.from(list.children, item => item.getBoundingClientRect());
+    return { widthError: row.width - first.width, sameColumn: first.x === second.x,
+      stacked: second.top >= first.bottom };
   });
-  expect(dimensions.columns).toBe(2);
-  expect(Math.abs(dimensions.widthError)).toBeLessThan(1);
-  expect(Math.abs(dimensions.heightError)).toBeLessThan(1);
+  expect(dimensions.widthError).toBeLessThan(1);
+  expect(dimensions.sameColumn && dimensions.stacked).toBe(true);
   await cards.first().focus();
   await page.keyboard.press('ArrowDown');
   await expect(cards.nth(1)).toBeFocused();
-  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowDown');
   await expect(cards.nth(2)).toBeFocused();
   await page.keyboard.press('ArrowUp');
-  await expect(cards.first()).toBeFocused();
+  await expect(cards.nth(1)).toBeFocused();
   await popup.locator('.wb-library-scroll').evaluate(element=>{element.scrollTop=element.scrollHeight;});
   await expect(cards).toHaveCount(53);
   const stale=popup.getByRole('button',{name:names[50],exact:true});
   await stale.scrollIntoViewIfNeeded();
-  await expect(stale.locator('svg')).toBeVisible();
   await rm(path.join(folder,names[50]));
   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
   await expect(stale).toHaveCount(0);
@@ -176,7 +183,6 @@ test('the switcher scrolls through more cards and removes confirmed stale files'
   const removed=path.join(folder,names[51]);
   const last=popup.getByRole('button',{name:names[51],exact:true});
   await last.scrollIntoViewIfNeeded();
-  await expect(last.locator('svg')).toBeVisible();
   await rm(removed);
   await last.press('Enter');
   await expect(last).toHaveCount(0);
@@ -186,7 +192,7 @@ test('the switcher scrolls through more cards and removes confirmed stale files'
   await expect(cards.first()).toHaveAccessibleName('Board 49.whiteboard');
 });
 
-test('floating composer keeps turns when toggled, stops replies, and records new shortcuts', async({desk},info)=>{
+test('sidebar transcript keeps turns when toggled, stops replies, and records new shortcuts', async({desk},info)=>{
   const {page}=desk;
   await desk.create('Graph fixture',180,150);
   const file=await desk.save('chat-test.whiteboard');
@@ -198,14 +204,14 @@ test('floating composer keeps turns when toggled, stops replies, and records new
   const side=page.getByRole('complementary',{name:'Chat'});
   await expect(side).toBeVisible();
   const bounds=await side.boundingBox(); const w=await page.evaluate(()=>innerWidth);
-  expect(bounds!.x).toBeGreaterThan(w/2); expect(bounds!.x+bounds!.width).toBeLessThan(w);
-  expect(bounds!.height).toBeLessThan(canvasBefore!.height/2);
-  expect(await viewport.boundingBox()).toEqual(canvasBefore);
+  expect(bounds!.x).toBeGreaterThan(w/2); expect(bounds!.x+bounds!.width).toBeCloseTo(w,0);
+  expect(bounds!.height).toBeGreaterThan(canvasBefore!.height * .8);
+  expect((await viewport.boundingBox())!.width).toBeLessThan(canvasBefore!.width);
   await desk.box('Graph fixture').click();
   const inspector=page.locator('[data-selection-inspector]');
   await expect(inspector).toBeVisible();
   const inspectorBounds=(await inspector.boundingBox())!;
-  expect(inspectorBounds.y+inspectorBounds.height).toBeLessThan(bounds!.y);
+  expect(inspectorBounds.x+inspectorBounds.width).toBeLessThan(bounds!.x);
   await expect(side.getByText(/Sends this board’s boxes/)).toHaveCount(0);
   await expect(side.getByRole('button',{name:/Choose Codex|Reset/i})).toHaveCount(0);
   const input=side.getByRole('textbox',{name:'Message'}); const send=side.getByRole('button',{name:'Send',exact:true});
@@ -216,7 +222,7 @@ test('floating composer keeps turns when toggled, stops replies, and records new
   await page.getByRole('button',{name:'Show Chat Sidebar'}).click();
   await expect(side.getByRole('group',{name:'Assistant'})).toContainText('Boxes: Graph fixture');
   await input.fill('And previously?'); await send.click();
-  await expect(side.getByRole('group',{name:'Assistant'})).toContainText('Previous: What is on the board');
+  await expect(side.getByRole('group',{name:'Assistant'}).last()).toContainText('Previous: What is on the board');
   await mkdir(info.outputDir,{recursive:true}); await page.screenshot({path:info.outputPath('workspace-chat.png')});
   await input.fill('Wait'); await send.click();
   await side.getByRole('button',{name:'Stop',exact:true}).click();

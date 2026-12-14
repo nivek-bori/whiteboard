@@ -4,7 +4,7 @@ import { colors } from '../../src/shared/board-style';
 import { nativeAppearance } from './appearance-helper';
 import { test, expect, disk } from './desktop';
 
-test('styles mixed canvas selections in one undo and renders saved styles in both themes and previews', async ({ desk }) => {
+test('styles mixed canvas selections in one undo and renders saved styles in both themes', async ({ desk }) => {
   const { page } = desk;
   const file = path.join(desk.dir, 'Styled graph.whiteboard');
   await writeFile(file, JSON.stringify({
@@ -94,8 +94,7 @@ test('styles mixed canvas selections in one undo and renders saved styles in bot
 
   await page.getByRole('button', { name: 'Switch Whiteboard', exact: true }).click();
   const card = page.getByRole('button', { name: 'Styled graph.whiteboard', exact: true });
-  await expect(card.locator('svg text').filter({ hasText: 'Revised' })).toHaveCSS('font-family', 'Menlo, monospace');
-  await expect(card.locator('svg path')).toHaveCSS('stroke', 'rgb(255, 192, 52)');
+  await expect(card).toHaveAttribute('aria-current', 'page');
   await card.click();
   await expect(page.getByRole('region', { name: 'Whiteboards', exact: true })).toHaveCount(0);
   await expect(source).toHaveAttribute('data-board-color', 'yellow');

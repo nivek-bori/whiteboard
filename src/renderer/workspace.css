@@ -1,15 +1,14 @@
 .workspace-root, .workspace-content { width: 100%; height: 100%; }
-.workspace-root { position: relative; overflow: hidden; }
+.workspace-root {
+  position: relative;
+  overflow: hidden;
+  --wb-primary-fill: #226fd6;
+  --wb-primary-hover: #195ebd;
+  --wb-primary-pressed: #1453a7;
+}
 .workspace-content { display: flex; }
 .workspace-board { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; }
 .workspace-header-layer { position: absolute; inset: 0 0 auto; z-index: 12; }
-.workspace-chat-host {
-  position: absolute;
-  bottom: 72px;
-  right: 14px;
-  z-index: 9;
-  width: min(336px, calc(100% - 28px));
-}
 .workspace-chat-host[hidden] { display: none; }
 .workspace-settings-host { position: absolute; inset: 0; }
 .workspace-board .file-status { top: 48px; }
@@ -36,25 +35,6 @@
   outline: 2px solid var(--wb-selection);
   outline-offset: 2px;
 }
-
-@media (max-height: 560px) {
-  .workspace-chat-host {
-    left: 14px;
-    right: auto;
-    max-width: calc(100% - 186px);
-  }
-}
-
-.workspace-region-host {
-  position: absolute;
-  z-index: 10;
-  --region-width: min(320px, calc(100% - 16px));
-  --region-height: min(440px, calc(100% - 64px));
-  width: var(--region-width);
-  max-height: var(--region-height);
-}
-.region-error { position:absolute; left:14px; bottom:64px; z-index:11; padding:8px; background:var(--wb-warning-surface); color:var(--wb-warning-ink); }
-.region-error button { margin-inline-start:8px; }
 
 .canvas-and-graph { width:100%; height:100%; display:flex; overflow:hidden; }
 .canvas-column { flex:1; position:relative; min-width:0; height:100%; overflow:hidden; }
@@ -84,16 +64,21 @@
   width: 30px;
   height: 28px;
   padding: 0;
-  border: 1px solid transparent;
-  border-radius: 6px;
+  border: 0;
+  border-radius: 7px;
   background: transparent;
   color: inherit;
   cursor: pointer;
 }
-.workspace-navigation-actions button:hover { background: var(--wb-hover); }
-.workspace-navigation-actions button[aria-pressed="true"] {
-  border-color: var(--wb-selection);
-  background: var(--wb-hover);
+.workspace-navigation-actions button[aria-pressed] {
+  color: color-mix(in srgb, var(--wb-ink) 69%, var(--wb-canvas));
+}
+.workspace-navigation-actions button[aria-pressed]:hover { color: var(--wb-ink); }
+.workspace-navigation-actions button[aria-pressed="true"],
+.workspace-navigation-actions button[aria-pressed]:active { color: var(--wb-selection); }
+.workspace-navigation-actions .workspace-navigation-close:hover { background: var(--wb-hover); }
+.workspace-navigation-actions .workspace-navigation-close:active {
+  background: color-mix(in srgb, var(--wb-hover) 88%, var(--wb-ink));
 }
 .workspace-navigation-actions button:focus-visible {
   outline: 2px solid var(--wb-selection);
@@ -102,8 +87,8 @@
 .workspace-navigation-close { margin-inline-start: auto; }
 .workspace-navigation-content { flex: 1; min-height: 0; }
 .workspace-content .workspace-chat-host {
-  position:relative; inset:auto; bottom:auto; left:auto; right:auto; width:clamp(225px,28vw,420px);
-  max-width:32%; min-width:0; height:100%; box-sizing:border-box; overflow:hidden; flex:none;
+  position:relative; inset:auto; bottom:auto; left:auto; right:auto; width:clamp(300px,30.5vw,460px);
+  max-width:40%; min-width:0; height:100%; box-sizing:border-box; overflow:hidden; flex:none;
   z-index:auto; background:var(--wb-canvas); border-inline-start:1px solid var(--wb-panel-border);
 }
 .workspace-content .local-graph { max-width:44%; position:relative; background:var(--wb-canvas); }
@@ -113,7 +98,6 @@
 .version-preview { position:absolute; inset:0; overflow:hidden; z-index:7; background:var(--wb-canvas); }
 .return-current { position:absolute; bottom:16px; left:50%; transform:translateX(-50%); padding:7px 12px; border-radius:6px;
   border:1px solid var(--wb-panel-border); color:var(--wb-ink); background:var(--wb-canvas); cursor:pointer; }
-.workspace-region-host { overflow:auto; }
 @media (prefers-color-scheme:dark) {
   .workspace-root { --wb-surface:var(--wb-canvas); --wb-panel-border:#424246; --wb-button-surface:var(--wb-canvas); }
   .wb-canvas-shell .wb-selection-inspector { background:var(--wb-canvas); }

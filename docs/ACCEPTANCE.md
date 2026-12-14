@@ -1,5 +1,14 @@
 # Whiteboard acceptance report
 
+## Whiteboard 1.13.0
+
+- Verified the right sidebar’s Transcript first layout with a deterministic CLI fixture. Branching after a reply preserved the original conversation and excluded later messages from the new branch. The chat retained its active transcript when hidden.
+- Command-I opened the sidebar for a selected label and text range. Deletion of a selected box removed its attached arrow after Apply and the sidebar undo action restored both. Selecting only an arrow preserved both endpoints. Selecting a phrase preserved the rest of the text. Selection scope blocked sends against a deleted target.
+- Whiteboards appeared as searchable rows with filenames and paths. Checked version preview and restore, navigation icon styling, duplicate names and stale files. Zoom shortcuts affected the focused graph or canvas independently, including zoom below fit.
+- TypeScript, 124 relevant unit checks across focused runs and 25 packaged Electron scenarios passed. The chat tests used synthetic boards.
+
+[Implementation plan](TRANSCRIPT_PLAN.md)
+
 ## Whiteboard 1.12.0
 
 - Tested the folder and history controls above search, keyboard shortcuts, escaping the sidebar, and returning from a version preview without changing the board. A committed canvas edit appeared in the active board thumbnail while the library was open.

@@ -1,7 +1,6 @@
 import { expect, test } from 'vitest';
 import { emptyBoard } from '../../src/shared/board';
 import { estimateBoardLayout } from '../../src/shared/estimated-bounds';
-import { makeBoardMiniature } from '../../src/shared/board-library-preview';
 
 test('estimated geometry leaves flexible text unlimited and wraps only explicit widths', () => {
   const board = emptyBoard();
@@ -12,6 +11,5 @@ test('estimated geometry leaves flexible text unlimited and wraps only explicit 
   expect(unlimited.get('auto')!.w).toBeGreaterThan(unlimited.get('small')!.w);
   expect(unlimited.get('fixed')!.w).toBe(200);
   expect(unlimited.get('fixed')!.h).toBeGreaterThan(unlimited.get('auto')!.h);
-  expect(makeBoardMiniature(board).boxes.find(b => b.id === 'auto')?.lines).toEqual(['abcdefghij']);
   expect(board.boxes.auto.width).toBeUndefined();
 });

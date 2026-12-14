@@ -1,17 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
-import { constants } from 'node:fs';
-import { lstat, mkdir, open, readdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { dialog, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
-import { parseBoard, type Board } from '../shared/board';
-import { makeBoardMiniature } from '../shared/board-library-preview';
-import { boardLibraryIpc, type BoardCatalog, type BoardCatalogEntry, type BoardPreview } from '../shared/board-library';
-import type { TreeLayoutMode } from '../shared/tree-layout-mode';
-
+import { boardLibraryIpc, type BoardCatalog, type BoardCatalogEntry } from '../shared/board-library';
 const maxRecent = 100;
-const maxPreviewBytes = 2 * 1024 * 1024;
-const unavailable: BoardPreview = { kind: 'unavailable' };
 
 interface CatalogProfile {
   recent: string[];
@@ -23,17 +16,12 @@ interface BoardLibraryOptions {
   window(): BrowserWindow | null;
   trusted(event: IpcMainInvokeEvent): boolean;
   open(path: string): Promise<boolean>;
-  layoutMode?(): TreeLayoutMode;
-  current?(): { path: string | null; token: string; generation: number; revision: number; board: Board } | null;
+  current?(): { path: string | null; token: string } | null;
 }
 
 export function boardDisplayPath(path: string, home = homedir()) {
   if (path === home) return '~';
   return path.startsWith(home + '/') ? '~' + path.slice(home.length) : path;
-}
-
-function currentPreviewKey(doc: { token: string }) {
-  return `current:${doc.token}`;
 }
 
 function catalogEntry(path: string): BoardCatalogEntry {
@@ -85,42 +73,12 @@ async function isMissingBoard(path: string): Promise<boolean> {
   }
 }
 
-async function loadPreview(path: string, mode?: TreeLayoutMode): Promise<BoardPreview> {
-  try {
-    if (!await isCanonical(path)) return unavailable;
-
-    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    try {
-      const info = await file.stat();
-      if (!info.isFile()) return unavailable;
-      if (info.size > maxPreviewBytes) return { kind: 'too-large' };
-
-      // A file can grow after stat. The stream has an inclusive byte limit.
-      const chunks: Buffer[] = [];
-      let length = 0;
-      for await (const chunk of file.createReadStream({ start: 0, end: maxPreviewBytes, autoClose: false })) {
-        chunks.push(chunk);
-        length += chunk.length;
-      }
-      if (length > maxPreviewBytes) return { kind: 'too-large' };
-
-      const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks, length));
-      return { kind: 'ready', miniature: makeBoardMiniature(parseBoard(text), mode) };
-    } finally {
-      await file.close();
-    }
-  } catch {
-    return unavailable;
-  }
-}
-
-export function initBoardLibrary({ userData, window, trusted, open: openDocument, layoutMode, current }: BoardLibraryOptions) {
+export function initBoardLibrary({ userData, window, trusted, open: openDocument, current }: BoardLibraryOptions) {
   const profilePath = join(userData, 'board-library.json');
   const profile = readProfile(profilePath);
   const filenameOrder = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
   let permitted = new Set<string>();
   let profileQueue: Promise<unknown> = Promise.resolve();
-  let previewQueue: Promise<unknown> = Promise.resolve();
 
   function withProfile<T>(operation: (stored: CatalogProfile) => Promise<T>): Promise<T> {
     const result = profileQueue.then(async () => operation(await profile));
@@ -194,10 +152,9 @@ export function initBoardLibrary({ userData, window, trusted, open: openDocument
     const currentPath = doc?.path ? await realpath(doc.path).catch(() => doc.path) : null;
     const entries = paths.filter(path => path !== currentPath).map(catalogEntry);
     if (doc) {
-      const key = currentPreviewKey(doc);
       const active = currentPath ? catalogEntry(currentPath)
-        : { filename: 'Untitled', path: key, folder: '', displayPath: 'Untitled' };
-      entries.unshift({ ...active, currentPreview: key });
+        : { filename: 'Untitled', path: 'current:' + doc.token, folder: '', displayPath: 'Untitled' };
+      entries.unshift({ ...active, current: true });
     }
     return { entries, unavailableFolders: unavailableFolders.map(path => boardDisplayPath(path)) };
   }
@@ -228,24 +185,6 @@ export function initBoardLibrary({ userData, window, trusted, open: openDocument
       refresh();
     });
   }
-
-  ipcMain.handle(boardLibraryIpc.preview, (event, path: unknown) => {
-    if (!trusted(event) || typeof path !== 'string') return unavailable;
-    if (path.startsWith('current:')) {
-      const doc = current?.();
-      if (!doc || currentPreviewKey(doc) !== path) return unavailable;
-      return { kind: 'ready', miniature: makeBoardMiniature(doc.board, layoutMode?.()) };
-    }
-    if (!permitted.has(path)) return unavailable;
-    const preview = previewQueue.then(async () => {
-      if (!permitted.has(path)) return unavailable;
-      const result = await loadPreview(path, layoutMode?.());
-      if (result.kind === 'unavailable') await pruneIfMissing(path);
-      return result;
-    });
-    previewQueue = preview.catch(() => {});
-    return preview;
-  });
 
   ipcMain.handle(boardLibraryIpc.open, async (event, path: unknown) => {
     if (!trusted(event) || typeof path !== 'string' || !permitted.has(path)) return false;

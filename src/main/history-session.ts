@@ -48,6 +48,12 @@ export class HistorySession {
     } else this.queue({ type: 'record', board, external });
   }
 
+  get canUndo() {
+    if (this.error) return false;
+    try { return this.store?.canUndo ?? false; }
+    catch { return false; }
+  }
+
   prepare(direction: HistoryStep) {
     this.plan = this.flush().plan(direction) ?? undefined;
     return this.plan?.board;

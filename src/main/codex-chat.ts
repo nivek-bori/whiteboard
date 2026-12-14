@@ -5,17 +5,16 @@ import type { BrowserWindow, IpcMainInvokeEvent } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { RegionStorage } from './region-storage';
-import { existingRegion, validRegionAnchor, type RegionThread } from '../shared/region-chat';
+import { existingRegion, sameRegion, validRegionAnchor, type RegionAnchor } from '../shared/region-chat';
 import type { Board } from '../shared/board';
 import { codexChatIpc, globalDraftColor, maxCodexMessageLength } from '../shared/codex-chat';
-import type { CodexConnection, CodexDraft, CodexDraftResult, CodexReply } from '../shared/codex-chat';
+import type { CodexConnection, CodexDraft, CodexDraftResult, CodexExchange, CodexReply, CodexSendOptions } from '../shared/codex-chat';
 import { mergeDraft } from '../shared/draft-merge';
 import { enforceEditScope } from './codex-edit-scope';
-import { applyCodexProposal } from './codex-chat-edits';
+import { applyCodexProposal, maxCodexAnswerLength } from './codex-chat-edits';
 import {
   isExecutable, makeCodexPrompt, probeCodex, runCodexTurn,
-  type CodexDraftContext, type CodexExchange, type CodexProbe,
+  type CodexDraftContext, type CodexProbe,
 } from './codex-chat-provider';
 
 interface EditBase {
@@ -36,7 +35,38 @@ interface CodexChatOptions {
 
 const draftFailure = (error: string): CodexDraftResult => ({ ok: false, error });
 const staleDraft = 'This Codex draft is no longer available on this board.';
+const staleSelection = 'The selection has changed. Select text or objects on the current board again.';
 const draftBusy = 'Wait for the current Codex action to finish.';
+
+interface PendingDraft {
+  token: string;
+  draft: CodexDraft;
+  selection?: RegionAnchor;
+  history?: CodexExchange[];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function validExchange(value: unknown): value is CodexExchange {
+  return isRecord(value) && typeof value.question === 'string' && value.question.trim().length > 0 &&
+    value.question.length <= maxCodexMessageLength && typeof value.answer === 'string' &&
+    value.answer.length <= maxCodexAnswerLength;
+}
+
+function validSendOptions(value: unknown): value is CodexSendOptions {
+  if (!isRecord(value)) return false;
+  const { selection, history } = value;
+  return (selection === undefined || validRegionAnchor(selection)) &&
+    (history === undefined || (Array.isArray(history) && Array.from(history).every(validExchange)));
+}
+
+function sameDraftContext(draft: PendingDraft, selection?: RegionAnchor, history?: CodexExchange[]): boolean {
+  if (draft.selection ? !selection || !sameRegion(draft.selection, selection) : selection !== undefined) return false;
+  if (!draft.history || !history) return draft.history === history;
+  return draft.history.every((turn, i) => turn.question === history[i]?.question && turn.answer === history[i]?.answer);
+}
 
 export function initCodexChat(options: CodexChatOptions) {
   const preference = join(options.userData, 'codex-chat.json');
@@ -51,11 +81,9 @@ export function initCodexChat(options: CodexChatOptions) {
     // An absent or malformed preference falls back to automatic discovery.
   }
 
-  const regions = new RegionStorage(options.userData);
   let epoch = 0;
   let history: CodexExchange[] = [];
-  let pending: { token: string; draft: CodexDraft } | null = null;
-  let activeThreadId: string | undefined;
+  let pending: PendingDraft | null = null;
   let active: AbortController | null = null;
   let applying: AbortController | null = null;
   let probing: { controller: AbortController; promise: Promise<CodexConnection> } | null = null;
@@ -146,48 +174,18 @@ export function initCodexChat(options: CodexChatOptions) {
     }
   });
 
-  function requireDocument(event: IpcMainInvokeEvent, token: unknown) {
-    const source = sourceFor(event, token);
-    if (!source) throw new Error('The board has changed.');
-    return source;
-  }
-
-  ipcMain.handle(codexChatIpc.listRegions, (event, token) => regions.list(requireDocument(event, token)));
-  ipcMain.handle(codexChatIpc.activateRegion, (event, token, id: unknown) => {
-    const source = requireDocument(event, token);
-    if (typeof id !== 'string') throw new Error('Invalid selection chat.');
-    regions.activate(source, id);
-  });
-  ipcMain.handle(codexChatIpc.deleteRegion, (event, token, id: unknown) => {
-    const source = requireDocument(event, token);
-    if (typeof id !== 'string') throw new Error('Invalid selection chat.');
-    if (applying && pending?.draft.threadId === id) throw new Error('Wait for Apply to finish.');
-    regions.remove(source, id);
-    if (pending?.draft.threadId === id) pending = null;
-    if (active && activeThreadId === id) active.abort();
-  });
-  ipcMain.handle(codexChatIpc.openRegion, (event, token, anchor: unknown) => {
-    const source = requireDocument(event, token);
-    if (!validRegionAnchor(anchor) || !existingRegion(source.board, anchor)) {
-      throw new Error('Select text or objects on the current board.');
-    }
-    return regions.open(source, anchor);
-  });
-  ipcMain.handle(codexChatIpc.updateRegionAnchor, (event, token, id, anchor: unknown) => {
-    const source = requireDocument(event, token);
-    if (!validRegionAnchor(anchor) || anchor.kind !== 'text') throw new Error('Invalid text anchor.');
-    regions.update(source, id, (thread) => {
-      if (thread.anchor.kind !== 'text' || anchor.boxId !== thread.anchor.boxId) throw new Error('Anchor mismatch.');
-      return { ...thread, anchor };
-    });
-  });
-
-  async function send(event: IpcMainInvokeEvent, token: unknown, message: unknown, thread?: RegionThread): Promise<CodexReply> {
+  async function send(event: IpcMainInvokeEvent, token: unknown, message: unknown, sendOptions: unknown): Promise<CodexReply> {
     const source = sourceFor(event, token);
     if (!source) return { kind: 'stopped' };
     if (typeof message !== 'string' || message.length > maxCodexMessageLength || !message.trim()) {
       return { kind: 'error', detail: 'Enter a message up to 8,000 characters.' };
     }
+    if (sendOptions !== undefined && !validSendOptions(sendOptions)) {
+      return { kind: 'error', detail: 'Invalid Codex conversation history or selection.' };
+    }
+    const { selection, history: branchHistory } = sendOptions ?? {};
+    if (selection && !existingRegion(source.board, selection)) return { kind: 'error', detail: staleSelection };
+    const priorTurns = branchHistory?.map(({ question, answer }) => ({ question, answer })) ?? (selection ? [] : history);
     if (active) return { kind: 'error', detail: 'Wait for the current reply or press Stop.' };
     if (applying) return { kind: 'error', detail: draftBusy };
     const installation = connection?.installation;
@@ -197,7 +195,8 @@ export function initCodexChat(options: CodexChatOptions) {
     const base = source.board;
     let working = base;
     let draftContext: CodexDraftContext | undefined;
-    const prior = pending?.token === source.token && pending.draft.threadId === thread?.id ? pending.draft : undefined;
+    const prior = pending?.token === source.token && sameDraftContext(pending, selection, branchHistory)
+      ? pending.draft : undefined;
     if (prior) {
       const rebased = mergeDraft(prior.base, prior.candidate, base);
       if (rebased.ok) {
@@ -207,7 +206,7 @@ export function initCodexChat(options: CodexChatOptions) {
         draftContext = { kind: 'conflict', prior, error: rebased.error };
       }
     }
-    let promptAnchor = thread?.anchor;
+    let promptAnchor = selection;
     if (promptAnchor?.kind === 'text' && draftContext?.kind === 'preview') {
       const { boxId, start, end, quote } = promptAnchor;
       const original = base.boxes[boxId]?.text;
@@ -218,61 +217,53 @@ export function initCodexChat(options: CodexChatOptions) {
         promptAnchor = { ...promptAnchor, end: previewEnd, quote: edited.slice(start, previewEnd) };
       }
     }
-    const prompt = makeCodexPrompt(working, thread?.history ?? history, question, draftContext, promptAnchor);
+    const prompt = makeCodexPrompt(working, priorTurns, question, draftContext, promptAnchor);
     if (!prompt) {
       return { kind: 'error', detail: 'This board is too large to send to Codex. Try a smaller board.' };
     }
     const controller = new AbortController();
-    activeThreadId = thread?.id;
     active = controller;
     try {
       const reply = await runCodexTurn(installation, prompt, controller.signal, options.modelChoice?.());
-      if (active !== controller || controller.signal.aborted || !sourceFor(event, token)) return { kind: 'stopped' };
+      const current = sourceFor(event, token);
+      if (active !== controller || controller.signal.aborted || !current) return { kind: 'stopped' };
+      if (selection && !existingRegion(current.board, selection)) return { kind: 'error', detail: staleSelection };
       if (reply.kind !== 'proposal') return reply;
       const { proposal } = reply;
       let draft: CodexDraft | undefined;
       if (proposal.operations.length > 0) {
-        if (pending && pending.draft.threadId !== thread?.id) {
+        if (pending && !prior) {
           return { kind: 'error', detail: 'Apply or discard the pending draft in its original conversation before proposing another edit.' };
         }
         try {
           const candidate = applyCodexProposal(working, question, proposal, options.layoutMode?.());
-          if (thread) enforceEditScope(base, candidate, thread.anchor);
-          draft = { id: randomUUID(), color: thread?.color ?? globalDraftColor, base, candidate, ...(thread && { threadId: thread.id }) };
+          if (selection) enforceEditScope(base, candidate, selection);
+          draft = { id: randomUUID(), color: globalDraftColor, base, candidate };
         } catch (error) {
           const detail = error instanceof Error ? error.message : 'Codex proposed an invalid board edit.';
           return { kind: 'error', detail };
         }
       }
       const exchange = { question, answer: proposal.answer };
-      let updated: RegionThread | undefined;
-      if (thread) {
-        const current = sourceFor(event, token);
-        if (!current) return { kind: 'stopped' };
-        updated = regions.update(current, thread.id, latest => ({ ...latest, history: [...latest.history, exchange] }));
-      } else {
+      if (!branchHistory && !selection) {
         history.push(exchange);
         if (history.length > 100) history.shift();
       }
-      if (draft) pending = { token: source.token, draft };
-      return { kind: 'answer', text: proposal.answer, ...(draft && { draft }), ...(updated && { thread: updated }) };
+      if (draft) {
+        pending = { token: source.token, draft, selection, history: branchHistory && [...priorTurns, exchange] };
+      }
+      return { kind: 'answer', text: proposal.answer, ...(draft && { draft }) };
     } finally {
       if (active === controller) active = null;
     }
   }
 
-  ipcMain.handle(codexChatIpc.send, (event, token, message) => send(event, token, message));
-  ipcMain.handle(codexChatIpc.sendRegion, (event, token, id, message) => {
-    const source = requireDocument(event, token);
-    const thread = regions.list(source).find(t => t.id === id);
-    if (!thread) throw new Error('The selected conversation is unavailable.');
-    return send(event, token, message, thread);
-  });
+  ipcMain.handle(codexChatIpc.send, send);
 
-  ipcMain.handle(codexChatIpc.applyDraft, async (event, token: unknown, id: unknown, threadId?: unknown): Promise<CodexDraftResult> => {
+  ipcMain.handle(codexChatIpc.applyDraft, async (event, token: unknown, id: unknown): Promise<CodexDraftResult> => {
     const source = sourceFor(event, token);
     const proposal = pending;
-    if (!source || !proposal || proposal.token !== source.token || proposal.draft.id !== id || proposal.draft.threadId !== threadId) return draftFailure(staleDraft);
+    if (!source || !proposal || proposal.token !== source.token || proposal.draft.id !== id) return draftFailure(staleDraft);
     if (active || applying) return draftFailure(draftBusy);
     if (source.blocked) {
       return draftFailure('Finish the active board action or resolve the file conflict, then apply the draft again.');
@@ -280,11 +271,10 @@ export function initCodexChat(options: CodexChatOptions) {
     const { base, candidate } = proposal.draft;
     const merged = mergeDraft(base, candidate, source.board);
     if (!merged.ok) return merged;
-    if (proposal.draft.threadId) {
-      const thread = regions.list(source).find(t => t.id === proposal.draft.threadId);
-      if (!thread) return draftFailure(staleDraft);
-      try { enforceEditScope(source.board, merged.board, thread.anchor); }
-      catch (error) { return draftFailure(error instanceof Error ? error.message : 'Selection changed.'); }
+    if (proposal.selection) {
+      if (!existingRegion(source.board, proposal.selection)) return draftFailure(staleSelection);
+      try { enforceEditScope(source.board, merged.board, proposal.selection); }
+      catch (error) { return draftFailure(error instanceof Error ? error.message : staleSelection); }
     }
     if (merged.board === source.board) {
       pending = null;
@@ -309,17 +299,17 @@ export function initCodexChat(options: CodexChatOptions) {
     return draftFailure('Whiteboard couldn’t apply the draft. Check the current board and try applying again.');
   });
 
-  ipcMain.handle(codexChatIpc.discardDraft, (event, token: unknown, id: unknown, threadId?: unknown): CodexDraftResult => {
+  ipcMain.handle(codexChatIpc.discardDraft, (event, token: unknown, id: unknown): CodexDraftResult => {
     const source = sourceFor(event, token);
-    if (!source || !pending || pending.token !== source.token || pending.draft.id !== id || pending.draft.threadId !== threadId) return draftFailure(staleDraft);
+    if (!source || !pending || pending.token !== source.token || pending.draft.id !== id) return draftFailure(staleDraft);
     if (active || applying) return draftFailure(draftBusy);
     pending = null;
     return { ok: true };
   });
 
-  ipcMain.handle(codexChatIpc.stop, (event, token: unknown, id?: unknown) => {
-    if (sourceFor(event, token) && activeThreadId === id) active?.abort();
+  ipcMain.handle(codexChatIpc.stop, (event, token: unknown) => {
+    if (sourceFor(event, token)) active?.abort();
   });
 
-  return { reset, syncPath(token: string, path: string) { regions.sync({ token, path }); } };
+  return { reset };
 }

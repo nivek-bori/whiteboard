@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { CodexConnection, CodexReply } from '../../shared/codex-chat';
+import type { CodexConnection, CodexReply, CodexSendOptions } from '../../shared/codex-chat';
 
 type CheckAction = 'connect' | 'chooseBinary';
 
@@ -49,7 +49,7 @@ export function useCodexConnection(token: string | undefined, visible: boolean) 
     if (visible && !status) void check();
   }, [visible, status, check]);
 
-  async function send(message: string): Promise<CodexReply> {
+  async function send(message: string, options?: CodexSendOptions): Promise<CodexReply> {
     if (!token || token !== currentToken.current || status?.state !== 'ready' ||
       checkingRef.current || sendingRef.current?.token === token) {
       return { kind: 'error', detail: 'Check the Codex connection and try again.' };
@@ -60,7 +60,7 @@ export function useCodexConnection(token: string | undefined, visible: boolean) 
     try {
       let reply: CodexReply;
       try {
-        reply = await window.codexChat.send(token, message);
+        reply = await window.codexChat.send(token, message, options);
       } catch {
         reply = { kind: 'error', detail: 'Couldn’t send the message. Check the connection and try again.', reconnect: true };
       }

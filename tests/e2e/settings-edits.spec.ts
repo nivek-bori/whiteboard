@@ -44,13 +44,13 @@ test('a connected draft is visible off disk and applies as one undoable edit',as
   await expect(preview).toBeVisible();
   await page.getByTestId('canvas').dispatchEvent('wheel',{deltaX:2500,deltaY:2500,bubbles:true,cancelable:true});
   await expect(preview).not.toBeInViewport();
-  await chat.getByRole('button',{name:'View Draft'}).click();
+  await chat.getByRole('button',{name:'View draft'}).click();
   await expect(preview).toBeInViewport();
   await chat.getByRole('button',{name:'Close Chat'}).click();
   await expect(preview).toBeInViewport();
   await page.getByRole('button',{name:'Open Draft'}).click();
-  await chat.getByRole('button',{name:'Apply',exact:true}).click();
-  await expect(chat.getByRole('button',{name:'Apply',exact:true})).toHaveCount(0);
+  await chat.getByRole('button',{name:'Apply to board',exact:true}).click();
+  await expect(chat.getByRole('button',{name:'Apply to board',exact:true})).toHaveCount(0);
   await expect(preview).toHaveCount(0);
   await expect(desk.box('Added by Codex')).toHaveCount(1);
   await expect(desk.arrows).toHaveCount(2);
@@ -78,7 +78,7 @@ test('an in-flight draft merges with an unrelated external edit on Apply',async(
   await expect(preview).toBeVisible();
   expect(await readFile(file,'utf8')).toBe(raw);
   await expect(desk.boxes).toHaveCount(2);
-  await desk.page.getByRole('button',{name:'Apply',exact:true}).click();
+  await desk.page.getByRole('button',{name:'Apply to board',exact:true}).click();
   await expect.poll(async()=>Boolean((await disk(file)).boxes['codex-delayed'])).toBe(true);
   expect((await disk(file)).boxes.claim.text).toBe('Externally revised');
 });
@@ -103,7 +103,7 @@ test('reviewing a draft after an overlapping live edit keeps it available on con
   const visibility=chat.getByRole('button',{name:'Show draft layer'});
   await visibility.click(); await expect(desk.box('Conflicting live title')).toBeVisible();
   await visibility.click(); await expect(desk.box('Conflicting live title')).toHaveCount(0);
-  await chat.getByRole('button',{name:'Apply',exact:true}).click();
+  await chat.getByRole('button',{name:'Apply to board',exact:true}).click();
   await expect(chat.getByRole('status')).toContainText(/draft conflicts/i);
   await expect(preview).toBeVisible();
   await chat.getByRole('button',{name:'Discard',exact:true}).click();
@@ -117,7 +117,7 @@ test('draft removal and movement marks render in both appearances and clear on s
   const initial=await readFile(file,'utf8');
   await ask(desk,'Remove claim and move evidence');
   const chat=page.getByRole('complementary',{name:'Chat'});
-  await expect(chat.getByText('Draft',{exact:true})).toBeVisible();
+  await expect(chat.getByRole('region',{name:'Proposed changes'})).toBeVisible();
   const removal=page.locator('[data-draft-box-outline="claim"] .wb-draft-mark');
   const connector=page.locator('[data-draft-arrow-id="supports"] .wb-draft-connector.is-removed');
   const moved=page.locator('[data-draft-box-id="evidence"]');
@@ -138,7 +138,7 @@ test('draft removal and movement marks render in both appearances and clear on s
   await desk.menu('New');
   await expect(desk.boxes).toHaveCount(0);
   await expect(page.locator('.wb-draft-overlay')).toHaveCount(0);
-  await expect(chat.getByRole('button',{name:'History',exact:true})).toHaveCount(0);
+  await expect(chat.getByRole('group',{name:'You'})).toHaveCount(0);
   expect(await readFile(file,'utf8')).toBe(initial);
 });
 

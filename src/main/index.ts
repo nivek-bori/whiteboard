@@ -46,7 +46,7 @@ const profile = app.commandLine.getSwitchValue('user-data-dir');
 if (profile) app.setPath('userData', resolve(profile));
 
 function state(source: BoardFile): WindowState {
-  return { ...source.snapshot(), sequence, layoutMode };
+  return { ...source.snapshot(), sequence, layoutMode, canUndo: source.history?.canUndo ?? false };
 }
 
 function publish(source: BoardFile) {
@@ -56,7 +56,6 @@ function publish(source: BoardFile) {
     cataloguedPath = source.currentPath;
     library.remember(source.currentPath);
     library.refresh();
-    try { chat.syncPath(source.token, source.currentPath); } catch { /* Chat IPC reports storage errors separately from board saves. */ }
   }
   sequence += 1;
   const view = state(source);
@@ -576,7 +575,7 @@ app.whenReady().then(() => {
   workspaceShell = initWorkspaceShell({ ...host, refreshMenu: installMenu });
   library = initBoardLibrary({
     ...host, open: async path => (await enqueue(() => openPath(path))) === true,
-    current: () => document ? { ...document.snapshot(), path: document.currentPath } : null,
+    current: () => document ? { token: document.token, path: document.currentPath } : null,
   });
   chat = initCodexChat({
     modelChoice: models.current,

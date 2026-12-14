@@ -65,8 +65,7 @@ export function WorkspaceHeader({ filename, chatOpen, navigationOpen, onChat, on
           onClick={onChat}>
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
             strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <rect x="3.5" y="5" width="17" height="14" rx="2" />
-            <path d="M14.5 5v14m3-9.5h.75m-.75 3h.75" />
+            <path d="M7.5 17H6a3.5 3.5 0 0 1-3.5-3.5v-6A3.5 3.5 0 0 1 6 4h12a3.5 3.5 0 0 1 3.5 3.5v6A3.5 3.5 0 0 1 18 17h-6l-4.5 4z" />
           </svg>
         </button>
         <button type="button" aria-label="Settings" aria-haspopup="dialog"

@@ -6,10 +6,17 @@
 }
 .wb-name-version > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .wb-name-version label { margin: 0; font-size: 14px; font-weight: 600; }
-.wb-history-pane button, .wb-name-version button {
-  color: inherit; background: transparent; cursor: pointer; border: 0; border-radius: 5px; padding: 5px 8px;
+.wb-history-list button, .wb-name-version button[type="button"] {
+  color: inherit; background: transparent; cursor: pointer; border: 0; border-radius: 7px; padding: 5px 8px;
 }
-.wb-history-pane button:hover, .wb-name-version button:hover, .wb-history-pane button[aria-pressed="true"] { background: var(--wb-hover); }
+.wb-history-list button:hover:enabled, .wb-name-version button[type="button"]:hover:enabled,
+.wb-history-list button[aria-pressed="true"] { background: var(--wb-hover); }
+.wb-history-list button:active:enabled, .wb-name-version button[type="button"]:active:enabled {
+  background: color-mix(in srgb, var(--wb-hover) 88%, var(--wb-ink));
+}
+.wb-history-pane button:focus-visible, .wb-name-version button:focus-visible {
+  outline: 2px solid var(--wb-selection); outline-offset: 1px;
+}
 .wb-history-search { margin-bottom: 10px; border-bottom: 1px solid var(--wb-search-line); }
 .wb-history-search:focus-within {
   --wb-history-focus: color-mix(in srgb, var(--wb-ink) 58%, var(--wb-canvas));
@@ -25,7 +32,6 @@
 .wb-history-list span { display: block; overflow-wrap: anywhere; }
 .wb-history-list time { font-size: 11px; color: color-mix(in srgb,var(--wb-ink) 69%,var(--wb-canvas)); }
 .wb-history-pane footer { padding-top: 9px; border-top: 1px solid var(--wb-panel-border); }
-.wb-history-pane footer button, .wb-name-version button[type="submit"] { background: var(--wb-hover); }
 .wb-history-pane footer button { width: 100%; }
 .wb-history-pane button:disabled, .wb-name-version button:disabled { opacity: .5; cursor: default; }
 .wb-version-backdrop {

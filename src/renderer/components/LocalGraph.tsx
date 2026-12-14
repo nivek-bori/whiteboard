@@ -1,4 +1,4 @@
-import { useMemo, useState, useRef } from 'react';
+import { useImperativeHandle, useLayoutEffect, useMemo, useState, useRef, type Ref } from 'react';
 import { treeMembership, type Board } from '../../shared/board';
 import { arrowPath, type Rect } from '../../shared/geometry';
 import { layoutTrees } from '../../shared/trees';
@@ -7,7 +7,15 @@ import { getArrowRoutes } from '../editor/viewport';
 import { RichLabel } from './RichLabel';
 import './local-graph.css';
 
-export function LocalGraph({ disabled, graph, measured, selection, onSelect, onClose }: {
+const minZoom = 0.25;
+const maxZoom = 8;
+
+export interface LocalGraphHandle {
+  zoomIfFocused(direction: 'in' | 'out'): boolean;
+}
+
+export function LocalGraph({ ref, disabled, graph, measured, selection, onSelect, onClose }: {
+  ref: Ref<LocalGraphHandle>;
   disabled?:boolean; graph: Board | null; measured: readonly PositionedBox[]; selection: ReadonlySet<string>;
   onSelect(id: string): void; onClose(): void;
 }) {
@@ -17,6 +25,31 @@ export function LocalGraph({ disabled, graph, measured, selection, onSelect, onC
     return 300;
   });
   const pane = useRef<HTMLElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const center = useRef({ x: .5, y: .5 });
+  function zoomStep(direction: 'in' | 'out') {
+    const element = scroller.current;
+    if (!element || disabled) return;
+    center.current = {
+      x: (element.scrollLeft + element.clientWidth / 2) / element.scrollWidth,
+      y: (element.scrollTop + element.clientHeight / 2) / element.scrollHeight,
+    };
+    setZoom(value => direction === 'in' ? Math.min(maxZoom, value * 1.25) : Math.max(minZoom, value / 1.25));
+  }
+  useImperativeHandle(ref, () => ({
+    zoomIfFocused(direction) {
+      if (!pane.current?.contains(document.activeElement)) return false;
+      zoomStep(direction);
+      return true;
+    },
+  }));
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    element.scrollLeft = element.scrollWidth * center.current.x - element.clientWidth / 2;
+    element.scrollTop = element.scrollHeight * center.current.y - element.clientHeight / 2;
+  }, [zoom]);
+
   const drag = useRef<{x:number;width:number}|null>(null);
   function resize(value:number) {
     const parent = pane.current?.parentElement?.clientWidth ?? window.innerWidth;
@@ -48,15 +81,21 @@ export function LocalGraph({ disabled, graph, measured, selection, onSelect, onC
     const viewBox = [ -16 - (viewWidth-width)/2, -16 - (viewHeight-h)/2, viewWidth, viewHeight ].join(' ');
     return {nodes, arrows, viewBox};
   }, [graph, measured]);
-  return <aside inert={disabled} ref={pane} style={{width}} className="local-graph" aria-label="Local graph" data-workspace-controls>
+  return <aside inert={disabled} ref={pane} style={{width}} className="local-graph" aria-label="Local graph" data-workspace-controls tabIndex={-1}
+    onMouseDown={event => {
+      if (event.button === 0 && !(event.target as Element).closest('button, [role="separator"]')) {
+        event.preventDefault();
+        event.currentTarget.focus({ preventScroll: true });
+      }
+    }}>
     <div role="separator" aria-label="Resize local graph" aria-orientation="vertical" tabIndex={0}
       className="graph-resizer" aria-valuenow={width}
       onKeyDown={e => {if(e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); resize((pane.current?.clientWidth ?? width)+(e.key === 'ArrowLeft'?16:-16)); }}}
-      onPointerDown={e => {if(e.button!==0)return; e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); drag.current={x:e.clientX,width:pane.current!.clientWidth};}}
+      onPointerDown={e => {if(e.button!==0)return; e.preventDefault(); e.currentTarget.focus({ preventScroll: true }); e.currentTarget.setPointerCapture(e.pointerId); drag.current={x:e.clientX,width:pane.current!.clientWidth};}}
       onPointerMove={e => {if(drag.current) resize(drag.current.width + drag.current.x - e.clientX);}}
       onLostPointerCapture={() => {drag.current=null;}} />
     <header><button aria-label="Close local graph" onClick={onClose}>×</button></header>
-    {drawing && graph && <div className="local-graph-scroll">
+    {drawing && graph && <div ref={scroller} className="local-graph-scroll" tabIndex={0} aria-label="Graph viewport">
       <svg aria-label="Connected objects" role="group" viewBox={drawing.viewBox}
         style={{width: zoom * 100 + '%', height: zoom * 100 + '%'}}>
         {drawing.arrows.map(({id, geometry}) =>
@@ -72,8 +111,9 @@ export function LocalGraph({ disabled, graph, measured, selection, onSelect, onC
       </svg>
     </div>}
     {drawing && <footer aria-label="Graph zoom">
-      <button aria-label="Zoom local graph out" disabled={zoom <= 1} onClick={() => setZoom(v=>Math.max(1,v/1.5))}>−</button>
-      <button aria-label="Zoom local graph in" disabled={zoom >= 8} onClick={() => setZoom(v=>Math.min(8,v*1.5))}>+</button>
+      <button aria-label="Zoom local graph out" aria-disabled={zoom <= minZoom} onClick={() => zoomStep('out')}>−</button>
+      <output aria-label="Local graph zoom">{Math.round(zoom * 100)}%</output>
+      <button aria-label="Zoom local graph in" aria-disabled={zoom >= maxZoom} onClick={() => zoomStep('in')}>+</button>
     </footer>}
   </aside>;
 }

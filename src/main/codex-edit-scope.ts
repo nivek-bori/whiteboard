@@ -39,9 +39,11 @@ export function enforceEditScope(before: Board, after: Board, anchor: RegionAnch
     else outsideScope(`box “${id}”`);
   }
   for (const [id, arrow] of Object.entries(before.arrows)) {
-    if (!selected.has(id) && (!hasOwn(after.arrows, id) || !isDeepStrictEqual(arrow, after.arrows[id]))) {
-      outsideScope(`arrow “${id}”`);
-    }
+    const next = hasOwn(after.arrows, id) ? after.arrows[id] : undefined;
+    if (selected.has(id) || isDeepStrictEqual(arrow, next)) continue;
+    const deletedEndpoint = [arrow.from, arrow.to].some(endpoint => selected.has(endpoint) && !hasOwn(after.boxes, endpoint));
+    if (!next && deletedEndpoint) continue;
+    outsideScope(`arrow “${id}”`);
   }
   // Trees have no selectable wrapper. Their members authorize membership and anchor edits.
   for (const id of new Set([...Object.keys(before.trees ?? {}), ...Object.keys(after.trees ?? {})])) {

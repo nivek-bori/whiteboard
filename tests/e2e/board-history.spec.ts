@@ -71,7 +71,8 @@ test('the left pane switches between whiteboards and versions while the canvas r
   await expect(search).toHaveValue('');
   await expect(desk.box('Findings')).toBeVisible();
   const current = library.getByRole('button', { name: 'Untitled', exact: true });
-  await expect(current.locator('svg text').filter({ hasText: 'Findings' })).toHaveCount(1);
+  await expect(current).toHaveAttribute('aria-current', 'page');
+  await expect(folder).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await history.click();
   await expect(history).toHaveAttribute('aria-pressed', 'true');
   const versions = page.getByRole('complementary', { name: 'Version History' });
@@ -80,6 +81,9 @@ test('the left pane switches between whiteboards and versions while the canvas r
   const preview = page.getByRole('region', { name: 'Version preview' });
   await expect(preview).toBeVisible();
   await expect(preview.getByText('Findings')).toHaveCount(0);
+  const restore = versions.getByRole('button', { name: 'Restore Version' });
+  await expect(restore).toBeEnabled();
+  await expect(restore).toHaveCSS('border-top-left-radius', '7px');
   await folder.click();
   await expect(preview).toHaveCount(0);
   await expect(search).toBeFocused();

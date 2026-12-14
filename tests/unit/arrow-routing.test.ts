@@ -5,8 +5,6 @@ import {
   arrowSegments, arrowStrokeWidth, ARROW_OBSTACLE_PADDING, clipArrow, segmentIntersectsRect,
   shaftSegments, type ArrowGeometry, type Rect,
 } from '../../src/shared/geometry';
-import { makeBoardMiniature } from '../../src/shared/board-library-preview';
-import { previewArrowStrokeWidth } from '../../src/shared/board-library';
 import { marqueeSelection } from '../../src/renderer/editor/marquee';
 import { arrowPath, canvasArrowRouter, getArrowRoutes, hitArrow } from '../../src/renderer/editor/viewport';
 
@@ -110,27 +108,5 @@ describe('tree connector routing', () => {
     for (const [start, end] of shaftSegments(free)) {
       expect(segmentIntersectsRect(start, end, wall.rect, 7.25)).toBe(false);
     }
-  });
-
-  it('includes unsampled measured bounds as thumbnail obstacles', () => {
-    const board = emptyBoard();
-    const measured = new Map<string, Rect>();
-    for (let i = 0; i <= 160; i++) {
-      const id = `b${i}`;
-      const rect = i === 0 ? source.rect : i === 160 ? target.rect : i === 1 ? wall.rect
-        : { x: 450 + i, y: 190, w: 16, h: 30 };
-      board.boxes[id] = { x: rect.x, y: rect.y, width: rect.w, text: id };
-      measured.set(id, rect);
-    }
-    board.trees = { tree: { x: 0, y: 0, members: ['b0'] } };
-    board.arrows.edge = { from: 'b0', to: 'b160' };
-    const miniature = makeBoardMiniature(board, 'compact', measured);
-    expect(miniature.boxes.some(({ id }) => id === 'b1')).toBe(false);
-    expect(miniature.arrows[0]?.pieces?.filter(piece => piece.control).length).toBeGreaterThan(0);
-    const origin = miniature.boxes[0];
-    const scale = origin.w / source.rect.w;
-    const clippedWall = endpoint('wall', origin.x + wall.rect.x * scale, origin.y + wall.rect.y * scale,
-      wall.rect.w * scale, wall.rect.h * scale);
-    assertClear(miniature.arrows[0], [clippedWall], ARROW_OBSTACLE_PADDING * scale + previewArrowStrokeWidth / 2);
   });
 });

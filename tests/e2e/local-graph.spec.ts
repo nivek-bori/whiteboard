@@ -35,26 +35,35 @@ test('tree nodes and arrows open a one-hop graph; the contextual tool follows se
   await nativeKey(desk,'L'); await expect(toggle).toHaveCount(0);
 });
 
-test('Cmd-I anchors the selected substring, follows edits and reopens the same conversation',async({desk})=>{
-  const {page}=desk;
-  await desk.create('the red balloon',180,160);
-  const file=await desk.save();
-  const box=desk.box('the red balloon');
-  await box.dblclick();
-  await desk.draft.evaluate(el=>(el as HTMLTextAreaElement).setSelectionRange(4,7));
-  await nativeKey(desk,'I');
-  const popup=page.getByRole('dialog',{name:'Selection chat'});
-  await expect(popup).toBeVisible();
-  await expect(page.locator('[data-text-highlight]')).toHaveText('red');
-  await page.mouse.click(90,90);
-  await expect(popup).toHaveCount(0);
-  await box.dblclick();
-  await desk.draft.press('Home'); await page.keyboard.insertText('Look at ');
-  await desk.draft.press('Meta+Enter');
-  await expect(page.locator('[data-text-highlight]')).toHaveText('red');
-  await desk.menu('New');
+test('zoom commands follow keyboard focus between the local graph and board', async ({ desk }) => {
+  const { page } = desk;
+  const file = join(desk.dir, 'chain.whiteboard');
+  await writeFile(file, JSON.stringify({
+    schemaVersion: 1,
+    boxes: { a: { text: 'First', x: 0, y: 0 }, b: { text: 'Last', x: 0, y: 140 } },
+    arrows: { edge: { from: 'a', to: 'b' } },
+    trees: { group: { x: 250, y: 210, members: ['a', 'b'] } },
+  }));
   await desk.open(file);
-  await expect(page.locator('[data-text-highlight]')).toHaveText('red');
-  await desk.box('Look at the red balloon').click();
-  await expect(popup).toBeVisible();
+  await desk.box('First').click();
+  await nativeKey(desk, 'L');
+  const pane = page.getByRole('complementary', {name:'Local graph'});
+  const percent = pane.locator('output');
+  const zoom = page.getByRole('button', { name: /^Zoom \d+%$/ });
+  const before = await zoom.getAttribute('aria-label');
+  await pane.locator('[data-local-node="b"]').click();
+  await nativeKey(desk, '-');
+  await expect(percent).toHaveText('80%');
+  await expect(zoom).toHaveAttribute('aria-label', before!);
+  await nativeKey(desk, '=');
+  await expect(percent).toHaveText('100%');
+  await pane.locator('.local-graph-scroll').click({position: {x: 8, y: 8}});
+  await nativeKey(desk, '=', true);
+  await expect(percent).toHaveText('125%');
+  await pane.getByRole('button', {name:'Zoom local graph out'}).click();
+  await expect(percent).toHaveText('100%');
+  await page.getByTestId('canvas').focus();
+  await nativeKey(desk, '-');
+  await expect(zoom).not.toHaveAttribute('aria-label', before!);
+  await expect(percent).toHaveText('100%');
 });

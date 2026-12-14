@@ -42,9 +42,9 @@ if (args[0] === 'login' && args[1] === 'status') {
   const transcript = side.getByRole('log', { name: 'Chat messages' });
   const input = side.getByRole('textbox', { name: 'Message' });
   const send = side.getByRole('button', { name: 'Send' });
-  await expect(side).toHaveText('', { useInnerText: true });
+  await expect(transcript.locator('li')).toHaveCount(0);
   await expect(input).toHaveValue('');
-  expect(await input.getAttribute('placeholder')).toBeNull();
+  await expect(input).toHaveAttribute('placeholder', 'Ask about this board…');
 
   const message = 'Does the board mention Codex?';
   await input.fill(message);
@@ -52,18 +52,14 @@ if (args[0] === 'login' && args[1] === 'status') {
   await writeFile(releaseProbe, '');
   await expect(send).toBeEnabled();
   await input.fill('');
-  await expect(side).toHaveText('', { useInnerText: true });
-  await expect(transcript).toHaveCount(0);
+  await expect(transcript.locator('li')).toHaveCount(0);
+  await expect(transcript.locator('li')).toHaveCount(0);
 
   await input.fill(message);
   await send.click();
   await expect(side.getByRole('group', { name: 'Assistant' })).toContainText(`Question: ${message}`);
-  const history = side.getByRole('button', { name: 'History' });
-  await expect(history).toHaveAttribute('aria-expanded', 'true');
-  await history.press('Space');
-  await expect(transcript).toHaveCount(0);
-  await history.press('Space');
-  await expect(transcript.getByRole('group', { name: 'You' })).toHaveText(message);
+  await expect(side.getByRole('button', { name: 'Branch from here' })).toBeEnabled();
+  await expect(transcript.getByRole('group', { name: 'You' })).toContainText(message);
   await expect(transcript.getByRole('group', { name: 'Assistant' })).toContainText(`Question: ${message}`);
 
   await input.fill('Wait');
@@ -86,13 +82,13 @@ test('a signed-out provider leaves the empty chat with only the connection error
   await page.getByRole('button', { name: 'Show Chat Sidebar' }).click();
 
   const side = page.getByRole('complementary', { name: 'Chat' });
-  await expect(side).toHaveText(connectionError, { useInnerText: true });
+  await expect(side.getByRole('status')).toHaveText(connectionError);
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme });
     await expect(side.getByRole('status')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-    await expect(side.locator('.codex-sidebar-input')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(side.getByRole('textbox', { name: 'Message' })).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   }
-  await expect(side.getByRole('log', { name: 'Chat messages' })).toHaveCount(0);
+  await expect(side.getByRole('log').locator('li')).toHaveCount(0);
   await expect(side.getByRole('textbox', { name: 'Message' })).toHaveValue('');
   await expect(side.getByRole('button', { name: 'Send' })).toBeDisabled();
 });
@@ -118,7 +114,7 @@ test('a lost connection reports one error and a successful retry clears it', asy
   await send.click();
   await expect(side.getByRole('status')).toHaveText(connectionError);
   await expect(error).toHaveCount(1);
-  await expect(transcript.getByRole('group', { name: 'You' })).toHaveText(message);
+  await expect(transcript.getByRole('group', { name: 'You' })).toHaveCount(0);
   await expect(input).toHaveValue(message);
   await expect(send).toBeDisabled();
 

@@ -33,7 +33,7 @@ async function verifyStroke(path: Locator, obstacle: Locator) {
   }
 }
 
-test('tree router shares bends between pointer previews, canvas selection and the switcher', async ({ desk }) => {
+test('tree router shares bends between pointer previews and canvas selection', async ({ desk }) => {
   const { page } = desk;
   const file = path.join(desk.dir, 'Routing.whiteboard');
   const board = {
@@ -114,15 +114,6 @@ test('tree router shares bends between pointer previews, canvas selection and th
   await expect(arrow).not.toHaveAttribute('data-selection', 'true');
   await drag(page, outside, inside);
   await expect(arrow).toHaveAttribute('data-selection', 'true');
-
-  await page.getByRole('button', { name: 'Switch Whiteboard', exact: true }).click();
-  const switcher = page.getByRole('region', { name: 'Whiteboards', exact: true });
-  await expect(switcher).toBeVisible();
-  const thumbnail = switcher.locator(`[data-preview-arrow-id="${id}"]`);
-  await expect(thumbnail).toBeVisible();
-  expect(svgPoints((await thumbnail.getAttribute('d'))!)[0].length).toBeGreaterThan(2);
-  await expect(switcher.locator('[data-preview-arrow-id="blocked"]')).toHaveCount(0);
-  await page.keyboard.press('Escape');
 
   await page.getByTestId('canvas').dispatchEvent('wheel', {
     ctrlKey: true, deltaY: 500, clientX: target.x, clientY: target.y, bubbles: true, cancelable: true,

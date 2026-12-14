@@ -2,7 +2,6 @@ export const marks = ['bold', 'italic', 'underline'] as const;
 export type Mark = typeof marks[number];
 export type Marks = Partial<Record<Mark, true>>;
 export interface FormatRun extends Marks { start: number; end: number }
-export interface TextHighlight { start: number; end: number; color: string }
 
 export function sameMarks(a: Marks, b: Marks) {
   return marks.every(key => a[key] === b[key]);
@@ -57,9 +56,9 @@ export function splitsSurrogate(text: string, offset: number) {
   return first >= 0xd800 && first <= 0xdbff && second >= 0xdc00 && second <= 0xdfff;
 }
 
-export function textSegments(text: string, formats: readonly FormatRun[] = [], highlights: readonly TextHighlight[] = []) {
+export function textSegments(text: string, formats: readonly FormatRun[] = []) {
   const boundaries = new Set<number>([0, text.length]);
-  for (const { start, end } of [...formats, ...highlights]) {
+  for (const { start, end } of formats) {
     boundaries.add(Math.min(text.length, Math.max(0, start)));
     boundaries.add(Math.min(text.length, Math.max(0, end)));
   }
@@ -68,7 +67,6 @@ export function textSegments(text: string, formats: readonly FormatRun[] = [], h
   return offsets.slice(0, -1).map((start, index) => {
     while (run < formats.length && formats[run].end <= start) run++;
     const style = formats[run]?.start <= start ? formats[run] : undefined;
-    const colors = highlights.filter(range => range.start <= start && start < range.end).map(range => range.color);
-    return { start, text: text.slice(start, offsets[index + 1]), style, colors };
+    return { start, text: text.slice(start, offsets[index + 1]), style };
   });
 }

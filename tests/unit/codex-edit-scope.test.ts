@@ -33,13 +33,27 @@ describe('selection write boundaries', () => {
     expect(edit([{kind:'ungroup-node',id:'a'}], selected, changed).trees?.t.members).toEqual(['b']);
   });
 
-  it('rejects other records, implicit tree moves, implicit arrow deletion and tree merging', () => {
+  it('rejects other records, implicit tree moves, independent arrow deletion and tree merging', () => {
     for (const operation of [
       {kind:'style-arrow',id:'ab',color:'red'},
       {kind:'move-box',id:'a',x:100,y:50},
-      {kind:'remove-box',id:'a'},
+      {kind:'remove-arrow',id:'ab'},
       {kind:'group-tree',id:'new',members:['a','c']},
     ]) expect(() => edit([operation], selected)).toThrow(/outside the chat selection/);
+  });
+
+  it('removes only the selected boxes, incident arrows and selected independent arrows', () => {
+    const source: Board = {
+      ...board, arrows: { ...board.arrows, bc: { from: 'b', to: 'c' } },
+    };
+    const operations = [{ kind: 'remove-box', id: 'a' }];
+    const candidate = edit(operations, selected, source);
+    expect(candidate.boxes).toEqual({ b: source.boxes.b, c: source.boxes.c });
+    expect(candidate.arrows).toEqual({ bc: source.arrows.bc });
+    expect(candidate.trees).toEqual({ t: { members: ['b'], x: 30, y: 0 } });
+    expect(() => edit([...operations, { kind: 'remove-arrow', id: 'bc' }], selected, source)).toThrow(/outside/);
+    expect(edit([...operations, { kind: 'remove-arrow', id: 'bc' }], { kind: 'objects', ids: ['a', 'bc'] }, source)
+      .arrows).toEqual({});
   });
 
   it('accepts edits and format runs inside a text selection, preserving its formatted suffix', () => {
@@ -49,6 +63,23 @@ describe('selection write boundaries', () => {
     ], range);
     expect(editResult.boxes.a.text).toBe('A silver ring');
     expect(editResult.boxes.a.formats).toEqual([{start:2,end:8,italic:true},{start:9,end:13,bold:true}]);
+  });
+
+  it('can create related objects from a passage without changing other text', () => {
+    const result = edit([
+      {kind:'add-box',id:'d',text:'Extra',x:0,y:0,width:null},
+      {kind:'add-arrow',id:'ad',from:'a',to:'d'},
+    ], range);
+    expect(result.boxes.a).toEqual(board.boxes.a);
+    expect(result.arrows.ad).toMatchObject({from:'a',to:'d'});
+  });
+
+  it('preserves the nonblank box invariant and forbids deleting the box through a text range', () => {
+    const text = board.boxes.a.text;
+    const anchor = { kind: 'text' as const, boxId: 'a', start: 0, end: text.length, quote: text };
+    const replacement = { kind: 'replace-range', id: 'a', start: 0, end: text.length, text: '' };
+    expect(() => edit([replacement], anchor)).toThrow(/non-whitespace character/);
+    expect(() => edit([{ kind: 'remove-box', id: 'a' }], anchor)).toThrow(/outside the chat selection/);
   });
 
   it('rejects box-wide styling, edits outside a substring and changed marks following it', () => {

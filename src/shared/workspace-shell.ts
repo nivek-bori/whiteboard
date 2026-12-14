@@ -15,7 +15,7 @@ export const shortcutNames = {
   'name-version': 'Name Version',
   tree: 'Tree / Untree',
   'local-graph': 'Local Graph',
-  'region-chat': 'Selection Chat',
+  'region-chat': 'Ask About Selection',
   'model-picker': 'Choose Model',
   'zoom-in': 'Zoom In',
   'zoom-out': 'Zoom Out',

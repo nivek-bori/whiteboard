@@ -10,7 +10,7 @@
 
 .wb-workspace-drag {
   position: absolute;
-  inset: 0 108px auto 82px;
+  inset: 0 112px auto 82px;
   height: 36px;
   pointer-events: auto;
   app-region: drag;
@@ -55,11 +55,11 @@
 .wb-workspace-actions button {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 7px;
   background: transparent;
 }
 
@@ -71,4 +71,33 @@
 .wb-workspace-actions button:focus-visible {
   outline: 2px solid var(--wb-selection);
   outline-offset: 2px;
+}
+
+
+.wb-primary-button {
+  border: 0;
+  border-radius: 7px;
+  padding: 7px 12px;
+  background: var(--wb-primary-fill, #006ce5);
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wb-primary-button:hover:enabled {
+  background: var(--wb-primary-hover, #005fcd);
+}
+
+.wb-primary-button:active:enabled {
+  background: var(--wb-primary-pressed, #0056b9);
+}
+
+.wb-primary-button:focus-visible {
+  outline: 2px solid var(--wb-selection);
+  outline-offset: 2px;
+}
+
+.wb-primary-button:disabled {
+  opacity: .5;
+  cursor: default;
 }

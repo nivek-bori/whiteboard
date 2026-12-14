@@ -29,11 +29,9 @@ import {
 } from '../editor/viewport';
 import { CanvasContextMenu, type CanvasMenuAction, type ClipboardAction, type TextWidthAction } from './CanvasContextMenu';
 import { DraftOverlay, type DraftOverlayHandle } from './DraftOverlay';
-import { makeBoardMiniature } from '../../shared/board-library-preview';
-import type { BoardMiniature } from '../../shared/board-library';
-import { LocalGraph } from './LocalGraph';
+import { LocalGraph, type LocalGraphHandle } from './LocalGraph';
 import { localGraph } from '../../shared/local-graph';
-import { existingRegion, type RegionAnchor, type RegionThread } from '../../shared/region-chat';
+import type { RegionAnchor } from '../../shared/region-chat';
 import { SelectionInspector } from './SelectionInspector';
 import { RichLabel } from './RichLabel';
 import { InlineToolbar } from './InlineToolbar';
@@ -45,13 +43,9 @@ export type CanvasProps = {
   layoutMode: TreeLayoutMode;
   codexDraft: CodexDraft | null;
   draftVisible: boolean;
-  threads: readonly RegionThread[];
-  activeThread?: RegionThread;
-  onOpenThread(id: string): void;
-  onAnchorPosition(x: number, y: number): void;
+  onSelection(selection: RegionAnchor | null): void;
   children?: React.ReactNode;
   blocked?: boolean;
-  onNavigate(): void;
   onHistoryStep(direction:'undo'|'redo'): Promise<unknown>;
   onCommit(board: Board): void;
   onActivity(active: boolean): void;
@@ -64,7 +58,6 @@ export type CanvasHandle = {
   applyHistoryEdit(board: Board): boolean;
   applyCodexEdit(board: Board): boolean;
   fitDraft(composer: DOMRect): void;
-  miniature(): BoardMiniature | undefined;
   zoomStep(direction: 'in' | 'out'): void;
   clipboard(action: ClipboardAction): void;
   toggleTree(): void;
@@ -113,7 +106,7 @@ function ScreenOutline({ rect, camera, className = 'wb-outline', marquee }: {
     width={Math.max(minimum, rect.w * camera.scale)} height={Math.max(minimum, rect.h * camera.scale)} />;
 }
 
-export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ layoutMode, codexDraft, draftVisible, threads, children, blocked: interactionBlocked, onNavigate, onHistoryStep, activeThread, onOpenThread, onAnchorPosition, onCommit, onActivity }, ref) {
+export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ layoutMode, codexDraft, draftVisible, onSelection, children, blocked: interactionBlocked, onHistoryStep, onCommit, onActivity }, ref) {
   const rootRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
@@ -134,7 +127,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
   const composingRef = useRef(false);
   const spaceRef = useRef(false);
   const suppressDoubleClickRef = useRef(false);
-  const lastBoxClick = useRef<{id:string;time:number;x:number;y:number;passage?:string}|null>(null);
+  const lastBoxClick = useRef<{id:string;time:number;x:number;y:number}|null>(null);
   const fitPending = useRef(false);
   const cache = useRef<BoxLayoutCache>(new Map());
   const layoutRef = useRef<PositionedBox[]>([]);
@@ -175,6 +168,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
   const mask = draftVisible && affected?.draftId === codexDraft?.id ? affected : null;
   const selectableLayout = (items: readonly PositionedBox[]) => mask ? items.filter(n=>!mask.boxes.has(n.id)) : items;
   const neighborhood = useMemo(() => localGraph(board, selection, membership), [board, selection, membership]);
+  const graphRef = useRef<LocalGraphHandle>(null);
   const [showGraph, setShowGraph] = useState(false);
   const editingOrDragging = !!gesture || !!draft;
   function toggleGraph() { setShowGraph(open => !open); }
@@ -213,35 +207,6 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
       : left < margin ? margin-left : Math.min(0,width-margin-right);
     if (shift) changeCamera({...camera,x:camera.x+shift});
   }, [showGraph,selection,layout,arrows,editingOrDragging,viewportWidth]);
-  const {textHighlights, borders} = useMemo(() => {
-    const textHighlights: Record<string, {start:number;end:number;color:string}[]> = Object.create(null);
-    const borders = new Map<string, string[]>();
-    for (const {anchor, color} of threads) {
-      if (anchor.kind === 'text') {
-        if (anchor.quote && board.boxes[anchor.boxId]?.text.slice(anchor.start,anchor.end) === anchor.quote) {
-          (textHighlights[anchor.boxId] ??= []).push({...anchor, color: `color-mix(in srgb, ${color} 42%, var(--wb-canvas))`});
-        }
-      } else for (const id of anchor.ids) {
-        const colors = borders.get(id) ?? [];
-        colors.push(color); borders.set(id, colors);
-      }
-    }
-    return {textHighlights, borders};
-  }, [threads, board]);
-  useLayoutEffect(() => {
-    if (!activeThread) return;
-    const anchor = activeThread.anchor;
-    const ids = new Set(anchor.kind === 'text' ? [anchor.boxId] : anchor.ids);
-    const points: Point[] = layout.filter(n => ids.has(n.id)).map(({rect}) =>
-      ({x:rect.x+rect.w, y:rect.y+rect.h/2}));
-    for (const {id, geometry} of arrows) {
-      if (ids.has(id)) points.push({x:(geometry.start.x+geometry.end.x)/2,y:(geometry.start.y+geometry.end.y)/2});
-    }
-    if (points.length) {
-      const position = toScreen({ x: Math.max(...points.map(p=>p.x)), y:points.reduce((v,p)=>v+p.y,0)/points.length },camera);
-      onAnchorPosition(position.x,position.y);
-    }
-  }, [activeThread,layout,arrows,camera,onAnchorPosition]);
   const selectedIds = useMemo(() => new Set(selection), [selection]);
   const marquee = gesture?.kind === 'marquee' ? gesture.rect : undefined;
   const selectedBox = tool === 'select' && !marquee && selection.length === 1
@@ -271,12 +236,12 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
     }
   }
 
-  function select(ids: readonly string[], keepChat = false) {
+  function select(ids: readonly string[]) {
     const previous = selectionRef.current;
     if (ids.length === previous.length && ids.every((id, index) => previous[index] === id)) return;
     clipboardVersion.current += 1;
     selectionRef.current = ids;
-    if (!keepChat) onNavigate();
+    onSelection(ids.length ? { kind: 'objects', ids: [...ids] } : null);
     setSelection(ids);
   }
 
@@ -448,7 +413,6 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
     const current = boardRef.current;
     if (!Object.hasOwn(current.boxes, id)) return;
     select([id]);
-    if (activeThread) onNavigate();
     if (current.boxes[id].formats?.length) setRichId(id);
     changeDraft({ id, box: current.boxes[id], isNew: false });
   }
@@ -771,19 +735,10 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
   useImperativeHandle(ref, () => ({
     load,
     focus: focusViewport,
-    zoomStep,
-    fitDraft,
-    miniature() {
-      const current = boardRef.current;
-      const measured = boxBounds(layoutRef.current);
-      if (Object.keys(current.boxes).some(id => !measured.has(id))) return;
-      const miniature = makeBoardMiniature(current, layoutMode, measured);
-      if (blocked.length) {
-        const hidden = new Set(blocked);
-        miniature.arrows = miniature.arrows.filter(arrow => !hidden.has(arrow.id));
-      }
-      return miniature;
+    zoomStep(direction) {
+      if (!graphRef.current?.zoomIfFocused(direction)) zoomStep(direction);
     },
+    fitDraft,
     toggleLocalGraph: toggleGraph,
     regionAnchor() {
       lastBoxClick.current = null;
@@ -895,10 +850,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
     }
 
     const handle = !event.shiftKey && (!box || selectionRef.current.includes(box.id)) && handleAt(start);
-    const chatClick = !event.altKey && !event.metaKey && !event.shiftKey;
-    const keepChat = !handle && chatClick && id !== undefined && !!activeThread
-      && threadAt(id, event.target)?.id === activeThread.id;
-    if (!keepChat) focusViewport();
+    focusViewport();
     if (handle) {
       changeGesture({
         ...common, kind: 'resize', id: handle.box.id,
@@ -907,46 +859,12 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
         rect: handle.box.rect, side: handle.side,
       });
     } else if (hit) {
-      if (!selectionRef.current.includes(hit.id)) select([hit.id], keepChat);
-      changeGesture({ ...common, kind: 'move', id: hit.id, ids: selectionRef.current, baseLayout: currentLayout, chatClick });
+      if (!selectionRef.current.includes(hit.id)) select([hit.id]);
+      changeGesture({ ...common, kind: 'move', id: hit.id, ids: selectionRef.current, baseLayout: currentLayout });
     } else if (id) {
-      select([id], keepChat);
-      changeGesture({ ...common, kind: 'select-arrow', id, chatClick });
+      select([id]);
     } else {
       changeGesture({ ...common, kind: 'marquee', originalSelection: selectionRef.current, additive: event.shiftKey });
-    }
-  }
-
-  function passageAt(target?: EventTarget | null) {
-    return target instanceof Element
-      ? target.closest<HTMLElement>('[data-text-highlight][data-highlight-start]') : null;
-  }
-
-  function threadAt(id: string, target?: EventTarget | null) {
-    const passage = passageAt(target);
-    const matches = ({ anchor }: RegionThread) => {
-      if (anchor.kind === 'objects') return !passage && anchor.ids.includes(id);
-      return anchor.boxId === id && existingRegion(boardRef.current, anchor) && (!passage
-        || (anchor.start <= Number(passage.dataset.highlightStart) && anchor.end >= Number(passage.dataset.highlightEnd)));
-    };
-    if (activeThread && matches(activeThread)) return activeThread;
-    for (let index = threads.length - 1; index >= 0; index--) {
-      if (matches(threads[index])) return threads[index];
-    }
-  }
-
-  function finishSelectionClick(id: string, chatClick: boolean, event: PointerEvent) {
-    const thread = chatClick && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey
-      && event.target instanceof Node && viewportRef.current?.contains(event.target) ? threadAt(id, event.target) : undefined;
-    selectThread(id, thread);
-  }
-
-  function selectThread(id: string, thread?: RegionThread) {
-    select([id], true);
-    if (thread) onOpenThread(thread.id);
-    else {
-      focusViewport();
-      onNavigate();
     }
   }
 
@@ -959,7 +877,6 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
     const distance = current.kind === 'text' ? Math.abs(dx) : Math.hypot(dx, dy);
     if (!current.dragging && distance < DRAG_THRESHOLD) return current;
 
-    if (!current.dragging && (current.kind === 'move' || current.kind === 'select-arrow')) focusViewport();
     if (!current.dragging && takeCapture) {
       try {
         viewportRef.current?.setPointerCapture(event.pointerId);
@@ -981,8 +898,6 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
           ...dragged,
           current: moveNodes(boardRef.current, dragged.ids, dx / cameraAtStart.scale, dy / cameraAtStart.scale),
         };
-      case 'select-arrow':
-        return dragged;
       case 'marquee': {
         const rect = rectBetween(toWorld(dragged.start, cameraAtStart), worldCursor);
         select(marqueeSelection(rect, selectableLayout(layoutRef.current), mask ? arrows.filter(a=>!mask.arrows.has(a.id)) : arrows, dragged.additive ? dragged.originalSelection : [], cameraAtStart.scale));
@@ -1021,18 +936,15 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
         if (current.dragging) {
           if (current.current) commit(current.current);
         } else {
-          const passage = passageAt(event.target)?.dataset.highlightStart;
-          const repeated = current.chatClick && last && last.id === current.id && event.timeStamp - last.time <= 450
-            && Math.hypot(event.clientX - last.x,event.clientY - last.y) <= 4;
-          if (repeated && last.passage === passage) editDraft(current.id);
-          else {
-            if (repeated) suppressDoubleClickRef.current = true;
-            finishSelectionClick(current.id, current.chatClick, event);
-            if (current.chatClick) lastBoxClick.current = {id:current.id,time:event.timeStamp,x:event.clientX,y:event.clientY,passage};
+          const plainClick = !event.altKey && !event.metaKey && !event.shiftKey && !event.ctrlKey;
+          if (plainClick && last && last.id === current.id && event.timeStamp - last.time <= 450 &&
+              Math.hypot(event.clientX - last.x, event.clientY - last.y) <= 4) {
+            editDraft(current.id);
+          } else {
+            select([current.id]);
+            if (plainClick) lastBoxClick.current = { id: current.id, time: event.timeStamp, x: event.clientX, y: event.clientY };
           }
         }
-      } else if (current.kind === 'select-arrow' && !current.dragging) {
-        finishSelectionClick(current.id, current.chatClick, event);
       } else if (current.kind === 'resize' && current.current) {
         const { x, y, width } = current.current;
         commit(updateBox(previous, current.id, width === undefined ? { x, y } : { x, y, width }));
@@ -1048,8 +960,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
       } else if (current.kind === 'text') {
         newDraft(toWorld(current.start, current.camera), current.current);
       } else if (current.kind === 'marquee' && !current.dragging) {
-        if (!current.additive && !event.altKey && !event.metaKey && !event.ctrlKey) onNavigate();
-        select([], true);
+        if (!current.additive) select([]);
       }
     } catch (error) {
       showOperationError(error);
@@ -1317,7 +1228,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
   const creation = draft ? { tool: 'text' as const, style: draft.box }
     : tool === 'text' ? { tool, style: creationText }
     : tool === 'arrow' ? { tool, style: creationArrow } : undefined;
-  const inspector = !menu && (creation || (!gesture && selection.length > 0))
+  const hiddenSelection = mask && selection.some(id => mask.boxes.has(id) || mask.arrows.has(id));
+  const inspector = !menu && (creation || (!gesture && selection.length > 0 && !hiddenSelection))
     ? <SelectionInspector board={board} selection={creation ? [] : selection} creation={creation} onStyle={applyStyle} /> : null;
 
   const widthGuide = gesture?.kind === 'text' && gesture.current
@@ -1352,9 +1264,6 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
               const selected = tool === 'select' && picked;
               const path = arrowPath(geometry);
               return <g key={id}>
-                {borders.get(id)?.map((color,i,all) => <path key={color} d={path} data-thread-border={id}
-                  stroke={color} fill="none" strokeWidth={strokeWidth + 3*(all.length-i)/camera.scale}
-                  strokeLinejoin="round" strokeLinecap="round" pointerEvents="none" opacity=".7"/>)}
                 {selected && color && <path className="wb-connector wb-connector-selection" d={path}
                   strokeWidth={selectionHaloWidth(camera.scale, routed)} />}
                 <path data-arrow-id={id} className="wb-connector" data-board-color={color}
@@ -1368,12 +1277,6 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
           {tool === 'select' && !draft && layout.filter(({ id }) => selectedIds.has(id) && !mask?.boxes.has(id)).map(({ id, rect }) => (
             <ScreenOutline key={id} rect={rect} camera={camera} />
           ))}
-          {layout.flatMap(({id, rect}) => (mask?.boxes.has(id) ? [] : borders.get(id) ?? []).map((color,i) => {
-            const {x,y} = toScreen(rect,camera);
-            const gap = 3 + i*3;
-            return <rect key={id+color} data-thread-border={id} x={x-gap} y={y-gap} width={rect.w*camera.scale+gap*2}
-              height={rect.h*camera.scale+gap*2} rx="4" fill={color} fillOpacity=".13" stroke={color} strokeWidth="2" opacity=".85"/>;
-          }))}
           {source && <ScreenOutline rect={source.rect} camera={camera} />}
           {target && <ScreenOutline rect={target.rect} camera={camera} className="wb-outline wb-target" />}
           {widthGuide && <ScreenOutline rect={widthGuide} camera={camera} className="wb-outline wb-width-guide" />}
@@ -1417,7 +1320,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
               <div key={id} className={className} data-box-id={id} style={{ ...boundsStyle(rect), minWidth: Math.min(16, rect.w) }}
                 data-board-color={box.color} data-board-font={box.font}
                 data-selection={selectedIds.has(id) ? 'true' : undefined}>
-                <RichLabel box={box} highlights={textHighlights?.[id]} />
+                <RichLabel box={box} />
               </div>
             );
           })}
@@ -1452,23 +1355,14 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
             : blocked.length === 1 ? '1 connector path unavailable' : `${blocked.length} connector paths unavailable`}
         </div>
       )}
-      {!draft && <div className="thread-markers" data-workspace-controls>
-        {threads.filter(({anchor}) => anchor.kind === 'text' ? selectedIds.has(anchor.boxId) : anchor.ids.some(id => selectedIds.has(id)))
-          .map(thread => {
-            const title = thread.anchor.kind === 'text' && thread.anchor.quote || thread.history[0]?.question || 'Object selection';
-            return <button key={thread.id} aria-label={'Open chat: ' + title} title={title} onClick={() => onOpenThread(thread.id)}>
-              <svg width="16" height="16" viewBox="0 0 18 18" aria-hidden><path fill={thread.color} d="M2 3h14v9H8l-4 4v-4H2z"/></svg>
-            </button>;
-          })}
-      </div>}
       <CanvasControls localGraphOpen={neighborhood || showGraph ? showGraph : undefined} toggleLocalGraph={toggleGraph} active={tool} percent={Math.round(camera.scale * 100)} zoomOpen={zoomOpen}
         onTool={onToolbarTool} onToggleZoom={() => { if (finishDraft(false)) showZoom(!zoomOpenRef.current); }}
         onZoom={menuZoom} />
       </div>
       {children}
       </div>
-      {showGraph && <LocalGraph disabled={interactionBlocked} graph={neighborhood} measured={layout} selection={selectedIds}
-        onSelect={id => selectThread(id, threadAt(id))} onClose={() => {setShowGraph(false); focusViewport();}} />}
+      {showGraph && <LocalGraph ref={graphRef} disabled={interactionBlocked} graph={neighborhood} measured={layout} selection={selectedIds}
+        onSelect={id => select([id])} onClose={() => {setShowGraph(false); focusViewport();}} />}
     </div>
   );
 });

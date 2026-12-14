@@ -2,7 +2,6 @@ import { expect, it } from 'vitest';
 import schema from '../../schema/whiteboard-v1.schema.json';
 import { applyCodexProposal, parseCodexProposal } from '../../src/main/codex-chat-edits';
 import { copyFragment, encodeFragment, pasteFragment, readClipboardText } from '../../src/shared/board-clipboard';
-import { makeBoardMiniature } from '../../src/shared/board-library-preview';
 import { colors, fonts } from '../../src/shared/board-style';
 import { emptyBoard, parseBoard, serializeBoard, type Board } from '../../src/shared/board';
 import { styleSelection, updateBox } from '../../src/shared/commands';
@@ -60,7 +59,7 @@ it('applies one mixed-selection style transaction while retaining positions, end
   expect(edited.boxes.a).toEqual({ ...next.boxes.a, text: 'Revised', width: 38 });
 });
 
-it('keeps styles in structured clipboard round trips and font-aware previews', () => {
+it('keeps styles in structured clipboard round trips and font-aware layout', () => {
   const board = styleSelection(sample(), ['a', 'edge'], { color: 'green', font: 'mono' });
   const fragment = copyFragment(board, ['edge'], new Map())!;
   const content = readClipboardText(encodeFragment(fragment));
@@ -71,9 +70,6 @@ it('keeps styles in structured clipboard round trips and font-aware previews', (
   expect(edge.color).toBe('green');
   expect(pasted.boxes[edge.from]).toMatchObject({ x: 100, y: 200, color: 'green', font: 'mono' });
   expect(pasted.boxes[edge.to].font).toBeUndefined();
-  const mini = makeBoardMiniature(board);
-  expect(mini.boxes.find(({ id }) => id === 'a')).toMatchObject({ color: 'green', font: 'mono' });
-  expect(mini.arrows[0].color).toBe('green');
   expect(estimateBoardLayout(board).bounds.get('a')!.w).toBeGreaterThan(estimateBoardLayout(sample()).bounds.get('a')!.w);
 });
 
