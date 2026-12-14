@@ -48,11 +48,18 @@ export function getVisibleArrows(board: Board, boxes: readonly ArrowEndpoint[], 
   return getArrowRoutes(board, boxes, scale).arrows;
 }
 
-export function hitBox(boxes: readonly PositionedBox[], point: Point): PositionedBox | undefined {
+export function hitBox(boxes: readonly PositionedBox[], point: Point, padding = 0): PositionedBox | undefined {
+  let nearest: PositionedBox | undefined;
+  let distance = Infinity;
   for (let index = boxes.length - 1; index >= 0; index -= 1) {
     const candidate = boxes[index];
-    if (pointInRect(point, candidate.rect)) return candidate;
+    const r = candidate.rect;
+    if (pointInRect(point, r)) return candidate;
+    if (padding <= 0) continue;
+    const d = Math.hypot(Math.max(0,r.x-point.x,point.x-r.x-r.w),Math.max(0,r.y-point.y,point.y-r.y-r.h));
+    if (d <= padding && d < distance) { nearest = candidate; distance = d; }
   }
+  return nearest;
 }
 
 export function hitArrow(arrows: readonly VisibleArrow[], point: Point, scale: number): string | undefined {

@@ -1,3 +1,4 @@
+import './preload-board-history';
 import './preload-model-picker';
 import './preload-board-clipboard';
 import './preload-workspace-shell';
@@ -15,6 +16,7 @@ function subscribe<T>(channel: string, callback: (value: T) => void) {
 }
 
 const bridge: BoardBridge = {
+  setMaxTextWidth: (value) => ipcRenderer.invoke(ipc.setMaxTextWidth, value),
   setTreeLayout: (mode) => ipcRenderer.invoke(ipc.setTreeLayout, mode),
   start: () => ipcRenderer.invoke(ipc.start),
   action: (action, token) => ipcRenderer.invoke(ipc.action, action, token),

@@ -18,6 +18,7 @@ export const fonts = {
   sans: 'Sans',
   serif: 'Serif',
   mono: 'Mono',
+  times: 'Times New Roman',
 } as const;
 
 export type BoardColor = keyof typeof colors;
@@ -25,4 +26,4 @@ export type BoardFont = keyof typeof fonts;
 export type BoardStyle = { color?: BoardColor; font?: BoardFont };
 
 export const defaultColor: BoardColor = 'black';
-export const defaultFont: BoardFont = 'draw';
+export const defaultFont: BoardFont = 'times';

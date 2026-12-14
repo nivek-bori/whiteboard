@@ -16,3 +16,15 @@
 .region-chat .codex-sidebar-transcript:empty { display: none; }
 .region-chat .codex-sidebar-question { background: color-mix(in srgb, var(--region-color) 16%, var(--chat-background)); }
 .region-chat .codex-sidebar-draft-actions { justify-content: flex-end; }
+.region-chat {
+  padding: 8px 10px;
+  gap: 8px;
+  border-radius: 9px;
+}
+.region-chat:has(.codex-sidebar-exchange) .codex-sidebar-transcript {
+  min-height: min(110px, 16vh);
+}
+.region-chat .codex-sidebar-question {
+  border-inline-start-color: var(--region-color);
+  background: var(--wb-canvas);
+}

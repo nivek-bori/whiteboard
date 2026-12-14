@@ -78,7 +78,7 @@
 }
 
 .wb-preview {
-  stroke: var(--wb-preview-ink);
+  stroke: var(--wb-object-color, var(--wb-preview-ink));
   opacity: 0.85;
 }
 
@@ -107,11 +107,11 @@
   margin: 0;
   background: transparent;
   color: var(--wb-object-color, var(--wb-ink));
-  font-family: var(--wb-object-font, 'Shantell Sans', sans-serif);
+  font-family: var(--wb-object-font, 'Times New Roman', Times, serif);
   font-size: 24px;
   font-style: normal;
   font-weight: 400;
-  font-variation-settings: var(--wb-object-font-variations, 'INFM' 100, 'BNCE' 0, 'SPAC' 0);
+  font-variation-settings: var(--wb-object-font-variations, normal);
   line-height: 1.35;
   letter-spacing: normal;
   text-align: left;
@@ -298,3 +298,7 @@
 .wb-inline-toolbar .wb-mark-bold { font-weight: 700; }
 .wb-inline-toolbar .wb-mark-italic { font: italic 18px Georgia, serif; }
 .wb-inline-toolbar .wb-mark-underline { text-decoration: underline; }
+
+.wb-canvas-shell:has(.wb-selection-inspector) .wb-inline-toolbar {
+  top: 215px;
+}

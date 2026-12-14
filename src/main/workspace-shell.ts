@@ -38,7 +38,7 @@ function readShortcuts(userData: string): WorkspaceShortcuts {
       candidate[action] = value;
     }
     // Only these defaults were introduced after the original workspace bindings.
-    const addedActions = [...clipboardActions, 'tree', 'local-graph', 'region-chat', 'model-picker'] as const;
+    const addedActions = [...clipboardActions, 'tree', 'local-graph', 'region-chat', 'model-picker', 'history', 'name-version'] as const;
     const missingActions = addedActions.filter((action) => !Object.hasOwn(stored, action));
     for (const action of missingActions) {
       if (validateShortcut(action, candidate[action], candidate, isMac).ok) continue;
@@ -181,7 +181,7 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
       accelerator: shortcuts[action],
       click: () => toggle(action, isNativeEditAction(action) ? action : undefined),
     })),
-    viewItems: (): MenuItemConstructorOptions[] => (['chat', 'local-graph', 'region-chat', 'model-picker', 'zoom-in', 'zoom-out'] as const).map((action) => ({
+    viewItems: (): MenuItemConstructorOptions[] => (['chat', 'local-graph', 'region-chat', 'model-picker', 'history', 'name-version', 'zoom-in', 'zoom-out'] as const).map((action) => ({
       id: action === 'chat' ? 'toggle-codex-sidebar' : action,
       label: shortcutNames[action],
       accelerator: shortcuts[action],

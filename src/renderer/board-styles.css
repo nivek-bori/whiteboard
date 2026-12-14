@@ -12,6 +12,16 @@
 [data-board-color="light-red"] { --wb-object-color: light-dark(#f87777, #ff8787); }
 [data-board-color="red"] { --wb-object-color: light-dark(#e03131, #e03131); }
 
+[data-board-font="draw"] {
+  --wb-object-font: 'Shantell Sans', sans-serif;
+  --wb-object-font-variations: 'INFM' 100, 'BNCE' 0, 'SPAC' 0;
+}
+
+[data-board-font="times"] {
+  --wb-object-font: 'Times New Roman', Times, serif;
+  --wb-object-font-variations: normal;
+}
+
 [data-board-font="sans"] {
   --wb-object-font: system-ui, sans-serif;
   --wb-object-font-variations: normal;

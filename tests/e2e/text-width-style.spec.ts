@@ -1,0 +1,54 @@
+import { openSettings } from './settings-helpers';
+import { expect, test, disk, drag, interior } from './desktop';
+
+test('auto widths wrap live and in edit, preserve explicit widths, and leave the board file alone', async ({desk}) => {
+  const {page} = desk;
+  const text = 'Measured text with a long ending';
+  await desk.create(text,150,140);
+  const file = await desk.save();
+  const before = await disk(file);
+  const box = desk.box(text);
+  await expect(box).toHaveCSS('font-family', '"Times New Roman", Times, serif');
+  const natural = (await box.boundingBox())!;
+  await openSettings(desk);
+  const field = page.getByRole('textbox',{name:'Maximum auto-width'});
+  await field.fill('95');
+  await page.getByRole('button',{name:'Done'}).click();
+  await expect(box).toHaveCSS('width','95px');
+  expect((await box.boundingBox())!.height).toBeGreaterThan(natural.height);
+  await box.dblclick();
+  await expect(desk.draft).toHaveCSS('width','95px');
+  await expect(desk.draft).toHaveAttribute('wrap','soft');
+  await desk.draft.press('Meta+Enter');
+  await openSettings(desk);
+  await expect(field).toHaveValue('95');
+  await field.fill('');
+  await page.getByRole('button',{name:'Done'}).click();
+  await expect.poll(async () => (await box.boundingBox())!.width).toBeCloseTo(natural.width, 1);
+  expect(await disk(file)).toEqual(before);
+});
+
+test('creation inspector selects styles before drawing and updates active text without losing its range', async ({desk}) => {
+  const {page} = desk;
+  const picker = page.getByRole('complementary',{name:'Selection style'});
+  await page.keyboard.press('t');
+  await expect(picker.getByRole('button',{name:'Times New Roman'})).toHaveAttribute('aria-pressed','true');
+  await picker.getByRole('button',{name:'Sans',exact:true}).click();
+  await picker.getByRole('button',{name:'Green',exact:true}).click();
+  await page.mouse.click(200,150);
+  await desk.draft.fill('Source');
+  await desk.draft.evaluate((e:HTMLTextAreaElement)=>e.setSelectionRange(2,5));
+  await picker.getByRole('button',{name:'Mono',exact:true}).click();
+  expect(await desk.draft.evaluate((e:HTMLTextAreaElement)=>[e.selectionStart,e.selectionEnd])).toEqual([2,5]);
+  await expect(desk.draft).toBeFocused();
+  await desk.draft.press('Meta+Enter');
+  const source=desk.box('Source');
+  await expect(source).toHaveAttribute('data-board-color','green');
+  await expect(source).toHaveAttribute('data-board-font','mono');
+  await desk.create('Target',440,280);
+  await page.keyboard.press('a');
+  await expect(picker.getByRole('group',{name:'Font'})).toHaveCount(0);
+  await picker.getByRole('button',{name:'Red',exact:true}).click();
+  await drag(page, await interior(source), await interior(desk.box('Target')));
+  await expect(desk.arrows).toHaveAttribute('data-board-color','red');
+});

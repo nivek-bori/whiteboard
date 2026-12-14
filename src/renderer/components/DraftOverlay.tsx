@@ -12,10 +12,12 @@ import './DraftOverlay.css';
 
 interface DraftOverlayProps {
   visible: boolean;
+  onAffected(mask: { draftId:string; boxes:Set<string>; arrows:Set<string> }): void;
   draft: CodexDraft;
   live: Board;
   camera: Camera;
   layoutMode: TreeLayoutMode;
+  maxTextWidth?: number | null;
 }
 
 export interface DraftOverlayHandle {
@@ -54,20 +56,20 @@ function routeChanges(before: Board, after: Board, beforeBoxes: PositionedBox[],
     const newPath = newGeometry && arrowPath(newGeometry);
     const sameEndpoints = oldArrow?.from === newArrow?.from && oldArrow?.to === newArrow?.to;
     if (sameEndpoints && oldArrow?.color === newArrow?.color && oldPath === newPath) return [];
-    const replacePath = !sameEndpoints || oldPath !== newPath;
+
     return [{
       id,
-      oldPath: replacePath ? oldPath : undefined,
+      oldPath: !newArrow ? oldPath : undefined,
       newPath,
       color: newArrow?.color,
-      removedAt: replacePath && oldArrow && (oldGeometry?.end ?? atBoxEdge(oldBoxes.get(oldArrow.to)!)),
+      removedAt: !newArrow && oldArrow && (oldGeometry?.end ?? atBoxEdge(oldBoxes.get(oldArrow.to)!)),
       blockedAt: newArrow && !newPath ? [newArrow.from, newArrow.to].map((end) => atBoxEdge(newBoxes.get(end)!)) : [],
     }];
   });
 }
 
 export const DraftOverlay = forwardRef<DraftOverlayHandle, DraftOverlayProps>(function DraftOverlay(
-  { draft, live, camera, layoutMode, visible }, ref,
+  { draft, live, camera, onAffected, layoutMode, maxTextWidth, visible }, ref,
 ) {
   const mirror = useRef<HTMLDivElement>(null);
   const drawing = useRef<SVGGElement>(null);
@@ -92,10 +94,10 @@ export const DraftOverlay = forwardRef<DraftOverlayHandle, DraftOverlayProps>(fu
     setMeasured({
       comparison,
       layoutMode,
-      before: positionBoxes(before, measureBoxes(before, element, beforeCache.current), layoutMode),
-      after: positionBoxes(after, measureBoxes(after, element, afterCache.current), layoutMode),
+      before: positionBoxes(before, measureBoxes(before, element, beforeCache.current, maxTextWidth), layoutMode),
+      after: positionBoxes(after, measureBoxes(after, element, afterCache.current, maxTextWidth), layoutMode),
     });
-  }, [comparison, layoutMode]);
+  }, [comparison, layoutMode, maxTextWidth]);
 
   const { before, after } = comparison;
   const layouts = measured?.comparison === comparison && measured.layoutMode === layoutMode ? measured : null;
@@ -108,15 +110,18 @@ export const DraftOverlay = forwardRef<DraftOverlayHandle, DraftOverlayProps>(fu
     return [...new Set([...oldBoxes.keys(), ...newBoxes.keys()])].flatMap((id) => {
       const oldBox = oldBoxes.get(id);
       const newBox = newBoxes.get(id);
-      const moved = oldBox && newBox && (oldBox.rect.x !== newBox.rect.x || oldBox.rect.y !== newBox.rect.y);
+
       if (oldBox && newBox && sameRect(oldBox.rect, newBox.rect) && !changedLabel(oldBox, newBox)
           && oldMembership.get(id) === newMembership.get(id)) return [];
-      const cover = oldBox && newBox && !moved && changedLabel(oldBox, newBox) ? oldBox.rect : undefined;
-      return [{ id, removed: !newBox, oldBox: moved || !newBox ? oldBox : undefined, cover, newBox }];
+      return [{ id, removed: !newBox, oldBox: !newBox ? oldBox : undefined, newBox }];
     });
   }, [before, after, layouts]);
   const arrows = useMemo(() => layouts ? routeChanges(before, after, layouts.before, layouts.after, camera.scale) : [],
     [before, after, layouts, camera.scale]);
+
+  useLayoutEffect(() => {
+    if (layouts) onAffected({draftId:draft.id, boxes:new Set(boxes.map(b=>b.id)), arrows:new Set(arrows.map(a=>a.id))});
+  }, [layouts, boxes, arrows, draft.id, onAffected]);
 
   useImperativeHandle(ref, () => ({
     bounds() {
@@ -147,7 +152,7 @@ export const DraftOverlay = forwardRef<DraftOverlayHandle, DraftOverlayProps>(fu
   }), [boxes, arrows, layouts, before, after]);
 
   return (
-    <div className="wb-draft-overlay" aria-hidden="true" style={{ visibility: visible ? undefined : 'hidden' }}>
+    <div className="wb-draft-overlay" aria-hidden="true" style={{ visibility: visible ? undefined : 'hidden', '--draft-ink':draft.color ?? 'var(--wb-selection)' } as React.CSSProperties}>
       <div ref={mirror} className="wb-text wb-measure" />
       <svg className="wb-draft-geometry">
         <g ref={drawing} transform={`translate(${camera.x} ${camera.y}) scale(${camera.scale})`}>
@@ -184,14 +189,10 @@ export const DraftOverlay = forwardRef<DraftOverlayHandle, DraftOverlayProps>(fu
       </svg>
       <div className="wb-world wb-draft-labels"
         style={{ transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.scale})` }}>
-        {boxes.map(({ id, cover }) => cover && (
-          <div key={id} className="wb-draft-cover"
-            style={{ left: cover.x, top: cover.y, width: cover.w, height: cover.h }} />
-        ))}
         {boxes.map(({ id, newBox }) => newBox && (
-          <div key={id} className={`wb-text wb-label wb-draft-box${newBox.box.width === undefined ? '' : ' wb-text-fixed'}`}
+          <div key={id} className={`wb-text wb-label wb-draft-box${newBox.box.width === undefined && maxTextWidth == null ? '' : ' wb-text-fixed'}`}
             data-draft-box-id={id} data-board-color={newBox.box.color} data-board-font={newBox.box.font}
-            style={{ left: newBox.rect.x, top: newBox.rect.y, width: newBox.rect.w, height: newBox.rect.h }}>
+            style={{ left: newBox.rect.x, top: newBox.rect.y, minWidth: Math.min(16, newBox.rect.w), width: newBox.rect.w, height: newBox.rect.h }}>
             <RichLabel box={newBox.box} />
           </div>
         ))}

@@ -1,5 +1,14 @@
 # Whiteboard acceptance report
 
+## Whiteboard 1.11.0
+
+- History tests traversed a 220-edit journal, exercised the 200-edit and 24-hour checkpoints, preserved named versions after branching, and verified Save As, external changes, storage failures and recovery. A packaged test quit and relaunched Whiteboard twice to verify undo and redo against the saved file. Viewing a named version kept file bytes intact until Restore Version.
+- Selection and workspace tests covered simultaneous history, graph and chat panes, keyboard resizing, popup bounds, pointer selection, tree dragging and the creation style picker. Visual review led to keeping the selected label visible when the graph is resized, and separating chat controls from the native header.
+- A whole-tree draft rendered exactly one instance of each label and connector. The signed-in CLI used a selected text range to bold a word and add a connected node to a disposable board. The board changed only on Apply. Scope tests rejected out-of-selection changes including indirect deletes and tree moves.
+- TypeScript, 141 targeted unit/filesystem checks, and 25 distinct packaged desktop scenarios passed across focused runs.
+
+[Implementation plan](HISTORY_WORKSPACE_PLAN.md)
+
 ## Whiteboard 1.10.0
 
 - The packaged app opened the one-hop tree pane from a node or an arrow, hid the contextual control after deselection, and handled the native ⌘L toggle. Visual review on the research example prompted a camera adjustment to keep the selected label visible beside the pane.

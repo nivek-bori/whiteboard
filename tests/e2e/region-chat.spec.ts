@@ -22,6 +22,11 @@ test('a board selection opens its own conversation, stages a draft, and restores
   const firstColor = await accent.evaluate(el => getComputedStyle(el).backgroundColor);
   expect(firstColor).not.toBe('rgba(0, 0, 0, 0)');
   await input.fill('Summarize the selection.');
+  await nativeKey(desk,'/');
+  const models=page.getByRole('dialog',{name:'Choose model'});
+  await expect(models).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(input).toHaveValue('Summarize the selection.');
   await expect(send).toBeEnabled();
   await input.press('Enter');
   await expect(popup.getByRole('group', { name: 'Assistant' })).toContainText('Summarize the selection.');
@@ -33,9 +38,8 @@ test('a board selection opens its own conversation, stages a draft, and restores
   expect(await readFile(file, 'utf8')).toBe(before);
   await apply.click();
   await expect.poll(async () => (await disk(file)).boxes.claim.text).toBe('Draft title');
-  await popup.getByRole('button', {name:'Close selection chat'}).click();
-
   await evidence.click();
+  await expect(popup).toHaveCount(0);
   await nativeKey(desk, 'I');
   await expect(input).toBeFocused();
   await expect(popup.getByRole('group', { name: 'Assistant' })).toHaveCount(0);
@@ -48,4 +52,10 @@ test('a board selection opens its own conversation, stages a draft, and restores
   await nativeKey(desk, 'I');
   await expect(popup.getByRole('group', { name: 'Assistant' })).toContainText('Summarize the selection.');
   expect(await accent.evaluate(el => getComputedStyle(el).backgroundColor)).toBe(firstColor);
+  await popup.getByRole('button', {name:'Close selection chat'}).click();
+  await expect(popup).toHaveCount(0);
+  await claim.click();
+  await nativeKey(desk, 'I');
+  await expect(input).toBeFocused();
+  await expect(popup.getByRole('group', {name:'Assistant'})).toHaveCount(0);
 });

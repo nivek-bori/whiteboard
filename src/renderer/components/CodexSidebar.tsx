@@ -37,7 +37,7 @@ export function CodexSidebar({
 }: CodexSidebarProps) {
   const [message, setMessage] = useState('');
   const [exchanges, setExchanges] = useState<Exchange[]>([]);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(true);
   const [waiting, setWaiting] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [decision, setDecision] = useState<'applyDraft' | 'discardDraft' | null>(null);
@@ -145,7 +145,7 @@ export function CodexSidebar({
   const answer = exchanges.at(-1)?.answer;
 
   return (
-    <aside className="codex-sidebar" hidden={!visible} aria-label="Chat" ref={panel}
+    <aside className="codex-sidebar global-chat" hidden={!visible} aria-label="Chat" ref={panel}
       onKeyDown={(event) => {
         event.stopPropagation();
         if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
@@ -165,8 +165,13 @@ export function CodexSidebar({
         </button>}
         <div className="codex-sidebar-window-actions">
           {exchanges.length > 0 && (
-            <button type="button" aria-controls={historyId} aria-expanded={historyOpen}
-              onClick={() => setHistoryOpen((open) => !open)}>History</button>
+            <button type="button" aria-label="History" aria-controls={historyId} aria-expanded={historyOpen}
+              className="history-toggle" title={historyOpen ? 'Show latest reply' : 'Show conversation'}
+              onClick={() => setHistoryOpen((open) => !open)}>
+              <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                <path d="M3 5h14M3 10h14M3 15h9" />
+              </svg>
+            </button>
           )}
           <button type="button" aria-label="Close Chat" title="Close Chat" className="codex-sidebar-close" onClick={onClose}>
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
@@ -176,7 +181,7 @@ export function CodexSidebar({
           </button>
         </div>
       </div>
-      <div className="codex-sidebar-transcript" hidden={!historyOpen} id={historyId} ref={log} role="log"
+      <div className="codex-sidebar-transcript" hidden={!historyOpen || exchanges.length === 0} id={historyId} ref={log} role="log"
         aria-label="Chat messages" tabIndex={historyOpen ? 0 : undefined}>
         {exchanges.length > 0 && (
           <ol className="codex-sidebar-messages">
@@ -235,7 +240,6 @@ export function CodexSidebar({
             <button type="button" onClick={() => { if (panel.current) onViewDraft(panel.current.getBoundingClientRect()); }}>
               View Draft
             </button>
-            <button type="button" onClick={() => composer.current?.focus({ preventScroll: true })}>Revise</button>
             <button type="button" disabled={waiting || decision !== null} onClick={() => { void decide('discardDraft'); }}>
               Discard
             </button>

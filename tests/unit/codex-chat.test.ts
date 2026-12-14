@@ -111,6 +111,42 @@ describe('Codex chat', () => {
     expect(applyEdit).toHaveBeenCalledOnce();
   });
 
+  it('enforces the selected substring before staging and again when applying', async () => {
+    await call(codexChatIpc.connect, 'first');
+    const text = document.board.boxes.a.text;
+    const firstWord = { kind:'text', boxId:'a', start:0, end:5, quote:text.slice(0,5) };
+    const limited = await call(codexChatIpc.openRegion, 'first', firstWord) as RegionThread;
+    const ask = (id: string) => call(codexChatIpc.sendRegion, 'first', id, 'Rename the first box to Draft title');
+    expect(await ask(limited.id)).toMatchObject({ kind:'error', detail:expect.stringContaining('outside the chat selection') });
+    const full = await call(codexChatIpc.openRegion, 'first', { ...firstWord, end:text.length, quote:text }) as RegionThread;
+    const reply = await ask(full.id) as CodexReply;
+    if (reply.kind !== 'answer' || !reply.draft) throw new Error('Expected a selected-range draft');
+    expect(reply.draft.color).toBe(full.color);
+    await call(codexChatIpc.updateRegionAnchor, 'first', full.id, firstWord);
+    expect(await call(codexChatIpc.applyDraft,'first',reply.draft.id,full.id)).toMatchObject({
+      ok:false, error:expect.stringContaining('outside the chat selection'),
+    });
+    expect(applyEdit).not.toHaveBeenCalled();
+  });
+
+  it('deletes only the closed thread, invalidates its staged draft and cancels its active revision', async () => {
+    await call(codexChatIpc.connect, 'first');
+    const open = (id: string) => call(codexChatIpc.openRegion, 'first', {kind:'objects',ids:[id]}) as RegionThread;
+    const first = open('a');
+    const other = open('b');
+    const proposal = await call(codexChatIpc.sendRegion, 'first', first.id, addPrompt) as CodexReply;
+    if (proposal.kind !== 'answer' || !proposal.draft) throw new Error('Expected draft');
+    const slow = call(codexChatIpc.sendRegion, 'first', first.id, 'Wait');
+    await call(codexChatIpc.deleteRegion, 'first', first.id);
+    expect(await slow).toEqual({kind:'stopped'});
+    expect(await call(codexChatIpc.applyDraft, 'first', proposal.draft.id, first.id)).toMatchObject({ok:false});
+    expect(await call(codexChatIpc.listRegions, 'first')).toEqual([other]);
+    const fresh = open('a');
+    expect(fresh.id).not.toBe(first.id);
+    expect(fresh.color).not.toBe(other.color);
+    expect(fresh.history).toEqual([]);
+  });
+
   it('uses the regional selection as quoted context and permits conversational replies', () => {
     const anchor = {kind:'objects' as const, ids:['a']};
     const prompt = makeCodexPrompt(syntheticBoard(), [], 'Hello', undefined, anchor);

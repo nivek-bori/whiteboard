@@ -31,7 +31,7 @@
 
 .wb-draft-outline,
 .wb-draft-connector {
-  stroke: color-mix(in srgb, var(--wb-object-color, var(--draft-ink)) 72%, var(--wb-canvas));
+  stroke: color-mix(in srgb, var(--draft-ink) 72%, var(--wb-canvas));
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -46,7 +46,7 @@
 }
 
 .wb-draft-overlay .is-removed {
-  stroke: var(--draft-removal);
+  stroke: var(--draft-ink);
   stroke-width: 1.5px;
 }
 
@@ -66,7 +66,7 @@
 
 .wb-draft-overlay .wb-draft-box {
   background: color-mix(in srgb, var(--draft-ink) 8%, var(--wb-canvas));
-  color: color-mix(in srgb, var(--wb-object-color, var(--draft-ink)) 78%, var(--wb-canvas));
+  color: color-mix(in srgb, var(--draft-ink) 78%, var(--wb-canvas));
 }
 
 @media (prefers-color-scheme: dark) {

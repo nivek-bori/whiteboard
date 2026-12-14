@@ -58,9 +58,10 @@ if (args[0] === 'login' && args[1] === 'status') {
   await input.fill(message);
   await send.click();
   await expect(side.getByRole('group', { name: 'Assistant' })).toContainText(`Question: ${message}`);
-  await expect(transcript).toHaveCount(0);
   const history = side.getByRole('button', { name: 'History' });
-  await expect(history).toHaveAttribute('aria-expanded', 'false');
+  await expect(history).toHaveAttribute('aria-expanded', 'true');
+  await history.press('Space');
+  await expect(transcript).toHaveCount(0);
   await history.press('Space');
   await expect(transcript.getByRole('group', { name: 'You' })).toHaveText(message);
   await expect(transcript.getByRole('group', { name: 'Assistant' })).toContainText(`Question: ${message}`);
@@ -112,7 +113,7 @@ test('a lost connection reports one error and a successful retry clears it', asy
   await send.click();
   await expect(side.getByRole('status')).toHaveText(connectionError);
   await expect(error).toHaveCount(1);
-  await expect(transcript).toHaveCount(0);
+  await expect(transcript.getByRole('group', { name: 'You' })).toHaveText(message);
   await expect(input).toHaveValue(message);
   await expect(send).toBeDisabled();
 

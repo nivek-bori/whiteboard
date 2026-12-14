@@ -1,6 +1,6 @@
 # Whiteboard
 
-A local macOS canvas for handwritten-style text and center-bound arrows. One UTF-8 JSON file contains the entire board. The app works offline and watches that file for edits from an external agent.
+A local macOS canvas for styled text and center-bound arrows. One UTF-8 JSON file contains the entire board. The app works offline and watches that file for edits from an external agent.
 
 ## Run or package
 
@@ -24,12 +24,20 @@ The Apple Silicon bundle is **out/Whiteboard-darwin-arm64/Whiteboard.app**. Open
 
 - Double-click blank space, type a label and press **⌘ Enter**. Return inserts a newline. **T**, then a drag, sets a fixed wrapping width.
 - Press **A** once. Drag anywhere inside a source label to anywhere inside a destination label. Continue dragging to connect more labels. **V** or **Esc** returns to Select.
-- Select text to choose its colour from the swatch grid or its typeface from the four Aa icons. Hover a control to see its name. A selected connector also has a colour control. A style change on a multi-selection is one undo step.
+- Select text to choose its colour from the swatch grid or its typeface from the font icons. Hover a control to see its name. A selected connector also has a colour control. A style change on a multi-selection is one undo step.
 - Drag a label to move it. Selected side handles resize it. Delete removes a label and its incident arrows in one undoable step.
 - With the Select pointer, scroll with two fingers to pan. Click and drag from empty space to select any label or arrow the rectangle touches. Shift-drag adds to the selection. Escape cancels. Pinch zooms around the pointer. Click the lower-left percentage for Zoom In, Zoom Out, and Fit.
 - **⌘ S** chooses the first save location. Subsequent committed edits autosave. During conflicting edits, **Save My Copy** preserves the local draft separately, and **Use Disk Version** loads the external version.
 
 While editing a label, select characters and use **B**, **I**, or **U** in the formatting toolbar. Styles combine within a word or across lines. **⌘B** and **⌘U** also toggle bold and underline. **⌘I** opens a conversation about the selected passage.
+
+New text uses Times New Roman. Under **Settings → Text**, enter a maximum auto-width in canvas units to wrap long labels. Leaving the field blank lets labels grow with their contents. A width set by dragging or resizing takes precedence. Selecting Text or Arrow immediately opens the style picker on the upper-right of the canvas.
+
+## Version history
+
+**⌘Z** and **⌘⇧Z** traverse committed board edits. The local history journal has no edit-count or age cutoff and reopens with a saved board on this Mac. History begins when this version first opens the board. Save As carries existing versions into the new board and then tracks it independently.
+
+**View → Name Version** saves a searchable checkpoint. **View → Version History** opens the left pane. Select an entry to preview it, then use **Restore Version** to make it current. Restore is undoable. Automatic versions are created after 200 committed changes or when 24 hours have elapsed with changes since the last checkpoint.
 
 ## Trees and clipboard
 
@@ -51,9 +59,11 @@ The [field study example](examples/field-study.whiteboard) shows four branches a
 | --- | --- | --- |
 | New whiteboard | **⌘N** | Starts an untitled document. A modified board goes through the usual Save, Discard, or Cancel prompt. |
 | Switch whiteboard | **⌘K** | Opens the preview screen with filename search focused. Arrow keys move between results. Return opens and Escape returns. |
-| Toggle Chat | **⌘⇧J** | Shows or hides the floating chat composer. The current board keeps its draft and conversation while hidden. |
+| Toggle Chat | **⌘⇧J** | Shows or hides the chat sidebar. The current board keeps its draft and conversation while hidden. |
 | Tree / Untree | **⌘T** | Groups the selected shapes, or releases the selected members of one tree. |
-| Local graph | **⌘L** | Toggles the right pane for selected tree members or internal arrows. Click a node in the pane to explore its direct connections. |
+| Name Version | **⌘⌥N** | Saves a named checkpoint. |
+| Version History | **⌘⇧H** | Opens the searchable version list. |
+| Local graph | **⌘L** | Opens or closes a resizable right pane. It stays empty when there is no tree selection. Click a node in the pane to explore its direct connections. |
 | Selection chat | **⌘I** | Opens a conversation for selected objects or a highlighted passage in an open text editor. |
 | Choose model | **⌘/** | Arrow keys choose a model. Enter advances to thinking level. Enter again saves the pair for both kinds of chat. Escape cancels. |
 | Zoom in / out | **⌘+** or **⌘=** / **⌘−** | Changes canvas scale in 1.25× steps around the center of the visible board. |
@@ -72,7 +82,7 @@ The current board occupies a 2 × 2 tile in a four-column grid, including when i
 
 ### Selection conversations
 
-Select an object, several objects, or a passage within a text box and press **⌘I**. Each conversation gets a color. Its objects have an outline and a passage has a background highlight. To reopen a conversation, repeat the selection or select an anchor object and click its colored chat icon. In the popup, Return sends and Shift-Return adds a line break. The assistant can reply normally or propose an editable draft. Apply or discard the current proposal before staging another.
+Select an object, several objects, or a passage within a text box and press **⌘I**. Each conversation gets a color. Its objects have a tinted background and a passage has a background highlight. Selecting somewhere else keeps the conversation on the board. Click its colored chat icon to reopen it. The close button or Escape deletes that conversation, its markings and its pending draft. In the popup, Return sends and Shift-Return adds a line break. The assistant can reply normally, create new entities, or propose changes to the selected objects or text range. The app checks the scope again at Apply. Apply or discard the current proposal before staging another.
 
 Saved-board conversations are stored under the board’s path in this Mac’s Whiteboard profile. An untitled board keeps them in memory until its first save. Sending a message supplies the current board, the selection, and recent messages from that conversation to the configured Codex model.
 
@@ -80,7 +90,7 @@ Saved-board conversations are stored under the board’s path in this Mac’s Wh
 
 Chat opens with an empty conversation and composer. A missing connection is shown as **Error: no Codex connection**. Install and sign in to the Codex CLI on this Mac. Open **Settings → Codex connection** to check the connection or choose the executable. Whiteboard can automatically find common CLI installations. It uses the CLI’s own authentication and requires support for `exec --ephemeral`, `--ignore-user-config` and `--output-schema` (tested on 0.175.0).
 
-**Request an edit** to stage a proposal on the canvas. New and changed objects use muted ink and dashed outlines. Removed objects are marked for deletion. Continue editing while the agent works. Use **View Draft** to locate the proposal or **Revise** to give another instruction. **History** expands previous prompts and requested answers. Click the eye on the **Draft** badge to compare the saved board with the proposal, then click again to show the layer.
+**Request an edit** to stage a proposal on the canvas. Proposed replacements temporarily take the place of their originals. Their muted ink and dashed outlines use the color of the proposing conversation. Removed objects are marked for deletion. Continue editing while the agent works. Use **View Draft** to locate the proposal or **Revise** to give another instruction. **History** expands previous prompts and requested answers. Click the eye on the **Draft** badge to compare the saved board with the proposal, then click again to show the layer.
 
 **Apply** checks the latest board and commits the proposal as one undoable edit. Compatible changes you made since Send are preserved. A conflict leaves the proposal available to revise or discard. **Discard** clears it. Editing requests ask the agent for visual changes only; a question or explicit request for prose gets a text reply. The composer, history and draft belong to the current document session. Switching boards or quitting ends that session.
 

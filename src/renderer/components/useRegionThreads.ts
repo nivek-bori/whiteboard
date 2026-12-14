@@ -11,11 +11,12 @@ export function useRegionThreads(token: string | undefined, board: Board | undef
   current.current = token;
   const previous = useRef<{token:string;board:Board} | null>(null);
   const request = useRef(0);
+  const deleted = useRef(new Set<string>());
   const entries = useRef<RegionThread[]>([]);
   const set = useCallback((rows: RegionThread[]) => { entries.current = rows; setThreads(rows); }, []);
 
   const update = useCallback((thread: RegionThread) => {
-    if (!token || current.current !== token) return;
+    if (!token || current.current !== token || deleted.current.has(thread.id)) return;
     const rows = entries.current;
     // A turn may finish after the anchor moved. Preserve its newest position.
     const prior = rows.find(row => row.id === thread.id);
@@ -37,12 +38,13 @@ export function useRegionThreads(token: string | undefined, board: Board | undef
 
   useEffect(() => {
     request.current++;
+    deleted.current.clear();
     set([]); setActiveId(null); setError(''); previous.current = null;
     if (!token) return;
     let valid = true;
     void window.codexChat.listRegions(token).then(rows => {
       if (!valid || current.current !== token) return;
-      const existing = new Map(rows.map(row=>[row.id,row]));
+      const existing = new Map(rows.filter(row => !deleted.current.has(row.id)).map(row=>[row.id,row]));
       for (const row of entries.current) existing.set(row.id,row);
       const live = previous.current;
       const merged = [...existing.values()];
@@ -72,5 +74,19 @@ export function useRegionThreads(token: string | undefined, board: Board | undef
       if (current.current === token) setError('Couldn’t open the chat for this selection.');
     }
   }, [token, update]);
-  return { threads, active: threads.find(row => row.id === activeId), setActiveId, update, open, error, setError };
+  const remove = useCallback(async (id: string) => {
+    if (!token || current.current !== token) return false;
+    try {
+      await window.codexChat.deleteRegion(token, id);
+      if (current.current !== token) return false;
+      deleted.current.add(id);
+      set(entries.current.filter(thread => thread.id !== id));
+      setActiveId(active => active === id ? null : active);
+      return true;
+    } catch {
+      if (current.current === token) setError('Couldn’t delete the selection chat. If a draft is applying, try again after it finishes.');
+      return false;
+    }
+  }, [token, set]);
+  return { threads, remove, active: threads.find(row => row.id === activeId), setActiveId, update, open, error, setError };
 }

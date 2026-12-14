@@ -83,3 +83,5 @@
   stroke-width: 3.2;
   stroke-linecap: round;
 }
+
+.wb-style-options.wb-font-options { grid-template-columns: repeat(5, minmax(0, 1fr)); }

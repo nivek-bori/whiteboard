@@ -24,6 +24,7 @@ const modifierKeys = ['Meta', 'Control', 'Alt', 'Shift', 'AltGraph', 'CapsLock']
 
 interface WorkspaceSettingsProps {
   layoutMode: TreeLayoutMode;
+  maxTextWidth?: number | null;
   onDismiss(): void;
   connection: CodexConnectionControls;
 }
@@ -72,7 +73,41 @@ function useLayoutSlider(value: number, field: 'blend' | 'spacing') {
   return { ref, setDraft, value: draft ?? value, saving, failed };
 }
 
-export function WorkspaceSettings({ onDismiss, connection, layoutMode }: WorkspaceSettingsProps) {
+function TextWidthPreference({ value }: { value?: number | null }) {
+  const [input, setInput] = useState(() => value?.toString() ?? '');
+  const [error, setError] = useState('');
+  const description = useId();
+  const lastRequest = useRef(0);
+
+  async function change(raw: string) {
+    setInput(raw);
+    const request = ++lastRequest.current;
+    const trimmed = raw.trim();
+    const width = trimmed === '' ? null : Number(trimmed);
+    if (width !== null && (!Number.isFinite(width) || width <= 0 || !/^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(trimmed))) {
+      setError('Enter a positive number or leave the field empty.');
+      return;
+    }
+    setError('');
+    try {
+      await window.boards.setMaxTextWidth(width);
+    } catch {
+      if (request === lastRequest.current) setError('Couldn’t save the text width.');
+    }
+  }
+
+  return <fieldset className="wb-layout-options">
+    <legend>Text</legend>
+    <label className="wb-text-width-setting">Maximum auto-width
+      <input type="text" inputMode="decimal" placeholder="Unlimited" aria-label="Maximum auto-width"
+        aria-describedby={description} aria-invalid={Boolean(error)} value={input} onChange={e => void change(e.target.value)} />
+    </label>
+    <small id={description}>Canvas units. Leave empty to fit the text.</small>
+    {error && <p role="alert">{error}</p>}
+  </fieldset>;
+}
+
+export function WorkspaceSettings({ onDismiss, connection, layoutMode, maxTextWidth }: WorkspaceSettingsProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const done = useRef<HTMLButtonElement>(null);
   const capture = useRef<Capture | null>(null);
@@ -90,9 +125,18 @@ export function WorkspaceSettings({ onDismiss, connection, layoutMode }: Workspa
 
   useLayoutEffect(() => {
     const element = dialog.current;
-    element?.showModal();
+    if (!element || !element.parentElement) return;
+    const host = element.parentElement;
+    const position = () => {
+      const bounds = host.getBoundingClientRect();
+      Object.assign(element.style, {top:bounds.top+'px',left:bounds.left+'px',right:'auto',bottom:'auto',width:bounds.width+'px',height:bounds.height+'px'});
+    };
+    position();
+    element.showModal();
     done.current?.focus();
-    return () => element?.close();
+    const observer = new ResizeObserver(position);
+    observer.observe(host);
+    return () => { observer.disconnect(); element.close(); };
   }, []);
 
   const stopRecording = useCallback(() => {
@@ -247,6 +291,7 @@ export function WorkspaceSettings({ onDismiss, connection, layoutMode }: Workspa
             </details>
           </section>
           <div className="wb-settings-preferences">
+            <TextWidthPreference value={maxTextWidth} />
             <fieldset className="wb-layout-options" aria-busy={blend.saving}>
               <legend>Tree layout</legend>
               <div className="wb-layout-slider">

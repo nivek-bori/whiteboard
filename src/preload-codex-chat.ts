@@ -10,6 +10,7 @@ declare global {
 
 const bridge: CodexChatBridge = {
   listRegions: (token) => ipcRenderer.invoke(codexChatIpc.listRegions, token),
+  deleteRegion: (token, id) => ipcRenderer.invoke(codexChatIpc.deleteRegion, token, id),
   openRegion: (token, anchor) => ipcRenderer.invoke(codexChatIpc.openRegion, token, anchor),
   updateRegionAnchor: (token, id, anchor) => ipcRenderer.invoke(codexChatIpc.updateRegionAnchor, token, id, anchor),
   sendRegion: (token, id, message) => ipcRenderer.invoke(codexChatIpc.sendRegion, token, id, message),

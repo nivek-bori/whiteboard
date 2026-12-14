@@ -7,6 +7,7 @@ export const codexChatIpc = {
   openRegion: 'codex-chat:open-region',
   updateRegionAnchor: 'codex-chat:update-region-anchor',
   sendRegion: 'codex-chat:send-region',
+  deleteRegion: 'codex-chat:delete-region',
   connect: 'codex-chat:connect',
   chooseBinary: 'codex-chat:choose-binary',
   send: 'codex-chat:send',
@@ -15,6 +16,7 @@ export const codexChatIpc = {
   discardDraft: 'codex-chat:discard-draft',
 } as const;
 
+export const globalDraftColor = 'hsl(201 44% 54%)';
 export const maxCodexMessageLength = 8000;
 
 export interface CodexConnection {
@@ -26,6 +28,7 @@ export interface CodexConnection {
 export interface CodexDraft {
   id: string;
   threadId?: string;
+  color?: string;
   base: Board;
   candidate: Board;
 }
@@ -39,6 +42,7 @@ export type CodexReply =
 
 export interface CodexChatBridge {
   listRegions(token: string): Promise<RegionThread[]>;
+  deleteRegion(token: string, id: string): Promise<void>;
   openRegion(token: string, anchor: RegionAnchor): Promise<RegionThread>;
   updateRegionAnchor(token: string, id: string, anchor: RegionAnchor): Promise<void>;
   sendRegion(token: string, id: string, message: string): Promise<CodexReply>;

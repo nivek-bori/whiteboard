@@ -83,7 +83,7 @@ test('styles mixed canvas selections in one undo and renders saved styles in bot
   await expect(source).toHaveCSS('color', 'rgb(255, 192, 52)');
   await expect(arrow).toHaveCSS('stroke', 'rgb(255, 192, 52)');
   await source.dblclick();
-  await expect(inspector).toHaveCount(0);
+  await expect(inspector.getByRole('button', { name: 'Mono' })).toHaveAttribute('aria-pressed', 'true');
   await expect(desk.draft).toHaveCSS('font-family', 'Menlo, monospace');
   await expect(desk.draft).toHaveCSS('color', 'rgb(255, 192, 52)');
   await desk.draft.fill('Revised');
@@ -118,8 +118,8 @@ test('renders the compact swatch grid and Aa font row in both appearances', asyn
   const fontRow = inspector.getByRole('group', { name: 'Font', exact: true });
   const black = palette.getByRole('button', { name: 'Black' });
   const serif = fontRow.getByRole('button', { name: 'Serif' });
-  await expect(inspector).toHaveText('');
-  await expect(inspector.getByRole('button')).toHaveCount(16);
+  await expect(inspector).toHaveText('Aa');
+  await expect(inspector.getByRole('button')).toHaveCount(17);
   await expect(inspector).toHaveCSS('width', '148px');
   await expect(inspector).toHaveCSS('height', '153px');
   await expect(fontRow).toHaveCSS('border-top-width', '1px');
@@ -138,12 +138,19 @@ test('renders the compact swatch grid and Aa font row in both appearances', asyn
     const { x, y, width, height } = button.getBoundingClientRect();
     return { x, y, width, height, font: button.getAttribute('data-board-font') };
   }));
-  expect(row.map(({ font, x, y, width, height }) => [font, x - row[0].x, y - row[0].y, width, height]))
-    .toEqual([['draw', 0, 0, 36, 36], ['sans', 36, 0, 36, 36], ['serif', 72, 0, 36, 36], ['mono', 108, 0, 36, 36]]);
+  expect(row.map(({ font }) => font)).toEqual(['draw', 'sans', 'serif', 'mono', 'times']);
+  row.forEach(({ x, y, width, height }, i) => {
+    expect(x - row[0].x).toBeCloseTo(28.8 * i, 1);
+    expect(y).toBe(row[0].y);
+    expect(width).toBeCloseTo(28.8, 1);
+    expect(height).toBe(36);
+  });
   await expect(fontRow.locator('svg[aria-hidden="true"] path')).toHaveCount(4);
+  await expect(fontRow.getByRole('button', { name: 'Times New Roman' }).locator('svg text'))
+    .toHaveAttribute('font-family', 'Times New Roman, Times, serif');
 
   await nativeAppearance(desk.app, 'dark');
-  await expect(inspector).toHaveCSS('background-color', 'rgb(32, 32, 37)');
+  await expect(inspector).toHaveCSS('background-color', 'rgb(16, 16, 17)');
   await expect(black.locator('circle')).toHaveCSS('fill', 'rgb(242, 242, 242)');
   await expect(serif.locator('path')).toHaveCSS('fill', 'rgb(217, 217, 217)');
   await inspector.screenshot({ path: info.outputPath('picker-dark.png') });

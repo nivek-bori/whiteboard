@@ -42,7 +42,7 @@ export function CanvasControls({ active, percent, zoomOpen, localGraphOpen, togg
         {localGraphOpen !== undefined && <button type="button" aria-label="Local graph" title="Local graph"
           aria-pressed={localGraphOpen} onClick={toggleLocalGraph}>
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
-            <path d="m7.5 15.5 3-6m3 0 3 6"/><circle cx="12" cy="6.5" r="3"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="18" r="3"/>
+            <rect x="3" y="3" width="7" height="5" rx="1"/><path d="M6.5 8v11h7M6.5 12h7"/><rect x="14" y="9.5" width="7" height="5" rx="1"/><rect x="14" y="16.5" width="7" height="5" rx="1"/>
           </svg>
         </button>}
       </div>

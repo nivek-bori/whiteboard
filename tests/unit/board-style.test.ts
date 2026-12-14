@@ -46,7 +46,7 @@ it('validates and canonically round-trips optional styles without changing legac
 
 it('applies one mixed-selection style transaction while retaining positions, endpoints, and no-ops', () => {
   const board = sample();
-  expect(styleSelection(board, ['a', 'edge'], { font: 'draw', color: 'black' })).toBe(board);
+  expect(styleSelection(board, ['a', 'edge'], { font: 'times', color: 'black' })).toBe(board);
   expect(styleSelection(board, ['edge', 'missing'], { font: 'mono' })).toBe(board);
   Object.freeze(board.boxes);
   Object.freeze(board.arrows);

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, useRef } from 'react';
 import { treeMembership, type Board } from '../../shared/board';
 import { arrowPath, type Rect } from '../../shared/geometry';
 import { layoutTrees } from '../../shared/trees';
@@ -7,13 +7,25 @@ import { getArrowRoutes } from '../editor/viewport';
 import { RichLabel } from './RichLabel';
 import './local-graph.css';
 
-export function LocalGraph({ graph, measured, selection, inspector, onSelect, onClose }: {
-  graph: Board; measured: readonly PositionedBox[]; selection: ReadonlySet<string>;
-  inspector: ReactNode;
+export function LocalGraph({ disabled, graph, measured, selection, onSelect, onClose }: {
+  disabled?:boolean; graph: Board | null; measured: readonly PositionedBox[]; selection: ReadonlySet<string>;
   onSelect(id: string): void; onClose(): void;
 }) {
   const [zoom, setZoom] = useState(1);
+  const [width,setWidth] = useState(() => {
+    try { const saved = Number(localStorage.getItem('graph-pane-width')); if (saved >= 120) return saved; } catch { /* optional preference */ }
+    return 300;
+  });
+  const pane = useRef<HTMLElement>(null);
+  const drag = useRef<{x:number;width:number}|null>(null);
+  function resize(value:number) {
+    const parent = pane.current?.parentElement?.clientWidth ?? window.innerWidth;
+    const next = Math.round(Math.min(Math.max(120,value), Math.max(120,parent * .50)));
+    setWidth(next);
+    try {localStorage.setItem('graph-pane-width',String(next));} catch { /* Width still applies for this session. */ }
+  }
   const drawing = useMemo(() => {
+    if (!graph) return null;
     const bounds = new Map<string, Rect>();
     for (const { id, rect } of measured) if (Object.hasOwn(graph.boxes, id)) bounds.set(id, rect);
     if (bounds.size !== Object.keys(graph.boxes).length) return null;
@@ -36,9 +48,15 @@ export function LocalGraph({ graph, measured, selection, inspector, onSelect, on
     const viewBox = [ -16 - (viewWidth-width)/2, -16 - (viewHeight-h)/2, viewWidth, viewHeight ].join(' ');
     return {nodes, arrows, viewBox};
   }, [graph, measured]);
-  return <aside className="local-graph" aria-label="Local graph" data-workspace-controls>
-    <header><h2>Local graph</h2><button aria-label="Close local graph" onClick={onClose}>×</button></header>
-    {drawing && <div className="local-graph-scroll">
+  return <aside inert={disabled} ref={pane} style={{width}} className="local-graph" aria-label="Local graph" data-workspace-controls>
+    <div role="separator" aria-label="Resize local graph" aria-orientation="vertical" tabIndex={0}
+      className="graph-resizer" aria-valuenow={width}
+      onKeyDown={e => {if(e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); resize((pane.current?.clientWidth ?? width)+(e.key === 'ArrowLeft'?16:-16)); }}}
+      onPointerDown={e => {if(e.button!==0)return; e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); drag.current={x:e.clientX,width:pane.current!.clientWidth};}}
+      onPointerMove={e => {if(drag.current) resize(drag.current.width + drag.current.x - e.clientX);}}
+      onLostPointerCapture={() => {drag.current=null;}} />
+    <header><button aria-label="Close local graph" onClick={onClose}>×</button></header>
+    {drawing && graph && <div className="local-graph-scroll">
       <svg aria-label="Connected objects" role="group" viewBox={drawing.viewBox}
         style={{width: zoom * 100 + '%', height: zoom * 100 + '%'}}>
         {drawing.arrows.map(({id, geometry}) =>
@@ -46,17 +64,16 @@ export function LocalGraph({ graph, measured, selection, inspector, onSelect, on
         {drawing.nodes.map(({id,rect:{x,y,w,h}}) => <foreignObject key={id} x={x-4} y={y-4} width={w+8} height={h+8}>
           <button className="local-graph-node" data-local-node={id} data-active={selection.has(id)}
             onClick={() => onSelect(id)} title={graph.boxes[id].text} aria-label={graph.boxes[id].text}>
-            <span className={'wb-text' + (graph.boxes[id].width !== undefined ? ' wb-text-fixed' : '')}
+            <span className="wb-text wb-text-fixed" style={{ width: w, minWidth: Math.min(16, w) }}
               data-board-color={graph.boxes[id].color} data-board-font={graph.boxes[id].font}>
               <RichLabel box={graph.boxes[id]} />
             </span>
           </button></foreignObject>)}
       </svg>
     </div>}
-    {inspector}
-    <footer aria-label="Graph zoom">
+    {drawing && <footer aria-label="Graph zoom">
       <button aria-label="Zoom local graph out" disabled={zoom <= 1} onClick={() => setZoom(v=>Math.max(1,v/1.5))}>−</button>
       <button aria-label="Zoom local graph in" disabled={zoom >= 8} onClick={() => setZoom(v=>Math.min(8,v*1.5))}>+</button>
-    </footer>
+    </footer>}
   </aside>;
 }

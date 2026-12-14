@@ -138,8 +138,8 @@
 
 .wb-library-preview-graph text {
   fill: var(--wb-object-color, currentColor);
-  font-family: var(--wb-object-font, 'Shantell Sans', sans-serif);
-  font-variation-settings: var(--wb-object-font-variations, 'INFM' 100, 'BNCE' 0, 'SPAC' 0);
+  font-family: var(--wb-object-font, 'Times New Roman', Times, serif);
+  font-variation-settings: var(--wb-object-font-variations, normal);
 }
 
 .wb-library-filename,

@@ -29,7 +29,7 @@
       "type": "string",
       "enum": ["black", "grey", "light-violet", "violet", "blue", "light-blue", "yellow", "orange", "green", "light-green", "light-red", "red"]
     },
-    "font": { "type": "string", "enum": ["draw", "sans", "serif", "mono"] },
+    "font": { "type": "string", "enum": ["draw", "sans", "serif", "mono", "times"] },
     "box": {
       "type": "object",
       "required": ["x", "y", "text"],

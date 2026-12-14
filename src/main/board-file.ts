@@ -1,3 +1,4 @@
+import type { HistorySession } from './history-session';
 import { createHash, randomUUID } from 'node:crypto';
 import { watch } from 'node:fs';
 import type { FSWatcher } from 'node:fs';
@@ -104,6 +105,7 @@ export type WriteResult = 'saved' | 'blocked' | 'failed' | 'destination-changed'
 
 export class BoardFile {
   readonly token = randomUUID();
+  history?: HistorySession;
   private path: string | null;
   private accepted: Revision | null;
   private board: Board;
@@ -155,7 +157,7 @@ export class BoardFile {
       dirty: this.dirty,
       saving: this.saving,
       diskIssue: this.diskIssue,
-      saveError: this.saveError,
+      saveError: this.history?.error ?? this.saveError,
     };
   }
 
@@ -197,6 +199,7 @@ export class BoardFile {
   }
 
   close() {
+    this.history?.close();
     this.closed = true;
     clearTimeout(this.saveTimer);
     this.stopWatching();
@@ -217,7 +220,7 @@ export class BoardFile {
 
   private scheduleSave(delay = AUTOSAVE_MS) {
     clearTimeout(this.saveTimer);
-    if (this.closed || this.autosavePauses > 0 || !this.path || !this.dirty || this.diskIssue || this.saveError) return;
+    if (this.closed || this.autosavePauses > 0 || !this.path || !this.dirty || this.diskIssue || this.saveError || this.history?.error) return;
     this.saveTimer = setTimeout(() => { void this.save(true); }, delay);
   }
 
@@ -255,6 +258,11 @@ export class BoardFile {
     this.active = update.active;
     this.activityVersion = update.activityVersion;
     if (board && update.generation > this.generation) {
+      if (this.pendingReload && !this.pendingReload.fenced && update.revision === this.revision) {
+        this.history?.record(this.board, true);
+        this.pendingReload = null;
+      }
+      this.history?.record(board, false);
       this.board = board;
       this.generation = update.generation;
       this.scheduleSave();
@@ -268,13 +276,16 @@ export class BoardFile {
     if (this.closed || response.token !== this.token || response.revision !== this.revision ||
         !this.pendingReload) return;
     if (response.accepted) {
+      this.history?.record(this.board, true);
       this.pendingReload = null;
+      if (this.history?.error) this.changed();
       return;
     }
     const board = response.board === undefined ? undefined : parseBoard(JSON.stringify(response.board));
     this.fenceReload();
     this.pendingReload = null;
     if (board && Number.isSafeInteger(response.generation) && response.generation >= this.generation) {
+      this.history?.record(board, false);
       this.board = board;
       this.generation = response.generation;
     }
@@ -289,6 +300,7 @@ export class BoardFile {
     this.pendingReload = loadKind === 'external' && this.accepted
       ? this.pendingReload ?? { previous: this.accepted, fenced: false }
       : null;
+    if (loadKind === 'use-disk') this.history?.record(revision.board, true);
     this.accepted = revision;
     this.board = revision.board;
     this.savedGeneration = this.generation;
@@ -369,6 +381,7 @@ export class BoardFile {
       const canSave = await this.reconcile();
       if (!canSave || (automatic && this.autosavePauses > 0)) return 'blocked';
       if (!this.dirty) {
+        try { this.history?.flush(); } catch (error) { this.reportSaveError(error); return 'failed'; }
         this.saveError = null;
         this.changed();
         return 'saved';
@@ -394,6 +407,11 @@ export class BoardFile {
   private async write(destination: Destination, switchPath: boolean): Promise<WriteResult> {
     const generation = this.generation;
     const board = this.board;
+    try { this.history?.flush(); } catch (error) {
+      this.failedDestination = switchPath ? destination : null;
+      this.reportSaveError(error);
+      return 'failed';
+    }
     const canonical = serializeBoard(board);
     if (!switchPath && canonical === this.accepted?.canonical) {
       this.savedGeneration = generation;
@@ -414,6 +432,7 @@ export class BoardFile {
       this.diskIssue = null;
       if (switchPath) {
         this.path = destination.path;
+        this.history?.bind(destination.path);
         this.pendingReload = null;
         this.startWatching();
       }

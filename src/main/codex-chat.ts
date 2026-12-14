@@ -8,9 +8,10 @@ import { isAbsolute, join } from 'node:path';
 import { RegionStorage } from './region-storage';
 import { existingRegion, validRegionAnchor, type RegionThread } from '../shared/region-chat';
 import type { Board } from '../shared/board';
-import { codexChatIpc, maxCodexMessageLength } from '../shared/codex-chat';
+import { codexChatIpc, globalDraftColor, maxCodexMessageLength } from '../shared/codex-chat';
 import type { CodexConnection, CodexDraft, CodexDraftResult, CodexReply } from '../shared/codex-chat';
 import { mergeDraft } from '../shared/draft-merge';
+import { enforceEditScope } from './codex-edit-scope';
 import { applyCodexProposal } from './codex-chat-edits';
 import {
   isExecutable, makeCodexPrompt, probeCodex, runCodexTurn,
@@ -26,6 +27,7 @@ interface EditBase {
 interface CodexChatOptions {
   modelChoice?(): ModelChoice;
   layoutMode?(): TreeLayoutMode;
+  maxTextWidth?(): number | null;
   userData: string;
   window: () => BrowserWindow | null;
   trusted: (event: IpcMainInvokeEvent) => boolean;
@@ -152,6 +154,14 @@ export function initCodexChat(options: CodexChatOptions) {
   }
 
   ipcMain.handle(codexChatIpc.listRegions, (event, token) => regions.list(requireDocument(event, token)));
+  ipcMain.handle(codexChatIpc.deleteRegion, (event, token, id: unknown) => {
+    const source = requireDocument(event, token);
+    if (typeof id !== 'string') throw new Error('Invalid selection chat.');
+    if (applying && pending?.draft.threadId === id) throw new Error('Wait for Apply to finish.');
+    regions.remove(source, id);
+    if (pending?.draft.threadId === id) pending = null;
+    if (active && activeThreadId === id) active.abort();
+  });
   ipcMain.handle(codexChatIpc.openRegion, (event, token, anchor: unknown) => {
     const source = requireDocument(event, token);
     if (!validRegionAnchor(anchor) || !existingRegion(source.board, anchor)) {
@@ -193,7 +203,18 @@ export function initCodexChat(options: CodexChatOptions) {
         draftContext = { kind: 'conflict', prior, error: rebased.error };
       }
     }
-    const prompt = makeCodexPrompt(working, thread?.history ?? history, question, draftContext, thread?.anchor);
+    let promptAnchor = thread?.anchor;
+    if (promptAnchor?.kind === 'text' && draftContext?.kind === 'preview') {
+      const { boxId, start, end, quote } = promptAnchor;
+      const original = base.boxes[boxId]?.text;
+      const edited = working.boxes[boxId]?.text;
+      if (original !== undefined && edited !== undefined && original.slice(start, end) === quote) {
+        // A previous revision may have changed the length of the proposed selection.
+        const previewEnd = end + edited.length - original.length;
+        promptAnchor = { ...promptAnchor, end: previewEnd, quote: edited.slice(start, previewEnd) };
+      }
+    }
+    const prompt = makeCodexPrompt(working, thread?.history ?? history, question, draftContext, promptAnchor);
     if (!prompt) {
       return { kind: 'error', detail: 'This board is too large to send to Codex. Try a smaller board.' };
     }
@@ -211,8 +232,9 @@ export function initCodexChat(options: CodexChatOptions) {
           return { kind: 'error', detail: 'Apply or discard the pending draft in its original conversation before proposing another edit.' };
         }
         try {
-          const candidate = applyCodexProposal(working, question, proposal, options.layoutMode?.());
-          draft = { id: randomUUID(), base, candidate, ...(thread && { threadId: thread.id }) };
+          const candidate = applyCodexProposal(working, question, proposal, options.layoutMode?.(), options.maxTextWidth?.());
+          if (thread) enforceEditScope(base, candidate, thread.anchor);
+          draft = { id: randomUUID(), color: thread?.color ?? globalDraftColor, base, candidate, ...(thread && { threadId: thread.id }) };
         } catch (error) {
           const detail = error instanceof Error ? error.message : 'Codex proposed an invalid board edit.';
           return { kind: 'error', detail };
@@ -254,6 +276,12 @@ export function initCodexChat(options: CodexChatOptions) {
     const { base, candidate } = proposal.draft;
     const merged = mergeDraft(base, candidate, source.board);
     if (!merged.ok) return merged;
+    if (proposal.draft.threadId) {
+      const thread = regions.list(source).find(t => t.id === proposal.draft.threadId);
+      if (!thread) return draftFailure(staleDraft);
+      try { enforceEditScope(source.board, merged.board, thread.anchor); }
+      catch (error) { return draftFailure(error instanceof Error ? error.message : 'Selection changed.'); }
+    }
     if (merged.board === source.board) {
       pending = null;
       return { ok: true };

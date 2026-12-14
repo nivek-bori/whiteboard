@@ -3,6 +3,7 @@ import type { Board } from './board';
 
 export const ipc = {
   start: 'boards:start',
+  setMaxTextWidth: 'boards:set-max-text-width',
   setTreeLayout: 'boards:set-tree-layout',
   state: 'boards:state',
   update: 'boards:update',
@@ -34,6 +35,7 @@ export interface DocumentState {
 export interface WindowState extends DocumentState {
   sequence: number;
   layoutMode: TreeLayoutMode;
+  maxTextWidth: number | null;
 }
 
 export interface EditorUpdate {
@@ -51,7 +53,7 @@ export interface ReloadResponse extends EditorUpdate {
 
 export type EditorCommand =
   | { action: 'finish' | 'allow-use-disk' }
-  | { action: 'apply-codex'; revision: number; generation: number; board: Board };
+  | { action: 'apply-codex' | 'apply-history'; revision: number; generation: number; board: Board };
 
 export type EditorRequest = EditorCommand & { id: number; token: string; expiresAt: number };
 
@@ -63,6 +65,7 @@ export interface EditorResult {
 
 export interface BoardBridge {
   start(): Promise<WindowState>;
+  setMaxTextWidth(value: number | null): Promise<void>;
   setTreeLayout(change: TreeLayoutChange): Promise<void>;
   action(action: FileAction, token: string): Promise<void | boolean>;
   update(update: EditorUpdate): void;

@@ -10,6 +10,8 @@ import { WorkspaceHeader } from './components/WorkspaceShell';
 import { WorkspaceSettings } from './components/WorkspaceSettings';
 import { useCodexConnection } from './components/useCodexConnection';
 import type { WorkspaceToggle } from '../shared/workspace-shell';
+import { HistorySidebar, NamedVersionDialog } from './components/HistorySidebar';
+import { VersionPreview } from './components/VersionPreview';
 import { ModelPicker } from './components/ModelPicker';
 import { RegionChat } from './components/RegionChat';
 import { useRegionThreads } from './components/useRegionThreads';
@@ -31,6 +33,9 @@ export default function App() {
   const actionRunning = useRef(false);
   const [screen, setScreen] = useState<'board' | 'switcher' | 'settings'>('board');
   const [chatOpen, setChatOpen] = useState(false);
+  const [historyOpen,setHistoryOpen] = useState(false);
+  const [naming,setNaming] = useState(false);
+  const [preview,setPreview] = useState<Board|null>(null);
   const [modelPicker, setModelPicker] = useState(false);
   const regions = useRegionThreads(state?.token, local.current?.board);
   const [anchorPoint,setAnchorPoint] = useState({x:0,y:0});
@@ -38,14 +43,26 @@ export default function App() {
     setAnchorPoint(old => x===old.x && y===old.y ? old : {x,y});
   }, []);
   const openThread = (id:string) => { setChatOpen(false); regions.setActiveId(id); };
-  const closeRegion = () => { regions.setActiveId(null); canvas.current?.focus(); };
+  const closeRegion = async () => {
+    const thread = regions.active;
+    const token = state?.token;
+    if (thread && token && await regions.remove(thread.id) && local.current?.token === token) {
+      setDraftState(current => current?.draft.threadId === thread.id ? null : current);
+      canvas.current?.focus();
+    }
+  };
   const [draftState, setDraftState] = useState<{ token: string; draft: CodexDraft } | null>(null);
   const codexDraft = draftState?.token === state?.token ? draftState?.draft ?? null : null;
   const [hiddenDraftId, setHiddenDraftId] = useState<string | null>(null);
   const draftVisible = !!codexDraft && hiddenDraftId !== codexDraft.id;
   const layoutMode = state?.layoutMode ?? defaultTreeLayoutMode;
   const currentMiniature = useCallback(() => canvas.current?.miniature(), []);
-  const overlayOpen = screen !== 'board' || modelPicker;
+  const overlayOpen = screen !== 'board' || modelPicker || naming;
+  const closeHistory = useCallback(() => {setPreview(null); setHistoryOpen(false);},[]);
+  const stepHistory = useCallback(async(direction:'undo'|'redo') => {
+    const token = local.current?.token;
+    if (token && !preview && !overlayOpen) await window.boardHistory.step(token,direction);
+  }, [preview,overlayOpen]);
   const connection = useCodexConnection(state?.token, (chatOpen && screen === 'board') || screen === 'settings');
   const focusCanvas = useCallback(() => requestAnimationFrame(() => canvas.current?.focus()), []);
   const dismissOverlay = useCallback(() => {
@@ -62,7 +79,14 @@ export default function App() {
       if (!document.activeElement?.closest('[data-workspace-shortcut-recording]')) setModelPicker(open => !open);
       return;
     }
-    if (modelPicker) return;
+    if (modelPicker || naming) return;
+    if (target === 'history' || target === 'name-version') {
+      if (screen !== 'board' || !canvas.current?.finish()) return;
+      if (target === 'history') { if (historyOpen) closeHistory(); else setHistoryOpen(true); }
+      else if (!preview) setNaming(true);
+      return;
+    }
+    if (preview && target !== 'switcher' && target !== 'settings') return;
     if (target === 'local-graph' || target === 'region-chat') {
       if (overlayOpen || (document.activeElement?.closest('[data-workspace-controls]') && !document.activeElement.closest('.local-graph'))) return;
       if (target === 'local-graph') canvas.current?.toggleLocalGraph();
@@ -103,7 +127,7 @@ export default function App() {
     setScreen('board');
     if (chatOpen && !overlayOpen) closeChat();
     else { regions.setActiveId(null); setChatOpen(true); }
-  }, [screen, modelPicker, overlayOpen, chatOpen, dismissOverlay, closeChat, regions.open, regions.setActiveId]);
+  }, [screen, modelPicker, naming, historyOpen, closeHistory, preview, overlayOpen, chatOpen, dismissOverlay, closeChat, regions.open, regions.setActiveId]);
 
   useEffect(() => window.workspaceShell.onToggle(toggleSurface), [toggleSurface]);
 
@@ -140,6 +164,7 @@ export default function App() {
         canvas.current?.load(next.board, true);
         setDraftState(null);
         setModelPicker(false);
+        setPreview(null); setNaming(false);
         setScreen('board');
         setRequestError(null);
       } else if (next.revision > current.revision) {
@@ -169,9 +194,9 @@ export default function App() {
       const editor = canvas.current;
       let allowed = false;
       if (current && current.token === token && editor && Date.now() < request.expiresAt) {
-        if (request.action === 'apply-codex') {
+        if (request.action === 'apply-codex' || request.action === 'apply-history') {
           if (current.revision === request.revision && current.generation === request.generation && !current.active) {
-            try { allowed = editor.applyCodexEdit(request.board); } catch { allowed = false; }
+            try { allowed = request.action === 'apply-history' ? editor.applyHistoryEdit(request.board) : editor.applyCodexEdit(request.board); } catch { allowed = false; }
           }
         } else {
           allowed = action === 'finish' ? editor.finish() : !editor.isPointerActive();
@@ -226,18 +251,22 @@ export default function App() {
         <WorkspaceHeader filename={state?.filename ?? 'Untitled'} chatOpen={chatOpen}
           onChat={() => toggleSurface('chat')} onSwitcher={() => toggleSurface('switcher')} onSettings={() => toggleSurface('settings')} />
       </div>
-      <div className="workspace-content" inert={overlayOpen}>
+      <div className="workspace-content">
+        {historyOpen && state && <div className="history-host" inert={overlayOpen} data-workspace-controls>
+          <HistorySidebar key={state.token} token={state.token} version={state.sequence} previewActive={!!preview}
+            onPreview={setPreview} onDismiss={closeHistory}/>
+        </div>}
         <div className="workspace-board">
-          <Canvas threads={regions.threads} activeThread={regions.active} onOpenThread={openThread}
-            onAnchorPosition={onAnchorPosition} layoutMode={layoutMode} draftVisible={draftVisible} codexDraft={codexDraft} ref={canvas} onCommit={onCommit} onActivity={onActivity} />
+          <Canvas blocked={overlayOpen || !!preview} onHistoryStep={stepHistory}
+            onNavigate={() => regions.setActiveId(null)} threads={regions.threads} activeThread={regions.active} onOpenThread={openThread}
+            onAnchorPosition={onAnchorPosition} layoutMode={layoutMode} maxTextWidth={state?.maxTextWidth} draftVisible={draftVisible} codexDraft={codexDraft} ref={canvas} onCommit={onCommit} onActivity={onActivity}>
           <FileStatus state={state} blocked={pointerActive || inAction || Boolean(state?.saving)}
             requestError={requestError} onAction={action} />
-        </div>
-        {codexDraft && (codexDraft.threadId ? regions.active?.id !== codexDraft.threadId : !chatOpen) && (
+        {codexDraft && !preview && !overlayOpen && (codexDraft.threadId ? regions.active?.id !== codexDraft.threadId : !chatOpen) && (
           <button type="button" className="workspace-draft-label workspace-draft-reopen" data-workspace-controls
             aria-label="Open Draft" onClick={() => codexDraft.threadId ? openThread(codexDraft.threadId) : toggleSurface('chat')}>Draft</button>
         )}
-        {state && regions.active && <div className="workspace-region-host" data-workspace-controls
+        {state && regions.active && <div className="workspace-region-host" hidden={!!preview || overlayOpen} data-workspace-controls
           style={{left:`clamp(8px, ${anchorPoint.x+16}px, 100% - var(--region-width) - 8px)`,
             top:`clamp(46px, ${anchorPoint.y-48}px, 100% - var(--region-height) - 12px)`}}>
           <RegionChat key={regions.active.id} token={state.token} thread={regions.active}
@@ -246,9 +275,25 @@ export default function App() {
         </div>}
         {regions.error && <div role="alert" className="region-error">{regions.error}
           <button onClick={() => regions.setError('')}>Dismiss</button></div>}
+      {!modelPicker && screen === 'switcher' && (
+        <div className="workspace-switcher-host" data-workspace-controls>
+          <BoardSwitcher currentMiniature={currentMiniature} onDismiss={dismissOverlay} documentVersion={`${state?.token}/${state?.revision}/${state?.generation}/${state?.filename}`} />
+        </div>
+      )}
+      {!modelPicker && screen === 'settings' && (
+        <div className="workspace-switcher-host" data-workspace-controls>
+          <WorkspaceSettings layoutMode={layoutMode} maxTextWidth={state?.maxTextWidth} onDismiss={dismissOverlay} connection={connection} />
+        </div>
+      )}
+      {modelPicker && <ModelPicker onDismiss={() => setModelPicker(false)} />}
+      {naming && state && <NamedVersionDialog token={state.token} onDismiss={() => setNaming(false)}/>}
+      {preview && !overlayOpen && <VersionPreview board={preview} layoutMode={layoutMode} maxTextWidth={state?.maxTextWidth}
+        onExit={() => {setPreview(null); canvas.current?.focus();}}/>}
+          </Canvas>
+        </div>
         {state && (
-          <div className="workspace-chat-host" data-workspace-controls hidden={!chatOpen}>
-            <CodexSidebar key={state.token} token={state.token} visible={chatOpen && !overlayOpen}
+          <div className="workspace-chat-host" data-workspace-controls inert={overlayOpen || !!preview} hidden={!chatOpen}>
+            <CodexSidebar key={state.token} token={state.token} visible={chatOpen && !overlayOpen && !preview}
               draft={codexDraft?.threadId ? null : codexDraft} draftVisible={draftVisible}
               onToggleLayer={() => setHiddenDraftId(draftVisible && codexDraft ? codexDraft.id : null)}
               isCurrentDocument={isCurrentDocument} onDraftChange={onDraftChange}
@@ -257,17 +302,6 @@ export default function App() {
           </div>
         )}
       </div>
-      {!modelPicker && screen === 'switcher' && (
-        <div className="workspace-switcher-host" data-workspace-controls>
-          <BoardSwitcher currentMiniature={currentMiniature} onDismiss={dismissOverlay} documentVersion={`${state?.token}/${state?.revision}/${state?.generation}/${state?.filename}`} />
-        </div>
-      )}
-      {!modelPicker && screen === 'settings' && (
-        <div className="workspace-switcher-host" data-workspace-controls>
-          <WorkspaceSettings layoutMode={layoutMode} onDismiss={dismissOverlay} connection={connection} />
-        </div>
-      )}
-      {modelPicker && <ModelPicker onDismiss={() => setModelPicker(false)} />}
     </main>
   );
 }

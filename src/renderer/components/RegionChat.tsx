@@ -84,7 +84,7 @@ export function RegionChat({ token, thread, draft, onThreadChange, onDraftChange
   return <aside role="dialog" aria-label="Selection chat" data-workspace-controls ref={panel}
     className="codex-sidebar region-chat" style={{ '--region-color': thread.color } as CSSProperties}
     onKeyDown={event => {
-      if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+      if (event.key === 'Escape' && !deciding && !event.nativeEvent.isComposing) {
         event.preventDefault();
         event.stopPropagation();
         onClose();
@@ -93,7 +93,7 @@ export function RegionChat({ token, thread, draft, onThreadChange, onDraftChange
     <div className="codex-sidebar-header">
       <span className="region-chat-dot" aria-hidden="true" />
       <span className="region-chat-title" title={description}>{description}</span>
-      <button className="codex-sidebar-close" type="button" aria-label="Close selection chat" onClick={onClose}>×</button>
+      <button className="codex-sidebar-close" type="button" aria-label="Close selection chat" title="Close and delete this chat" disabled={deciding} onClick={onClose}>×</button>
     </div>
     <div className="codex-sidebar-transcript" role="log" aria-label="Conversation" ref={log}>
       {thread.history.map((turn,index) => <div key={index} className="codex-sidebar-exchange">
@@ -123,7 +123,11 @@ export function RegionChat({ token, thread, draft, onThreadChange, onDraftChange
           }} />
         {question ? <button type="button" onClick={() => void window.codexChat.stop(token, thread.id)
           .catch(() => setError('Couldn’t stop the reply.'))}>Stop</button> :
-          <button type="submit" aria-label="Send message" disabled={!message.trim() || !ready || deciding}>Send</button>}
+          <button type="submit" aria-label="Send message" title="Send" className="codex-sidebar-send"
+            disabled={!message.trim() || !ready || deciding}>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
+              strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 12V4m-4 4 4-4 4 4" /></svg>
+          </button>}
       </div>
     </form>
   </aside>;

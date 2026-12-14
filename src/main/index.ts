@@ -1,3 +1,5 @@
+import { HistorySession } from './history-session';
+import { historyIpc, type HistoryStep } from '../shared/board-history';
 import { createModelPreferences } from './model-choice';
 import { modelIpc } from '../shared/model-choice';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from 'electron';
@@ -6,6 +8,7 @@ import { stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileActions, ipc } from '../shared/ipc';
 import type { EditorCommand, EditorRequest, EditorResult, EditorUpdate, FileAction, ReloadResponse, WindowState } from '../shared/ipc';
+import { readMaxTextWidth, saveMaxTextWidth } from './text-preference';
 import { readLayoutMode, saveLayoutMode } from './layout-preference';
 import { defaultTreeLayoutMode, type TreeLayoutMode } from '../shared/tree-layout-mode';
 import { readAppearance, writeAppearance } from './appearance';
@@ -23,6 +26,7 @@ let window: BrowserWindow | null = null;
 let document: BoardFile | null = null;
 let rendererReady = false;
 let sequence = 0;
+let maxTextWidth: number | null = null;
 let layoutMode: TreeLayoutMode = defaultTreeLayoutMode;
 let nextRequest = 0;
 let actionQueue = Promise.resolve();
@@ -44,7 +48,7 @@ const profile = app.commandLine.getSwitchValue('user-data-dir');
 if (profile) app.setPath('userData', resolve(profile));
 
 function state(source: BoardFile): WindowState {
-  return { ...source.snapshot(), sequence, layoutMode };
+  return { ...source.snapshot(), sequence, layoutMode, maxTextWidth };
 }
 
 function publish(source: BoardFile) {
@@ -67,6 +71,8 @@ function setDocument(next: BoardFile) {
   cataloguedPath = null;
   document?.close();
   document = next;
+  next.history = new HistorySession(join(app.getPath('userData'), 'history'), next.currentPath, next.snapshot().board);
+  try { next.history.flush(); } catch { /* snapshot exposes the error; Retry reopens the journal. */ }
   next.startWatching();
   publish(next);
 }
@@ -190,7 +196,16 @@ async function prepareLeave(source: BoardFile): Promise<boolean> {
   if (!target || target.isDestroyed()) return false;
   if (!await requestEditor(source, 'finish')) return false;
   await source.observe();
-  if (!source.dirty) return true;
+  if (!source.dirty) {
+    if (!source.history?.error) return true;
+    try { source.history.flush(); return true; } catch (error) {
+      const answer = await dialog.showMessageBox(target, {
+        type: 'warning', message: 'Leave without saving the remaining version history?',
+        detail: errorMessage(error), buttons: ['Keep Editing', 'Leave Without History'], defaultId: 0, cancelId: 0,
+      });
+      return answer.response === 1;
+    }
+  }
 
   const copy = source.snapshot().diskIssue !== null;
   const response = await dialog.showMessageBox(target, {
@@ -447,11 +462,65 @@ function createWindow() {
   void target.loadURL(MAIN_WINDOW_WEBPACK_ENTRY);
 }
 
+ipcMain.handle(ipc.setMaxTextWidth, (event, value: unknown) => {
+  if (!trusted(event)) throw new Error('Whiteboard renderer unavailable.');
+  if (value === maxTextWidth) return;
+  maxTextWidth = saveMaxTextWidth(app.getPath('userData'), value);
+  if (document) publish(document);
+});
 ipcMain.handle(ipc.setTreeLayout, (event, mode: unknown) => {
   if (!trusted(event)) throw new Error('Whiteboard renderer unavailable.');
   if (mode === layoutMode) return;
   layoutMode = saveLayoutMode(app.getPath('userData'), mode);
   if (document) publish(document);
+});
+function historyDocument(event: IpcMainInvokeEvent, token: unknown) {
+  if (!trusted(event) || !document || document.token !== token || !document.history) throw new Error('This board is no longer open.');
+  return document as BoardFile & { history: HistorySession };
+}
+
+ipcMain.handle(historyIpc.list, (event, token: unknown) => historyDocument(event, token).history.flush().list());
+ipcMain.handle(historyIpc.preview, (event, token: unknown, id: number) => {
+  if (!Number.isSafeInteger(id)) throw new Error('Invalid version.');
+  return historyDocument(event, token).history.flush().preview(id);
+});
+ipcMain.handle(historyIpc.name, async (event, token: unknown, name: string) => {
+  const source = historyDocument(event, token);
+  if (!await requestEditor(source, 'finish') || source !== document) throw new Error('Finish the current board action first.');
+  source.history.flush().named(name);
+  publish(source);
+});
+
+async function applyHistory(source: BoardFile & { history: HistorySession }, action: HistoryStep | 'restore', id?: number) {
+  if (!await requestEditor(source, 'finish') || source !== document) return false;
+  await source.observe();
+  if (source !== document || source.blocksCodexEdits) throw new Error('Finish the current action or resolve the file conflict first.');
+  const { generation, revision } = source.snapshot();
+  const target = action === 'restore' ? source.history.flush().preview(id!) : source.history.prepare(action);
+  if (!target) return false;
+  try {
+    const applied = await requestEditor(source, { action: 'apply-history', board: target, generation, revision });
+    if (source.history.error) throw new Error(source.history.error);
+    if (!applied) throw new Error('The board changed during the history action. Try again.');
+    return true;
+  } finally { source.history.cancelPlan(); }
+}
+
+// Serialize rapid keyboard repeats with file-open/close actions but return errors to the initiating surface.
+function queueHistory<T>(operation: () => Promise<T>) {
+  const result = actionQueue.then(operation);
+  actionQueue = result.then(() => {}, () => {});
+  return result;
+}
+ipcMain.handle(historyIpc.step, (event, token: unknown, direction: HistoryStep) => {
+  const source = historyDocument(event, token);
+  if (direction !== 'undo' && direction !== 'redo') throw new Error('Unknown history action.');
+  return queueHistory(() => applyHistory(source, direction));
+});
+ipcMain.handle(historyIpc.restore, (event, token: unknown, id: number) => {
+  const source = historyDocument(event, token);
+  if (!Number.isSafeInteger(id)) throw new Error('Invalid version.');
+  return queueHistory(() => applyHistory(source, 'restore', id));
 });
 ipcMain.handle(ipc.start, (event) => {
   if (!trusted(event) || !document) throw new Error('Whiteboard renderer unavailable.');
@@ -499,8 +568,9 @@ app.on('open-file', (event, path) => {
   drainOpenEvents();
 });
 app.whenReady().then(() => {
+  maxTextWidth = readMaxTextWidth(app.getPath('userData'));
   layoutMode = readLayoutMode(app.getPath('userData'));
-  const host = { layoutMode: () => layoutMode, userData: app.getPath('userData'), window: () => window, trusted };
+  const host = { maxTextWidth: () => maxTextWidth, layoutMode: () => layoutMode, userData: app.getPath('userData'), window: () => window, trusted };
   const models = createModelPreferences(host.userData);
   ipcMain.handle(modelIpc.list, event => {
     if (!trusted(event)) throw new Error('Whiteboard renderer unavailable.');
@@ -540,6 +610,14 @@ app.whenReady().then(() => {
     if (window && !window.isDestroyed()) window.setBackgroundColor(windowBackground());
   });
   installMenu();
+  const checkpointTimer = setInterval(() => {
+    const source = document;
+    if (source?.history && !source.history.error) {
+      try { if (source.history.flush().checkpointIfDue()) publish(source); }
+      catch (error) { source.reportSaveError(error); }
+    }
+  }, 60_000);
+  checkpointTimer.unref();
   initialized = true;
   if (!window) createWindow();
   const argv = process.argv.slice(app.isPackaged ? 1 : 2);

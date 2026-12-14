@@ -100,7 +100,9 @@ test('reviewing a draft after an overlapping live edit keeps it available on con
   const live=await disk(file); live.boxes.claim.text='Conflicting live title';
   const raw=JSON.stringify(live,null,2)+'\n';
   await replaceFile(file,raw);
-  await expect(desk.box('Conflicting live title')).toBeVisible();
+  const visibility=chat.getByRole('button',{name:'Show draft layer'});
+  await visibility.click(); await expect(desk.box('Conflicting live title')).toBeVisible();
+  await visibility.click(); await expect(desk.box('Conflicting live title')).toHaveCount(0);
   await chat.getByRole('button',{name:'Apply',exact:true}).click();
   await expect(chat.getByRole('status')).toContainText(/draft conflicts/i);
   await expect(preview).toBeVisible();
@@ -123,11 +125,11 @@ test('draft removal and movement marks render in both appearances and clear on s
     await nativeAppearance(desk.app,theme);
     await expect.poll(()=>page.evaluate(()=>matchMedia('(prefers-color-scheme: dark)').matches)).toBe(theme==='dark');
     await expect(removal).toBeAttached();
-    await expect(removal).toHaveCSS('stroke',theme==='dark'?'rgb(239, 154, 133)':'rgb(156, 81, 66)');
+    expect(await removal.evaluate(el => getComputedStyle(el).stroke)).toBe(await removal.evaluate(el => { const copy=document.createElement('span'); copy.style.color='var(--draft-ink)'; el.parentElement!.closest('.wb-draft-overlay')!.append(copy); const value=getComputedStyle(copy).color; copy.remove(); return value; }));
     await expect(connector).toBeVisible();
     await expect(moved).toHaveCSS('left','160px');
-    await expect(desk.boxes).toHaveCount(2);
-    await expect(desk.arrows).toHaveCount(1);
+    await expect(desk.boxes).toHaveCount(0);
+    await expect(desk.arrows).toHaveCount(0);
     await mkdir(info.outputDir,{recursive:true});
     await page.screenshot({path:info.outputPath('draft-'+theme+'.png')});
   }

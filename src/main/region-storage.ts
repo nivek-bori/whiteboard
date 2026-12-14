@@ -74,10 +74,21 @@ export class RegionStorage {
     const match = threads.find(t => sameRegion(t.anchor, anchor));
     if (match) return match;
     // Golden-angle spacing keeps adjacent thread colors visibly distinct.
-    const hue = (16 + threads.length * 137.508) % 360;
-    const thread = { id: randomUUID(), color: `hsl(${hue.toFixed(3)} 46% 56%)`, anchor, history: [] };
+    const used = new Set(threads.map(thread => thread.color));
+    let color: string;
+    let index = 0;
+    do {
+      const hue = (16 + index++ * 137.508) % 360;
+      color = `hsl(${hue.toFixed(3)} 46% 56%)`;
+    } while (used.has(color));
+    const thread = { id: randomUUID(), color, anchor, history: [] };
     this.write([...threads, thread]);
     return thread;
+  }
+
+  remove(source: Source, id: string) {
+    const threads = this.list(source);
+    if (threads.some(thread => thread.id === id)) this.write(threads.filter(thread => thread.id !== id));
   }
 
   update(source: Source, id: string, change: (current: RegionThread) => RegionThread) {

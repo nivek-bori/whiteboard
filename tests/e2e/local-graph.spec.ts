@@ -14,6 +14,7 @@ test('tree nodes and arrows open a one-hop graph; the contextual tool follows se
   const toggle = page.getByRole('button',{name:'Local graph',exact:true});
   await expect(toggle).toHaveCount(0);
   await page.locator('[data-box-id="b"]').click();
+  await expect(pane).toHaveCount(0); await nativeKey(desk,'L');
   await expect(pane).toBeVisible();
   await expect(pane.locator('[data-local-node]')).toHaveCount(3);
   await expect(pane.locator('[data-local-arrow]')).toHaveCount(2);
@@ -25,10 +26,12 @@ test('tree nodes and arrows open a one-hop graph; the contextual tool follows se
     return {x:p.x,y:p.y};
   });
   await page.mouse.click(midpoint.x,midpoint.y);
+  await nativeKey(desk,'L');
   await expect(pane.locator('[data-local-arrow="bc"]')).toHaveAttribute('data-active','true');
   await expect(pane.locator('[data-local-node]')).toHaveCount(4);
   await page.mouse.click(100,60);
-  await expect(pane).toHaveCount(0); await expect(toggle).toHaveCount(0);
+  await expect(pane).toBeVisible(); await expect(pane.locator('[data-local-node]')).toHaveCount(0);
+  await nativeKey(desk,'L'); await expect(toggle).toHaveCount(0);
 });
 
 test('Cmd-I anchors the selected substring, follows edits and reopens the same conversation',async({desk})=>{
@@ -42,7 +45,8 @@ test('Cmd-I anchors the selected substring, follows edits and reopens the same c
   const popup=page.getByRole('dialog',{name:'Selection chat'});
   await expect(popup).toBeVisible();
   await expect(page.locator('[data-text-highlight]')).toHaveText('red');
-  await popup.getByRole('button',{name:'Close selection chat'}).click();
+  await page.mouse.click(90,90);
+  await expect(popup).toHaveCount(0);
   await box.dblclick();
   await desk.draft.press('Home'); await page.keyboard.insertText('Look at ');
   await desk.draft.press('Meta+Enter');

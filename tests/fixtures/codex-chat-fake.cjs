@@ -94,6 +94,12 @@ if (Object.hasOwn(renameRequests, question)) {
   });
   return;
 }
+if (question === 'Move the evidence tree to the right') {
+  complete({ answer: '', editRequest: question, operations: [
+    { kind: 'move-box', id:'evidence', x:board.boxes.evidence.x+220, y:board.boxes.evidence.y },
+  ] });
+  return;
+}
 if (question === 'Remove claim and move evidence') {
   complete({ answer: '', editRequest: question, operations: [
     { kind: 'remove-box', id: 'claim' },
