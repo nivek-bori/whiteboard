@@ -1,3 +1,4 @@
+import './preload-model-picker';
 import './preload-board-clipboard';
 import './preload-workspace-shell';
 import './preload-board-library';

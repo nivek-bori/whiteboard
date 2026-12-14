@@ -1,3 +1,4 @@
+import { writeRichText } from './rich-text';
 import type { TreeLayoutMode } from '../../shared/tree-layout-mode';
 import type { Board, Box } from '../../shared/board';
 import { defaultFont, type BoardFont } from '../../shared/board-style';
@@ -11,7 +12,7 @@ export const MAX_BOX_WIDTH = 16_384;
 export const MAX_TEXT_LENGTH = 32_768;
 
 export type PositionedBox = { id: string; box: Box; rect: Rect };
-type Measurement = { text: string; font: BoardFont; fixedWidth?: number; w: number; h: number };
+type Measurement = { text: string; formats?: Box['formats']; font: BoardFont; fixedWidth?: number; w: number; h: number };
 export type BoxLayoutCache = Map<string, Measurement>;
 
 export function clamp(value: number, min: number, max: number): number {
@@ -35,13 +36,14 @@ export function measureBoxes(
   return orderedBoxes(board).map(([id, box]) => {
     let size = cache.get(id);
     const font = box.font ?? defaultFont;
-    if (!size || size.text !== box.text || size.fixedWidth !== box.width || size.font !== font) {
+    if (!size || size.text !== box.text || size.fixedWidth !== box.width || size.font !== font || size.formats !== box.formats) {
       mirror.classList.toggle('wb-text-fixed', box.width !== undefined);
       mirror.dataset.boardFont = font;
       mirror.style.width = box.width === undefined ? 'max-content' : `${box.width}px`;
-      mirror.textContent = displayText(box.text);
+      if (box.formats?.length) writeRichText(mirror, box, true);
+      else mirror.textContent = displayText(box.text);
       const bounds = mirror.getBoundingClientRect();
-      size = { text: box.text, font, fixedWidth: box.width, w: box.width ?? bounds.width, h: bounds.height };
+      size = { text: box.text, formats: box.formats, font, fixedWidth: box.width, w: box.width ?? bounds.width, h: bounds.height };
       cache.set(id, size);
     }
     return { id, box, rect: { x: box.x, y: box.y, w: size.w, h: size.h } };

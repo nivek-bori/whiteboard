@@ -1,0 +1,18 @@
+.region-chat {
+  width: 100%;
+  max-height: min(440px, calc(100dvh - 72px));
+}
+.region-chat .codex-sidebar-header { padding-left: 4px; min-width: 0; }
+.region-chat-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--region-color);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--region-color) 65%, var(--wb-ink));
+  flex: none;
+}
+.region-chat-title { flex: 1; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.region-chat .codex-sidebar-transcript { display: grid; gap: 7px; }
+.region-chat .codex-sidebar-transcript:empty { display: none; }
+.region-chat .codex-sidebar-question { background: color-mix(in srgb, var(--region-color) 16%, var(--chat-background)); }
+.region-chat .codex-sidebar-draft-actions { justify-content: flex-end; }

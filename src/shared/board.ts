@@ -1,3 +1,4 @@
+import { appendRun, splitsSurrogate, type FormatRun } from './inline-format';
 import type { ErrorObject } from 'ajv';
 import { parseTree, printParseErrorCode, type Node, type ParseError } from 'jsonc-parser';
 import validateSchema from '../../schema/whiteboard-v1.validator';
@@ -7,6 +8,7 @@ export interface Box extends BoardStyle {
   x: number;
   y: number;
   text: string;
+  formats?: FormatRun[];
   width?: number;
   z?: number;
 }
@@ -213,6 +215,16 @@ export function validateBoard(value: unknown): asserts value is Board {
     throw schemaError(validateSchema.errors![0]);
   }
 
+  for (const [id, box] of Object.entries(value.boxes)) {
+    let end = 0;
+    for (const run of box.formats ?? []) {
+      if (run.start < end || run.start >= run.end || run.end > box.text.length ||
+          splitsSurrogate(box.text, run.start) || splitsSurrogate(box.text, run.end)) {
+        throw new Error(`${fieldPath('boxes', id)}.formats: use ordered, disjoint UTF-16 ranges within the text, on character boundaries`);
+      }
+      end = run.end;
+    }
+  }
   const pairs = new Map<string, string>();
   for (const [id, arrow] of Object.entries(value.arrows)) {
     const path = fieldPath('arrows', id);
@@ -299,6 +311,10 @@ export function serializeBoard(board: Board): string {
     if (hasOwn(original, 'z') && z !== undefined) box.z = z;
     if (hasOwn(original, 'color') && color !== undefined) box.color = color;
     if (hasOwn(original, 'font') && font !== undefined) box.font = font;
+    if (original.formats?.length) {
+      box.formats = [];
+      for (const run of original.formats) appendRun(box.formats, run.start, run.end, run);
+    }
     canonical.boxes[id] = box;
   }
   for (const id of Object.keys(board.arrows).sort()) {

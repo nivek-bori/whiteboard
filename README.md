@@ -29,6 +29,8 @@ The Apple Silicon bundle is **out/Whiteboard-darwin-arm64/Whiteboard.app**. Open
 - With the Select pointer, scroll with two fingers to pan. Click and drag from empty space to select any label or arrow the rectangle touches. Shift-drag adds to the selection. Escape cancels. Pinch zooms around the pointer. Click the lower-left percentage for Zoom In, Zoom Out, and Fit.
 - **⌘ S** chooses the first save location. Subsequent committed edits autosave. During conflicting edits, **Save My Copy** preserves the local draft separately, and **Use Disk Version** loads the external version.
 
+While editing a label, select characters and use **B**, **I**, or **U** in the formatting toolbar. Styles combine within a word or across lines. **⌘B** and **⌘U** also toggle bold and underline. **⌘I** opens a conversation about the selected passage.
+
 ## Trees and clipboard
 
 **Tree / Untree** — select nodes and press **⌘T**, or use the right-click menu. **A** draws parent → child arrows. Children sit below their parents. Nodes at the same longest-path depth share a row, including nodes in disconnected branches. Shared children appear once and keep all incoming arrows.
@@ -51,6 +53,9 @@ The [field study example](examples/field-study.whiteboard) shows four branches a
 | Switch whiteboard | **⌘K** | Opens the preview screen with filename search focused. Arrow keys move between results. Return opens and Escape returns. |
 | Toggle Chat | **⌘⇧J** | Shows or hides the floating chat composer. The current board keeps its draft and conversation while hidden. |
 | Tree / Untree | **⌘T** | Groups the selected shapes, or releases the selected members of one tree. |
+| Local graph | **⌘L** | Toggles the right pane for selected tree members or internal arrows. Click a node in the pane to explore its direct connections. |
+| Selection chat | **⌘I** | Opens a conversation for selected objects or a highlighted passage in an open text editor. |
+| Choose model | **⌘/** | Arrow keys choose a model. Enter advances to thinking level. Enter again saves the pair for both kinds of chat. Escape cancels. |
 | Zoom in / out | **⌘+** or **⌘=** / **⌘−** | Changes canvas scale in 1.25× steps around the center of the visible board. |
 | Copy / Plain Copy | **⌘C** / **⌘⇧C** | Copies the selection as a Whiteboard fragment or as text. |
 | Cut / Paste | **⌘X** / **⌘V** | Cuts selected objects or pastes at the canvas cursor. |
@@ -64,6 +69,12 @@ The other top-right controls open the switcher and chat. The filename floats at 
 ### Find existing boards
 
 The current board occupies a 2 × 2 tile in a four-column grid, including when it is untitled. Each other preview occupies one tile. Paths within your home folder display with a leading `~`. Recently opened or saved files appear automatically, and missing files drop out of the catalog. Type from the results grid to search by filename. Escape returns to the canvas. **File → Add Folder…** includes `.whiteboard` files directly inside a chosen folder. **File → Open…** opens a board anywhere. The catalog is local to this app profile. Larger diagrams receive simplified previews; files over 2 MiB remain openable and display a size notice.
+
+### Selection conversations
+
+Select an object, several objects, or a passage within a text box and press **⌘I**. Each conversation gets a color. Its objects have an outline and a passage has a background highlight. To reopen a conversation, repeat the selection or select an anchor object and click its colored chat icon. In the popup, Return sends and Shift-Return adds a line break. The assistant can reply normally or propose an editable draft. Apply or discard the current proposal before staging another.
+
+Saved-board conversations are stored under the board’s path in this Mac’s Whiteboard profile. An untitled board keeps them in memory until its first save. Sending a message supplies the current board, the selection, and recent messages from that conversation to the configured Codex model.
 
 ### Connect Codex
 

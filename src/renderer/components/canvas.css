@@ -274,3 +274,27 @@
   color: var(--wb-warning-button-ink);
   box-shadow: var(--wb-warning-button-shadow);
 }
+
+.wb-inline-toolbar {
+  position: absolute;
+  z-index: 2;
+  top: 54px;
+  right: calc(var(--local-pane-width, 0px) + 14px);
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--wb-button-surface);
+  box-shadow: var(--wb-panel-shadow);
+}
+
+.wb-inline-toolbar button {
+  width: 32px;
+  height: 30px;
+  font: 16px system-ui, sans-serif;
+}
+
+.wb-inline-toolbar button[aria-pressed="true"] { background: var(--wb-hover); }
+.wb-inline-toolbar .wb-mark-bold { font-weight: 700; }
+.wb-inline-toolbar .wb-mark-italic { font: italic 18px Georgia, serif; }
+.wb-inline-toolbar .wb-mark-underline { text-decoration: underline; }

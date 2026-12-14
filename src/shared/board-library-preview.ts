@@ -1,3 +1,4 @@
+import type { FormatRun } from './inline-format';
 import type { TreeLayoutMode } from './tree-layout-mode';
 import { treeMembership, type Board } from './board';
 import { estimateBoardLayout, estimatedCharacterWidth } from './estimated-bounds';
@@ -32,16 +33,28 @@ export function makeBoardMiniature(
     if (index === Math.round(boxes.length * sampleInterval)) {
       const label = box.text.trim().split(/\r\n?|\n/, 1)[0];
       const lines: string[] = [];
+      const lineFormats: FormatRun[][] = [];
       const wrap = box.width === undefined ? 96 : Math.max(1, Math.floor(box.width / estimatedCharacterWidth(box.font)));
-      for (const line of box.text.replace(/\r\n?/g, '\n').split('\n', 4)) {
-        const characters = Array.from(line.slice(0, 384));
+      for (const match of box.text.matchAll(/([^\r\n]*)(?:\r\n?|\n|$)/g)) {
+        const characters = Array.from(match[1].slice(0, 384));
+        let offset = match.index;
         for (let i = 0; i < Math.max(characters.length, 1) && lines.length < 4; i += wrap) {
-          lines.push(characters.slice(i, i + Math.min(wrap, 96)).join(''));
+          const line = characters.slice(i, i + Math.min(wrap, 96)).join('');
+          lines.push(line);
+          if (box.formats?.length) {
+            lineFormats.push(box.formats.flatMap(run => {
+              const start = Math.max(0, run.start - offset);
+              const end = Math.min(line.length, run.end - offset);
+              return start < end ? [{ ...run, start, end }] : [];
+            }));
+          }
+          offset += characters.slice(i, i + wrap).join('').length;
         }
-        if (lines.length === 4) break;
+        if (lines.length === 4 || match[0] === match[1]) break;
       }
       boxes.push({
         ...rect, id, label: [...label.slice(0, 64)].slice(0, 24).join(''), lines, fontSize: 24,
+        ...(lineFormats.length && { lineFormats }),
         ...(box.color === undefined ? {} : { color: box.color }),
         ...(box.font === undefined ? {} : { font: box.font }),
       });

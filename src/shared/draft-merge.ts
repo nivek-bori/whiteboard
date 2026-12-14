@@ -1,13 +1,14 @@
+import { sameFormats } from './inline-format';
 import {
   hasOwn, internalTreeEdges, treeMembership, validateBoard,
   type Arrow, type Board, type Box, type Tree,
 } from './board';
 
-const boxFields = [['x'], ['y'], ['text'], ['width'], ['z'], ['color'], ['font']] as const;
+const boxFields = [['x'], ['y'], ['text', 'formats'], ['width'], ['z'], ['color'], ['font']] as const;
 const arrowFields = [['from', 'to'], ['color']] as const;
 const treeFields = [['members'], ['x'], ['y']] as const;
 const anchor = ['x', 'y'] as const;
-const measuredBoxFields = ['text', 'width', 'font'] as const;
+const measuredBoxFields = ['text', 'formats', 'width', 'font'] as const;
 const emptyTrees: Record<string, Tree> = Object.create(null);
 
 function own<T>(records: Record<string, T>, id: string): T | undefined {
@@ -20,7 +21,8 @@ function equalValue(a: unknown, b: unknown): boolean {
 }
 
 function sameFields<T>(a: T, b: T, fields: readonly (keyof T)[]): boolean {
-  return fields.every((field) => equalValue(a[field], b[field]));
+  return fields.every((field) => field === 'formats'
+    ? sameFormats((a as Box).formats, (b as Box).formats) : equalValue(a[field], b[field]));
 }
 
 function mergeRecords<T extends object>(

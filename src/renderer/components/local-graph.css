@@ -1,0 +1,37 @@
+.local-graph {
+  width: clamp(210px, 32vw, 420px);
+  flex-shrink: 0;
+  box-sizing: border-box;
+  border-inline-start: 1px solid var(--wb-panel-border);
+  background: var(--wb-surface);
+  color: var(--wb-ink);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding-top: 48px;
+}
+.local-graph header, .local-graph footer {
+  display: flex; align-items: center; justify-content: space-between; padding: 8px 14px;
+}
+.local-graph h2 { margin: 0; font: 600 14px system-ui; }
+.local-graph button, .thread-markers button {
+  border: 0; border-radius: 5px; background: transparent; color: inherit; cursor: pointer;
+}
+.local-graph header button, .local-graph footer button { width: 28px; height: 28px; font-size: 18px; }
+.local-graph button:hover, .thread-markers button:hover { background: var(--wb-hover); }
+.local-graph footer { justify-content: flex-end; gap: 3px; }
+.local-graph footer button:disabled { opacity: .35; }
+.local-graph-scroll { flex: 1; overflow: auto; align-content: safe center; }
+.local-graph svg { display: block; }
+.local-graph path { fill: none; stroke: var(--wb-muted,var(--wb-ink)); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.local-graph path[data-active=true] { stroke: var(--wb-selection); stroke-width: 4; }
+.local-graph .local-graph-node { padding: 4px; width: 100%; height: 100%; text-align: left; }
+.local-graph-node[data-active=true] { background: var(--wb-target-fill); box-shadow: inset 0 0 0 1.5px var(--wb-selection); }
+.wb-canvas-shell:has(.local-graph) { --local-pane-width: clamp(210px, 32vw, 420px); }
+.local-graph .wb-selection-inspector { position:static; align-self:center; flex-shrink:0; max-height:28%; }
+.thread-markers { position:absolute; left:14px; top:54px; display:flex; flex-flow:row wrap; gap:4px; max-width:38%; z-index:2; }
+.thread-markers button { width:24px; height:24px; background: var(--wb-surface); box-shadow:var(--wb-floating-shadow); padding:4px; }
+.thread-markers svg { display:block; }
+.wb-canvas-shell:has(.local-graph) .wb-tool-tray { left: calc((100% - var(--local-pane-width)) / 2); }
+.wb-canvas-shell .local-graph .local-graph-node { display:block; text-align:left; }
+.wb-canvas-shell .local-graph-node[data-active=true] { background:var(--wb-target-fill); }

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initCodexChat } from '../../src/main/codex-chat';
+import type { RegionThread } from '../../src/shared/region-chat';
 import { makeCodexPrompt } from '../../src/main/codex-chat-provider';
 import type { Board } from '../../src/shared/board';
 import { codexChatIpc, type CodexDraft, type CodexReply } from '../../src/shared/codex-chat';
@@ -90,6 +91,32 @@ describe('Codex chat', () => {
       text: 'Question: What changed?\nBoxes: \nArrows: 0\nPrevious: Summarize',
     });
     expect(applyEdit).not.toHaveBeenCalled();
+  });
+
+  it('isolates anchored and global conversations while sharing the board draft review gate', async () => {
+    await call(codexChatIpc.connect, 'first');
+    const first = await call(codexChatIpc.openRegion, 'first', {kind:'objects', ids:['a']}) as RegionThread;
+    const second = await call(codexChatIpc.openRegion, 'first', {kind:'objects', ids:['b']}) as RegionThread;
+    const ask = (id: string, message: string) => call(codexChatIpc.sendRegion, 'first', id, message);
+    expect(await ask(first.id, 'Hello')).toMatchObject({ kind: 'answer', thread: {id:first.id, history:[{question:'Hello'}]} });
+    expect(await ask(second.id,'Hello again')).toMatchObject({ text: expect.stringMatching(/Previous: $/) });
+    const staged = await ask(first.id, addPrompt) as CodexReply;
+    if (staged.kind !== 'answer' || !staged.draft) throw new Error('Expected a regional draft');
+    expect(staged.draft.threadId).toBe(first.id);
+    expect(await ask(second.id,addPrompt)).toMatchObject({kind:'error', detail:expect.stringContaining('original conversation')});
+    expect(await call(codexChatIpc.send, 'first', 'Summary')).toMatchObject({text:expect.stringMatching(/Previous: $/)});
+    expect(await call(codexChatIpc.applyDraft, 'first', staged.draft.id)).toMatchObject({ ok: false });
+    expect(await call(codexChatIpc.discardDraft, 'first', staged.draft.id, second.id)).toMatchObject({ ok: false });
+    expect(await call(codexChatIpc.applyDraft, 'first', staged.draft.id, first.id)).toEqual({ ok: true });
+    expect(applyEdit).toHaveBeenCalledOnce();
+  });
+
+  it('uses the regional selection as quoted context and permits conversational replies', () => {
+    const anchor = {kind:'objects' as const, ids:['a']};
+    const prompt = makeCodexPrompt(syntheticBoard(), [], 'Hello', undefined, anchor);
+    expect(prompt).toContain('Converse naturally');
+    expect(prompt).toContain('"selection":{"kind":"objects","ids":["a"]}');
+    expect(prompt).not.toContain('Set answer to an empty string unless');
   });
 
   it('stages a draft, then applies one complete edit against the latest board', async () => {

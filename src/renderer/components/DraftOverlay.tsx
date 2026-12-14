@@ -4,8 +4,10 @@ import type { CodexDraft } from '../../shared/codex-chat';
 import { mergeDraft } from '../../shared/draft-merge';
 import type { Camera, Point, Rect } from '../../shared/geometry';
 import type { TreeLayoutMode } from '../../shared/tree-layout-mode';
-import { displayText, measureBoxes, positionBoxes, type BoxLayoutCache, type PositionedBox } from '../editor/layout';
+import { measureBoxes, positionBoxes, type BoxLayoutCache, type PositionedBox } from '../editor/layout';
 import { arrowPath, arrowStrokeWidth, getArrowRoutes } from '../editor/viewport';
+import { RichLabel } from './RichLabel';
+import { sameFormats } from '../../shared/inline-format';
 import './DraftOverlay.css';
 
 interface DraftOverlayProps {
@@ -26,7 +28,7 @@ function sameRect(a: Rect, b: Rect) {
 
 function changedLabel(a: PositionedBox, b: PositionedBox) {
   return a.box.text !== b.box.text || a.box.width !== b.box.width || a.box.font !== b.box.font
-    || a.box.color !== b.box.color || a.box.z !== b.box.z;
+    || !sameFormats(a.box.formats, b.box.formats) || a.box.color !== b.box.color || a.box.z !== b.box.z;
 }
 
 function atBoxEdge(rect: Rect): Point {
@@ -190,7 +192,7 @@ export const DraftOverlay = forwardRef<DraftOverlayHandle, DraftOverlayProps>(fu
           <div key={id} className={`wb-text wb-label wb-draft-box${newBox.box.width === undefined ? '' : ' wb-text-fixed'}`}
             data-draft-box-id={id} data-board-color={newBox.box.color} data-board-font={newBox.box.font}
             style={{ left: newBox.rect.x, top: newBox.rect.y, width: newBox.rect.w, height: newBox.rect.h }}>
-            {displayText(newBox.box.text)}
+            <RichLabel box={newBox.box} />
           </div>
         ))}
       </div>

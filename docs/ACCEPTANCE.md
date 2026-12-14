@@ -1,5 +1,14 @@
 # Whiteboard acceptance report
 
+## Whiteboard 1.10.0
+
+- The packaged app opened the one-hop tree pane from a node or an arrow, hid the contextual control after deselection, and handled the native ⌘L toggle. Visual review on the research example prompted a camera adjustment to keep the selected label visible beside the pane.
+- Mixed bold, italic and underline on one word survived commit, undo, redo and multiline editing. Selection chat restored a passage highlight after an edit before the passage and after reopening the board. Object chats had distinct colors, independent histories and an explicit draft review before writing.
+- The native ⌘/ chooser persisted a model and effort only on the second confirmation. Both appearances were inspected. A real CLI turn on a synthetic board using GPT-6.2-Sol at low effort correctly identified the selected word and staged a connected node, which appeared on the board after Apply.
+- TypeScript, 151 relevant unit tests and 11 packaged Electron scenarios passed.
+
+[Implementation plan](SELECTION_TOOLS_PLAN.md)
+
 ## Whiteboard 1.9.0
 
 **Tree review.** Compared the 83 connected nodes and all 91 arrows of the private comparison board against 1.8. The packaged app rendered full-tree and close-up views at structure settings 0%, 25%, 50%, 75% and 100%, each with the distance slider at its minimum, midpoint and maximum.

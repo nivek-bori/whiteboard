@@ -20,6 +20,8 @@ function ToolIcon({ tool }: { tool: Tool }) {
 
 type ControlsProps = {
   active: Tool;
+  localGraphOpen?: boolean;
+  toggleLocalGraph(): void;
   percent: number;
   zoomOpen: boolean;
   onTool(tool: Tool, event: MouseEvent<HTMLButtonElement>): void;
@@ -27,7 +29,7 @@ type ControlsProps = {
   onZoom(action: 'in' | 'out' | 'fit'): void;
 };
 
-export function CanvasControls({ active, percent, zoomOpen, onTool, onToggleZoom, onZoom }: ControlsProps) {
+export function CanvasControls({ active, percent, zoomOpen, localGraphOpen, toggleLocalGraph, onTool, onToggleZoom, onZoom }: ControlsProps) {
   return (
     <>
       <div className="wb-tool-tray" role="group" aria-label="Canvas tools">
@@ -37,6 +39,12 @@ export function CanvasControls({ active, percent, zoomOpen, onTool, onToggleZoom
             <ToolIcon tool={id} />
           </button>
         ))}
+        {localGraphOpen !== undefined && <button type="button" aria-label="Local graph" title="Local graph"
+          aria-pressed={localGraphOpen} onClick={toggleLocalGraph}>
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+            <path d="m7.5 15.5 3-6m3 0 3 6"/><circle cx="12" cy="6.5" r="3"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="18" r="3"/>
+          </svg>
+        </button>}
       </div>
       <div className="wb-zoom-control" data-canvas-zoom>
         {zoomOpen && (

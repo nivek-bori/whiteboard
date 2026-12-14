@@ -2,11 +2,11 @@
 "use strict";
 module.exports = validate20;
 module.exports.default = validate20;
-const schema31 = {"$schema":"https://json-schema.org/draft/2020-12/schema","title":"Whiteboard v1","type":"object","required":["schemaVersion","boxes","arrows"],"additionalProperties":false,"properties":{"schemaVersion":{"type":"integer","const":1},"boxes":{"type":"object","propertyNames":{"$ref":"#/$defs/id"},"additionalProperties":{"$ref":"#/$defs/box"}},"arrows":{"type":"object","propertyNames":{"$ref":"#/$defs/id"},"additionalProperties":{"$ref":"#/$defs/arrow"}},"trees":{"type":"object","propertyNames":{"$ref":"#/$defs/id"},"additionalProperties":{"$ref":"#/$defs/tree"}}},"$defs":{"id":{"type":"string","pattern":"^[A-Za-z][A-Za-z0-9_-]{0,63}$"},"coordinate":{"type":"number","minimum":-1000000,"maximum":1000000},"color":{"type":"string","enum":["black","grey","light-violet","violet","blue","light-blue","yellow","orange","green","light-green","light-red","red"]},"font":{"type":"string","enum":["draw","sans","serif","mono"]},"box":{"type":"object","required":["x","y","text"],"additionalProperties":false,"properties":{"x":{"$ref":"#/$defs/coordinate"},"y":{"$ref":"#/$defs/coordinate"},"text":{"type":"string","maxLength":32768,"pattern":"\\S"},"width":{"type":"number","minimum":16,"maximum":16384},"z":{"type":"integer","minimum":0,"maximum":9007199254740991},"color":{"$ref":"#/$defs/color"},"font":{"$ref":"#/$defs/font"}}},"arrow":{"type":"object","required":["from","to"],"additionalProperties":false,"properties":{"from":{"$ref":"#/$defs/id"},"to":{"$ref":"#/$defs/id"},"color":{"$ref":"#/$defs/color"}}},"tree":{"type":"object","required":["members","x","y"],"additionalProperties":false,"properties":{"members":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","$ref":"#/$defs/id"}},"x":{"$ref":"#/$defs/coordinate"},"y":{"$ref":"#/$defs/coordinate"}}}}};
+const schema31 = {"$schema":"https://json-schema.org/draft/2020-12/schema","title":"Whiteboard v1","type":"object","required":["schemaVersion","boxes","arrows"],"additionalProperties":false,"properties":{"schemaVersion":{"type":"integer","const":1},"boxes":{"type":"object","propertyNames":{"$ref":"#/$defs/id"},"additionalProperties":{"$ref":"#/$defs/box"}},"arrows":{"type":"object","propertyNames":{"$ref":"#/$defs/id"},"additionalProperties":{"$ref":"#/$defs/arrow"}},"trees":{"type":"object","propertyNames":{"$ref":"#/$defs/id"},"additionalProperties":{"$ref":"#/$defs/tree"}}},"$defs":{"id":{"type":"string","pattern":"^[A-Za-z][A-Za-z0-9_-]{0,63}$"},"coordinate":{"type":"number","minimum":-1000000,"maximum":1000000},"color":{"type":"string","enum":["black","grey","light-violet","violet","blue","light-blue","yellow","orange","green","light-green","light-red","red"]},"font":{"type":"string","enum":["draw","sans","serif","mono"]},"box":{"type":"object","required":["x","y","text"],"additionalProperties":false,"properties":{"x":{"$ref":"#/$defs/coordinate"},"y":{"$ref":"#/$defs/coordinate"},"text":{"type":"string","maxLength":32768,"pattern":"\\S"},"width":{"type":"number","minimum":16,"maximum":16384},"z":{"type":"integer","minimum":0,"maximum":9007199254740991},"color":{"$ref":"#/$defs/color"},"font":{"$ref":"#/$defs/font"},"formats":{"type":"array","maxItems":65536,"items":{"type":"object","required":["start","end"],"minProperties":3,"additionalProperties":false,"properties":{"start":{"type":"integer","minimum":0},"end":{"type":"integer","minimum":1},"bold":{"const":true},"italic":{"const":true},"underline":{"const":true}}}}}},"arrow":{"type":"object","required":["from","to"],"additionalProperties":false,"properties":{"from":{"$ref":"#/$defs/id"},"to":{"$ref":"#/$defs/id"},"color":{"$ref":"#/$defs/color"}}},"tree":{"type":"object","required":["members","x","y"],"additionalProperties":false,"properties":{"members":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","$ref":"#/$defs/id"}},"x":{"$ref":"#/$defs/coordinate"},"y":{"$ref":"#/$defs/coordinate"}}}}};
 const schema32 = {"type":"string","pattern":"^[A-Za-z][A-Za-z0-9_-]{0,63}$"};
 const func0 = Object.prototype.hasOwnProperty;
 const pattern4 = new RegExp("^[A-Za-z][A-Za-z0-9_-]{0,63}$", "u");
-const schema33 = {"type":"object","required":["x","y","text"],"additionalProperties":false,"properties":{"x":{"$ref":"#/$defs/coordinate"},"y":{"$ref":"#/$defs/coordinate"},"text":{"type":"string","maxLength":32768,"pattern":"\\S"},"width":{"type":"number","minimum":16,"maximum":16384},"z":{"type":"integer","minimum":0,"maximum":9007199254740991},"color":{"$ref":"#/$defs/color"},"font":{"$ref":"#/$defs/font"}}};
+const schema33 = {"type":"object","required":["x","y","text"],"additionalProperties":false,"properties":{"x":{"$ref":"#/$defs/coordinate"},"y":{"$ref":"#/$defs/coordinate"},"text":{"type":"string","maxLength":32768,"pattern":"\\S"},"width":{"type":"number","minimum":16,"maximum":16384},"z":{"type":"integer","minimum":0,"maximum":9007199254740991},"color":{"$ref":"#/$defs/color"},"font":{"$ref":"#/$defs/font"},"formats":{"type":"array","maxItems":65536,"items":{"type":"object","required":["start","end"],"minProperties":3,"additionalProperties":false,"properties":{"start":{"type":"integer","minimum":0},"end":{"type":"integer","minimum":1},"bold":{"const":true},"italic":{"const":true},"underline":{"const":true}}}}}};
 const schema34 = {"type":"number","minimum":-1000000,"maximum":1000000};
 const schema36 = {"type":"string","enum":["black","grey","light-violet","violet","blue","light-blue","yellow","orange","green","light-green","light-red","red"]};
 const schema37 = {"type":"string","enum":["draw","sans","serif","mono"]};
@@ -33,7 +33,7 @@ return false;
 else {
 const _errs1 = errors;
 for(const key0 of Object.keys(data)){
-if(!(((((((key0 === "x") || (key0 === "y")) || (key0 === "text")) || (key0 === "width")) || (key0 === "z")) || (key0 === "color")) || (key0 === "font"))){
+if(!((((((((key0 === "x") || (key0 === "y")) || (key0 === "text")) || (key0 === "width")) || (key0 === "z")) || (key0 === "color")) || (key0 === "font")) || (key0 === "formats"))){
 validate21.errors = [{instancePath,schemaPath:"#/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key0},message:"must NOT have additional properties"}];
 return false;
 break;
@@ -209,6 +209,152 @@ var valid0 = _errs17 === errors;
 }
 else {
 var valid0 = true;
+}
+if(valid0){
+if(data.formats !== undefined && func0.call(data, "formats")){
+let data7 = data.formats;
+const _errs20 = errors;
+if(errors === _errs20){
+if(Array.isArray(data7)){
+if(data7.length > 65536){
+validate21.errors = [{instancePath:instancePath+"/formats",schemaPath:"#/properties/formats/maxItems",keyword:"maxItems",params:{limit: 65536},message:"must NOT have more than 65536 items"}];
+return false;
+}
+else {
+var valid5 = true;
+const len0 = data7.length;
+for(let i0=0; i0<len0; i0++){
+let data8 = data7[i0];
+const _errs22 = errors;
+if(errors === _errs22){
+if(data8 && typeof data8 == "object" && !Array.isArray(data8)){
+if(Object.keys(data8).length < 3){
+validate21.errors = [{instancePath:instancePath+"/formats/" + i0,schemaPath:"#/properties/formats/items/minProperties",keyword:"minProperties",params:{limit: 3},message:"must NOT have fewer than 3 properties"}];
+return false;
+}
+else {
+let missing1;
+if((((data8.start === undefined) || (!(func0.call(data8, "start")))) && (missing1 = "start")) || (((data8.end === undefined) || (!(func0.call(data8, "end")))) && (missing1 = "end"))){
+validate21.errors = [{instancePath:instancePath+"/formats/" + i0,schemaPath:"#/properties/formats/items/required",keyword:"required",params:{missingProperty: missing1},message:"must have required property '"+missing1+"'"}];
+return false;
+}
+else {
+const _errs24 = errors;
+for(const key1 of Object.keys(data8)){
+if(!(((((key1 === "start") || (key1 === "end")) || (key1 === "bold")) || (key1 === "italic")) || (key1 === "underline"))){
+validate21.errors = [{instancePath:instancePath+"/formats/" + i0,schemaPath:"#/properties/formats/items/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key1},message:"must NOT have additional properties"}];
+return false;
+break;
+}
+}
+if(_errs24 === errors){
+if(data8.start !== undefined && func0.call(data8, "start")){
+let data9 = data8.start;
+const _errs25 = errors;
+if(!(((typeof data9 == "number") && (!(data9 % 1) && !isNaN(data9))) && (isFinite(data9)))){
+validate21.errors = [{instancePath:instancePath+"/formats/" + i0+"/start",schemaPath:"#/properties/formats/items/properties/start/type",keyword:"type",params:{type: "integer"},message:"must be integer"}];
+return false;
+}
+if(errors === _errs25){
+if((typeof data9 == "number") && (isFinite(data9))){
+if(data9 < 0 || isNaN(data9)){
+validate21.errors = [{instancePath:instancePath+"/formats/" + i0+"/start",schemaPath:"#/properties/formats/items/properties/start/minimum",keyword:"minimum",params:{comparison: ">=", limit: 0},message:"must be >= 0"}];
+return false;
+}
+}
+}
+var valid6 = _errs25 === errors;
+}
+else {
+var valid6 = true;
+}
+if(valid6){
+if(data8.end !== undefined && func0.call(data8, "end")){
+let data10 = data8.end;
+const _errs27 = errors;
+if(!(((typeof data10 == "number") && (!(data10 % 1) && !isNaN(data10))) && (isFinite(data10)))){
+validate21.errors = [{instancePath:instancePath+"/formats/" + i0+"/end",schemaPath:"#/properties/formats/items/properties/end/type",keyword:"type",params:{type: "integer"},message:"must be integer"}];
+return false;
+}
+if(errors === _errs27){
+if((typeof data10 == "number") && (isFinite(data10))){
+if(data10 < 1 || isNaN(data10)){
+validate21.errors = [{instancePath:instancePath+"/formats/" + i0+"/end",schemaPath:"#/properties/formats/items/properties/end/minimum",keyword:"minimum",params:{comparison: ">=", limit: 1},message:"must be >= 1"}];
+return false;
+}
+}
+}
+var valid6 = _errs27 === errors;
+}
+else {
+var valid6 = true;
+}
+if(valid6){
+if(data8.bold !== undefined && func0.call(data8, "bold")){
+const _errs29 = errors;
+if(true !== data8.bold){
+validate21.errors = [{instancePath:instancePath+"/formats/" + i0+"/bold",schemaPath:"#/properties/formats/items/properties/bold/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
+return false;
+}
+var valid6 = _errs29 === errors;
+}
+else {
+var valid6 = true;
+}
+if(valid6){
+if(data8.italic !== undefined && func0.call(data8, "italic")){
+const _errs30 = errors;
+if(true !== data8.italic){
+validate21.errors = [{instancePath:instancePath+"/formats/" + i0+"/italic",schemaPath:"#/properties/formats/items/properties/italic/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
+return false;
+}
+var valid6 = _errs30 === errors;
+}
+else {
+var valid6 = true;
+}
+if(valid6){
+if(data8.underline !== undefined && func0.call(data8, "underline")){
+const _errs31 = errors;
+if(true !== data8.underline){
+validate21.errors = [{instancePath:instancePath+"/formats/" + i0+"/underline",schemaPath:"#/properties/formats/items/properties/underline/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
+return false;
+}
+var valid6 = _errs31 === errors;
+}
+else {
+var valid6 = true;
+}
+}
+}
+}
+}
+}
+}
+}
+}
+else {
+validate21.errors = [{instancePath:instancePath+"/formats/" + i0,schemaPath:"#/properties/formats/items/type",keyword:"type",params:{type: "object"},message:"must be object"}];
+return false;
+}
+}
+var valid5 = _errs22 === errors;
+if(!valid5){
+break;
+}
+}
+}
+}
+else {
+validate21.errors = [{instancePath:instancePath+"/formats",schemaPath:"#/properties/formats/type",keyword:"type",params:{type: "array"},message:"must be array"}];
+return false;
+}
+}
+var valid0 = _errs20 === errors;
+}
+else {
+var valid0 = true;
+}
 }
 }
 }

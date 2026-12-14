@@ -12,6 +12,9 @@ export const shortcutNames = {
   switcher: 'Switch Whiteboard',
   chat: 'Toggle Chat Sidebar',
   tree: 'Tree / Untree',
+  'local-graph': 'Local Graph',
+  'region-chat': 'Selection Chat',
+  'model-picker': 'Choose Model',
   'zoom-in': 'Zoom In',
   'zoom-out': 'Zoom Out',
   copy: 'Copy',
@@ -34,6 +37,9 @@ export const defaultShortcuts: Readonly<WorkspaceShortcuts> = {
   switcher: 'CommandOrControl+K',
   chat: 'CommandOrControl+Shift+J',
   tree: 'CommandOrControl+T',
+  'local-graph': 'CommandOrControl+L',
+  'region-chat': 'CommandOrControl+I',
+  'model-picker': 'CommandOrControl+/',
   'zoom-in': 'CommandOrControl+=',
   'zoom-out': 'CommandOrControl+-',
   copy: 'CommandOrControl+C',
@@ -123,11 +129,11 @@ export function validateShortcut(
   action: ShortcutAction, value: unknown, shortcuts: Readonly<WorkspaceShortcuts>, isMac: boolean,
 ): ChatShortcutResult {
   if (typeof value !== 'string' || value.length > 40 ||
-    !/^(?:CommandOrControl\+)?(?:Control\+)?(?:Alt\+)?(?:Shift\+)?(?:[A-Z0-9=,\-]|Plus)$/.test(value) ||
+    !/^(?:CommandOrControl\+)?(?:Control\+)?(?:Alt\+)?(?:Shift\+)?(?:[A-Z0-9=,\/\-]|Plus)$/.test(value) ||
     !/^(?:CommandOrControl|Control|Alt)\+/.test(value) ||
     (!isMac && value.split('+').includes('Control'))) {
     const modifierHint = isMac ? 'Command, Control, or Option' : 'Ctrl or Alt';
-    return { ok: false, error: `Use ${modifierHint} with a letter, number, +, =, −, or comma.` };
+    return { ok: false, error: `Use ${modifierHint} with a letter, number, +, =, −, comma, or slash.` };
   }
   const nativeEdit = nativeEditForChord(value);
   const reservedFor = nativeEdit && !isClipboardAction(action) ? shortcutNames[nativeEdit] : reservedShortcuts.get(value);
@@ -141,14 +147,14 @@ export function validateShortcut(
 
 type ShortcutKey = Pick<KeyboardEvent, 'key' | 'code' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>;
 
-const punctuationKeys: Record<string, string> = { Equal: '=', Minus: '-', Comma: ',' };
+const punctuationKeys: Record<string, string> = { Equal: '=', Minus: '-', Comma: ',', Slash: '/' };
 
 export function shortcutFromKey(event: ShortcutKey, isMac: boolean): string {
   const fallback = /^(?:Key|Digit)([A-Z0-9])$/.exec(event.code)?.[1];
   let key = event.key.toUpperCase();
   // Option and Shift can change the glyph delivered for a physical key.
   if (key === '+') key = 'Plus';
-  else if ((event.altKey || event.shiftKey) && !/^[A-Z0-9=,\-]$/.test(key)) {
+  else if ((event.altKey || event.shiftKey) && !/^[A-Z0-9=,\/\-]$/.test(key)) {
     key = fallback ?? punctuationKeys[event.code] ?? key;
   }
   const active = [isMac ? event.metaKey : event.ctrlKey, isMac && event.ctrlKey, event.altKey, event.shiftKey && key !== 'Plus'];

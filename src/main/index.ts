@@ -1,3 +1,5 @@
+import { createModelPreferences } from './model-choice';
+import { modelIpc } from '../shared/model-choice';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from 'electron';
 import type { IpcMainEvent, IpcMainInvokeEvent, MenuItemConstructorOptions } from 'electron';
 import { stat } from 'node:fs/promises';
@@ -51,6 +53,7 @@ function publish(source: BoardFile) {
   if (source.currentPath && source.currentPath !== cataloguedPath) {
     cataloguedPath = source.currentPath;
     library.remember(source.currentPath);
+    try { chat.syncPath(source.token, source.currentPath); } catch { /* Chat IPC reports storage errors separately from board saves. */ }
   }
   sequence += 1;
   const view = state(source);
@@ -498,6 +501,15 @@ app.on('open-file', (event, path) => {
 app.whenReady().then(() => {
   layoutMode = readLayoutMode(app.getPath('userData'));
   const host = { layoutMode: () => layoutMode, userData: app.getPath('userData'), window: () => window, trusted };
+  const models = createModelPreferences(host.userData);
+  ipcMain.handle(modelIpc.list, event => {
+    if (!trusted(event)) throw new Error('Whiteboard renderer unavailable.');
+    return models.list();
+  });
+  ipcMain.handle(modelIpc.select, (event, choice: unknown) => {
+    if (!trusted(event)) throw new Error('Whiteboard renderer unavailable.');
+    models.select(choice);
+  });
   initBoardClipboard({ trusted });
   workspaceShell = initWorkspaceShell({ ...host, refreshMenu: installMenu });
   library = initBoardLibrary({
@@ -505,11 +517,12 @@ app.whenReady().then(() => {
     current: () => document ? { ...document.snapshot(), path: document.currentPath } : null,
   });
   chat = initCodexChat({
+    modelChoice: models.current,
     ...host,
     document: () => {
       if (!document) return null;
       const { token, board, generation, revision } = document.snapshot();
-      return { token, board, generation, revision, blocked: document.blocksCodexEdits };
+      return { token, board, generation, revision, blocked: document.blocksCodexEdits, path: document.currentPath };
     },
     applyEdit: async (base, board, signal) => {
       const source = document;

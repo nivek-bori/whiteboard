@@ -19,6 +19,9 @@ const customShortcuts: WorkspaceShortcuts = {
   switcher: 'Alt+Shift+K',
   chat: 'CommandOrControl+Shift+G',
   tree: 'CommandOrControl+Shift+T',
+  'local-graph': 'Alt+L',
+  'region-chat': 'Alt+R',
+  'model-picker': 'Alt+/',
   'zoom-in': 'CommandOrControl+Alt+Plus',
   'zoom-out': 'CommandOrControl+Alt+-',
   copy: 'CommandOrControl+Alt+C',
@@ -158,6 +161,7 @@ describe('workspace shell IPC and menu', () => {
     const items = [menu.newItem(newBoard), menu.switcherItem(), ...menu.viewItems(), ...menu.clipboardItems(), menu.treeItem(), menu.settingsItem()];
     expect(items.map(({ accelerator }) => accelerator)).toEqual([
       defaultShortcuts.new, defaultShortcuts.switcher, defaultShortcuts.chat,
+      defaultShortcuts['local-graph'], defaultShortcuts['region-chat'], defaultShortcuts['model-picker'],
       defaultShortcuts['zoom-in'], defaultShortcuts['zoom-out'], defaultShortcuts.copy,
       defaultShortcuts['plain-copy'], defaultShortcuts.cut, defaultShortcuts.paste,
       defaultShortcuts.tree, settingsShortcut,
@@ -166,7 +170,8 @@ describe('workspace shell IPC and menu', () => {
     expect(newBoard).toHaveBeenCalledTimes(1);
     expect(webContents.send.mock.calls).toEqual(
       [
-        [channels.toggle, 'switcher'], [channels.toggle, 'chat'], [channels.toggle, 'zoom-in'],
+        [channels.toggle, 'switcher'], [channels.toggle, 'chat'], [channels.toggle, 'local-graph'], [channels.toggle, 'region-chat'],
+        [channels.toggle, 'model-picker'], [channels.toggle, 'zoom-in'],
         [channels.toggle, 'zoom-out'], [channels.toggle, 'copy', 'copy'], [channels.toggle, 'plain-copy'],
         [channels.toggle, 'cut', 'cut'], [channels.toggle, 'paste', 'paste'], [channels.toggle, 'tree'], [channels.toggle, 'settings'],
       ],
@@ -183,7 +188,7 @@ describe('workspace shell IPC and menu', () => {
     expect(menu.switcherItem().accelerator).toBe(customShortcuts.switcher);
     expect(menu.treeItem().accelerator).toBe(customShortcuts.tree);
     expect(menu.viewItems().map(({ accelerator }) => accelerator)).toEqual([
-      customShortcuts.chat, customShortcuts['zoom-in'], customShortcuts['zoom-out'],
+      customShortcuts.chat, customShortcuts['local-graph'], customShortcuts['region-chat'], customShortcuts['model-picker'], customShortcuts['zoom-in'], customShortcuts['zoom-out'],
     ]);
     expect(menu.clipboardItems().map(({ accelerator }) => accelerator)).toEqual([
       customShortcuts.copy, customShortcuts['plain-copy'], customShortcuts.cut, customShortcuts.paste,

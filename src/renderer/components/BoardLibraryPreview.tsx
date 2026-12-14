@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { previewArrowStrokeWidth, previewSize, type BoardPreview } from '../../shared/board-library';
+import { textSegments } from '../../shared/inline-format';
 import { arrowPath } from '../../shared/geometry';
 
 interface BoardLibraryPreviewProps {
@@ -45,10 +46,14 @@ export function BoardLibraryPreview({ path, preview, onVisible }: BoardLibraryPr
             <rect key={id} x={x - labelPadding} y={y - labelPadding}
               width={w + 2 * labelPadding} height={h + 2 * labelPadding} fill="var(--wb-canvas)" />
           ))}
-          {miniature.boxes.map(({ id, x, y, lines, fontSize, color, font }) => (
+          {miniature.boxes.map(({ id, x, y, lines, lineFormats, fontSize, color, font }) => (
             <text key={id} x={x} y={y} fontSize={fontSize} data-board-color={color} data-board-font={font}>
               {lines.map((line, i) => (
-                <tspan key={i} x={x} y={y + fontSize * (1 + 1.35 * i)}>{line}</tspan>
+                <tspan key={i} x={x} y={y + fontSize * (1 + 1.35 * i)}>{lineFormats
+                  ? textSegments(line, lineFormats[i]).map(({ start, text, style }) =>
+                    <tspan key={start} fontWeight={style?.bold ? 700 : undefined} fontStyle={style?.italic ? 'italic' : undefined}
+                      textDecoration={style?.underline ? 'underline' : undefined}>{text}</tspan>)
+                  : line}</tspan>
               ))}
             </text>
           ))}

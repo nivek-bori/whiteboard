@@ -1,6 +1,12 @@
 import type { Board } from './board';
 
+import type { RegionAnchor, RegionThread } from './region-chat';
+
 export const codexChatIpc = {
+  listRegions: 'codex-chat:list-regions',
+  openRegion: 'codex-chat:open-region',
+  updateRegionAnchor: 'codex-chat:update-region-anchor',
+  sendRegion: 'codex-chat:send-region',
   connect: 'codex-chat:connect',
   chooseBinary: 'codex-chat:choose-binary',
   send: 'codex-chat:send',
@@ -19,6 +25,7 @@ export interface CodexConnection {
 
 export interface CodexDraft {
   id: string;
+  threadId?: string;
   base: Board;
   candidate: Board;
 }
@@ -26,15 +33,19 @@ export interface CodexDraft {
 export type CodexDraftResult = { ok: true } | { ok: false; error: string };
 
 export type CodexReply =
-  | { kind: 'answer'; text: string; draft?: CodexDraft }
+  | { kind: 'answer'; text: string; draft?: CodexDraft; thread?: RegionThread }
   | { kind: 'stopped' }
   | { kind: 'error'; detail: string; reconnect?: boolean };
 
 export interface CodexChatBridge {
+  listRegions(token: string): Promise<RegionThread[]>;
+  openRegion(token: string, anchor: RegionAnchor): Promise<RegionThread>;
+  updateRegionAnchor(token: string, id: string, anchor: RegionAnchor): Promise<void>;
+  sendRegion(token: string, id: string, message: string): Promise<CodexReply>;
   connect(token: string): Promise<CodexConnection>;
   chooseBinary(token: string): Promise<CodexConnection | null>;
   send(token: string, message: string): Promise<CodexReply>;
-  stop(token: string): Promise<void>;
-  applyDraft(token: string, id: string): Promise<CodexDraftResult>;
-  discardDraft(token: string, id: string): Promise<CodexDraftResult>;
+  stop(token: string, threadId?: string): Promise<void>;
+  applyDraft(token: string, id: string, threadId?: string): Promise<CodexDraftResult>;
+  discardDraft(token: string, id: string, threadId?: string): Promise<CodexDraftResult>;
 }

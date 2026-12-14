@@ -44,3 +44,14 @@
     max-width: calc(100% - 186px);
   }
 }
+
+.workspace-region-host {
+  position: absolute;
+  z-index: 10;
+  --region-width: min(320px, calc(100% - 16px));
+  --region-height: min(440px, calc(100% - 64px));
+  width: var(--region-width);
+  max-height: var(--region-height);
+}
+.region-error { position:absolute; left:14px; bottom:64px; z-index:11; padding:8px; background:var(--wb-warning-surface); color:var(--wb-warning-ink); }
+.region-error button { margin-inline-start:8px; }

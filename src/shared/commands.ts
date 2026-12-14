@@ -1,3 +1,4 @@
+import { remapFormats, sameFormats } from './inline-format';
 import { hasOwn, treeMembership, validateBoard, type Board, type Box } from './board';
 import { defaultColor, defaultFont, type BoardColor, type BoardStyle } from './board-style';
 import { canTreeConnect, moveNodes, ungroupNodes } from './trees';
@@ -35,6 +36,10 @@ export function updateBox(board: Board, id: string, patch: Partial<Box>): Board 
 
   const previous = board.boxes[id];
   const updated = { ...previous, ...patch };
+  if (!hasOwn(patch, 'formats') && updated.text !== previous.text) {
+    updated.formats = remapFormats(previous.text, updated.text, previous.formats);
+  }
+  if (!updated.formats?.length) delete updated.formats;
   if (updated.width === undefined) delete updated.width;
   if (updated.z === undefined) delete updated.z;
   if (updated.color === undefined) delete updated.color;
@@ -44,7 +49,7 @@ export function updateBox(board: Board, id: string, patch: Partial<Box>): Board 
   boxes[id] = updated;
   const next = { ...board, boxes };
   validateBoard(next);
-  const sameProperties = updated.text === previous.text && updated.width === previous.width
+  const sameProperties = updated.text === previous.text && sameFormats(updated.formats, previous.formats) && updated.width === previous.width
     && updated.z === previous.z && updated.color === previous.color && updated.font === previous.font;
   if (updated.x === previous.x && updated.y === previous.y && sameProperties) return board;
   // A left-handle resize can include x as well as width. The tree anchor stays at its original position.

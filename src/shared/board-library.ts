@@ -1,3 +1,4 @@
+import type { FormatRun } from './inline-format';
 import type { ArrowGeometry, Rect } from './geometry';
 import type { BoardColor, BoardStyle } from './board-style';
 
@@ -26,6 +27,7 @@ export interface PreviewBox extends Rect, BoardStyle {
   id: string;
   label: string;
   lines: string[];
+  lineFormats?: FormatRun[][];
   fontSize: number;
   labelPadding?: number;
 }
