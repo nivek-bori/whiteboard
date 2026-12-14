@@ -37,7 +37,7 @@ New text uses Times New Roman. Flexible labels grow with their text. Right-click
 
 **⌘Z** and **⌘⇧Z** traverse committed board edits. The local history journal has no edit-count or age cutoff and reopens with a saved board on this Mac. History begins when this version first opens the board. Save As carries existing versions into the new board and then tracks it independently.
 
-**View → Name Version** saves a searchable checkpoint. **View → Version History** opens the left pane. Select an entry to preview it, then use **Restore Version** to make it current. Restore is undoable. Automatic versions are created after 200 committed changes or when 24 hours have elapsed with changes since the last checkpoint.
+**View → Name Version** saves a searchable checkpoint. **View → Version History** opens the left sidebar. The folder and history icons above search switch between whiteboards and versions of the current board. Select an entry to preview it, then use **Restore Version** to make it current. Restore is undoable. Automatic versions are created after 200 committed changes or when 24 hours have elapsed with changes since the last checkpoint.
 
 ## Trees and clipboard
 
@@ -58,7 +58,7 @@ The [field study example](examples/field-study.whiteboard) shows four branches a
 | Action | Shortcut | Behavior |
 | --- | --- | --- |
 | New whiteboard | **⌘N** | Starts an untitled document. A modified board goes through the usual Save, Discard, or Cancel prompt. |
-| Switch whiteboard | **⌘K** | Opens the preview screen with filename search focused. Arrow keys move between results. Return opens and Escape returns. |
+| Switch whiteboard | **⌘K** | Opens the Whiteboards view of the left sidebar with filename search focused. Arrow keys move between results. Return opens and Escape returns. |
 | Toggle Chat | **⌘⇧J** | Shows or hides the chat sidebar. The current board keeps its draft and conversation while hidden. |
 | Tree / Untree | **⌘T** | Groups the selected shapes, or releases the selected members of one tree. |
 | Name Version | **⌘⌥N** | Saves a named checkpoint. |
@@ -78,7 +78,7 @@ The other top-right controls open the switcher and chat. The filename floats at 
 
 ### Find existing boards
 
-The current board occupies a 2 × 2 tile in a four-column grid, including when it is untitled. Each other preview occupies one tile. Paths within your home folder display with a leading `~`. Recently opened or saved files appear automatically, and missing files drop out of the catalog. Type from the results grid to search by filename. Escape returns to the canvas. **File → Add Folder…** includes `.whiteboard` files directly inside a chosen folder. **File → Open…** opens a board anywhere. The catalog is local to this app profile. Larger diagrams receive simplified previews; files over 2 MiB remain openable and display a size notice.
+The folder icon above search shows board previews. The current board occupies a 2 × 2 tile, including when it is untitled. Each other preview occupies one tile. The grid adapts to the sidebar width. You can keep the sidebar open while editing the canvas. Paths within your home folder display with a leading `~`. Recently opened or saved files appear automatically, and missing files drop out of the catalog. Type from the results grid to search by filename. Escape returns to the canvas. **File → Add Folder…** includes `.whiteboard` files directly inside a chosen folder. **File → Open…** opens a board anywhere. The catalog is local to this app profile. Larger diagrams receive simplified previews; files over 2 MiB remain openable and display a size notice.
 
 ### Selection conversations
 

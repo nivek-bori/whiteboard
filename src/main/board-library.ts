@@ -32,8 +32,8 @@ export function boardDisplayPath(path: string, home = homedir()) {
   return path.startsWith(home + '/') ? '~' + path.slice(home.length) : path;
 }
 
-function currentPreviewKey(doc: { token: string; generation: number; revision: number }) {
-  return `current:${doc.token}/${doc.revision}/${doc.generation}`;
+function currentPreviewKey(doc: { token: string }) {
+  return `current:${doc.token}`;
 }
 
 function catalogEntry(path: string): BoardCatalogEntry {
@@ -258,5 +258,5 @@ export function initBoardLibrary({ userData, window, trusted, open: openDocument
     return opened;
   });
 
-  return { remember, addFolder };
+  return { remember, addFolder, refresh };
 }

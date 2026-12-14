@@ -1,5 +1,13 @@
 # Whiteboard acceptance report
 
+## Whiteboard 1.12.0
+
+- Tested the folder and history controls above search, keyboard shortcuts, escaping the sidebar, and returning from a version preview without changing the board. A committed canvas edit appeared in the active board thumbnail while the library was open.
+- Checked recent and folder-added files, duplicate filenames, guarded opens, pruning missing paths, keyboard navigation, live routed thumbnails, and the current board’s 2 × 2 tile. Compact windows use two preview columns and wider panes allow three or four. Visual review led to shorter captions while retaining the full filename for search and assistive technology.
+- With the graph and global chat open, the model chooser stayed centered in the canvas. TypeScript, 18 focused unit tests, and eight distinct packaged desktop scenarios passed across focused runs.
+
+[Implementation plan](SIDEBAR_LIBRARY_PLAN.md)
+
 ## Whiteboard 1.11.1
 
 - A Select click reopened an existing object, arrow, or passage conversation. Direct passage clicks chose the highlighted text. The latest choice survived reopening the board, including navigation through the local graph. Dragging, modifier clicks and right-clicking did not launch a conversation.

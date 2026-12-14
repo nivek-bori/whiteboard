@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Board } from '../../shared/board';
 import type { BoardVersion } from '../../shared/board-history';
 import './history.css';
@@ -30,9 +30,9 @@ export function HistorySidebar({ token, version, previewActive, onDismiss, onPre
       .catch(e => { if (current) setError(message(e)); });
     return () => { current = false; };
   }, [token, version]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     search.current?.focus({ preventScroll: true });
-    return () => { ++ticket.current; callback.current(null); };
+    return () => { ++ticket.current; };
   }, [token]);
 
   async function show(entry: BoardVersion) {
@@ -62,27 +62,17 @@ export function HistorySidebar({ token, version, previewActive, onDismiss, onPre
     finally { if (current === ticket.current) setBusy(false); }
   }
   useEffect(() => {
-    if (previewActive === false) setSelected(null);
+    if (previewActive === false) {
+      ++ticket.current;
+      setSelected(null);
+      setLoading(false);
+    }
   }, [previewActive]);
   const term = query.trim().toLocaleLowerCase();
   const matches = entries.filter(entry => (entry.name + ' ' + dates.format(entry.time)).toLocaleLowerCase().includes(term));
-  return <aside aria-label="Version History" className="wb-history-pane" data-workspace-controls
-    onKeyDown={event => {
-      if (!event.nativeEvent.isComposing && event.target !== search.current && event.key.length === 1 && event.key !== ' ' &&
-          !event.ctrlKey && !event.metaKey && !event.altKey && search.current) {
-        event.preventDefault();
-        const input = search.current;
-        input.focus({ preventScroll: true });
-        const start = input.selectionStart ?? query.length, end = input.selectionEnd ?? query.length;
-        setQuery(query.slice(0,start)+event.key+query.slice(end));
-        requestAnimationFrame(() => input.setSelectionRange(start+1,start+1));
-        return;
-      }
-      if (event.key === 'Escape' && !busy && !event.nativeEvent.isComposing) {
-        event.stopPropagation(); event.preventDefault(); onDismiss();
-      }
-    }}>
-    <header><h2>Version History</h2><button type="button" aria-label="Close version history" disabled={busy} onClick={onDismiss}>×</button></header>
+  return <aside aria-label="Version History" className="wb-history-pane" onKeyDown={event => {
+    if (event.key === 'Escape' && busy) event.stopPropagation();
+  }}>
     <div className="wb-history-search"><input ref={search} type="search" aria-label="Search versions" placeholder="Search versions"
       value={query} onChange={event => setQuery(event.target.value)} /></div>
     <div className="wb-history-list" aria-label="Versions">
@@ -93,7 +83,10 @@ export function HistorySidebar({ token, version, previewActive, onDismiss, onPre
       {term && !matches.length && <p>No matching versions</p>}
     </div>
     {error && <p role="alert">{error}</p>}
-    <footer><button disabled={!selected || busy || loading || previewActive === false} onClick={() => { void restore(); }}>Restore Version</button></footer>
+    <footer>
+      <button type="button" disabled={!selected || busy || loading || previewActive === false}
+        onClick={() => { void restore(); }}>Restore Version</button>
+    </footer>
   </aside>;
 }
 

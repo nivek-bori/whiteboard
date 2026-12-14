@@ -51,7 +51,7 @@ test('switcher searches filenames, previews distinct boards and supports guarded
   expect(await nativeAccelerator(desk,'File','New')).toBe('CommandOrControl+N');
   expect(await nativeAccelerator(desk,'File','Switch Whiteboard')).toBe('CommandOrControl+K');
   await switcherMenu(desk);
-  const dialog=page.getByRole('dialog',{name:'Switch Whiteboard'});
+  const dialog=page.getByRole('region',{name:'Whiteboards',exact:true});
   const search=dialog.getByRole('searchbox',{name:'Search whiteboards'});
   await expect(search).toBeFocused();
   await expect(search).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
@@ -96,7 +96,7 @@ test('folder opt-in discovers unopened boards and keyboard search opens the righ
   await writeFile(path.join(folder,'notes.whiteboard'),JSON.stringify(other));
   await desk.open(recent); await expect(desk.box('What changed?')).toBeVisible();
   await page.getByRole('button',{name:'Switch Whiteboard',exact:true}).click();
-  const popup=page.getByRole('dialog',{name:'Switch Whiteboard'});
+  const popup=page.getByRole('region',{name:'Whiteboards',exact:true});
   const cards=popup.getByRole('button',{name:'notes.whiteboard',exact:true});
   await expect(cards).toHaveCount(1);
   await desk.app.evaluate(({dialog},target)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[target]});},folder);
@@ -104,15 +104,19 @@ test('folder opt-in discovers unopened boards and keyboard search opens the righ
   await expect(cards).toHaveCount(2);
   const paths=await cards.evaluateAll(els=>els.map(el=>el.getAttribute('title')));
   expect(new Set(paths).size).toBe(2);
+  await desk.app.evaluate(({ app }) => app.hide());
   const search=popup.getByRole('searchbox');
-  await search.fill('NOTES'); await search.press('ArrowDown'); await page.keyboard.press('Enter');
+  await search.fill('NOTES');
+  await search.press('ArrowDown');
+  await expect(cards.nth(1)).toBeFocused();
+  await page.keyboard.press('Enter');
   await expect(popup).toHaveCount(0); await expect(desk.box('A separate board')).toBeVisible();
 });
 
 test('typing from the untitled board switcher uses search and Escape dismisses it',async({desk})=>{
   const {page}=desk;
   await switcherMenu(desk);
-  const popup=page.getByRole('dialog',{name:'Switch Whiteboard'});
+  const popup=page.getByRole('region',{name:'Whiteboards',exact:true});
   const search=popup.getByRole('searchbox');
   await expect(search).toBeFocused();
   const current = popup.getByRole('button', { name: 'Untitled', exact: true });
@@ -140,7 +144,7 @@ test('the switcher scrolls through more cards and removes confirmed stale files'
   },folder);
   await desk.menu('Add Folder');
   await switcherMenu(desk);
-  const popup=page.getByRole('dialog',{name:'Switch Whiteboard'});
+  const popup=page.getByRole('region',{name:'Whiteboards',exact:true});
   const search=popup.getByRole('searchbox');
   const cards=popup.getByRole('button');
   await expect(cards).toHaveCount(48);
@@ -150,15 +154,15 @@ test('the switcher scrolls through more cards and removes confirmed stale files'
     return { columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
       widthError: current.width - (2 * other.width + gap), heightError: current.height - (2 * other.height + gap) };
   });
-  expect(dimensions.columns).toBe(4);
+  expect(dimensions.columns).toBe(2);
   expect(Math.abs(dimensions.widthError)).toBeLessThan(1);
   expect(Math.abs(dimensions.heightError)).toBeLessThan(1);
   await cards.first().focus();
-  await page.keyboard.press('ArrowRight');
-  await expect(cards.nth(1)).toBeFocused();
   await page.keyboard.press('ArrowDown');
-  await expect(cards.nth(3)).toBeFocused();
-  await page.keyboard.press('ArrowLeft');
+  await expect(cards.nth(1)).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(cards.nth(2)).toBeFocused();
+  await page.keyboard.press('ArrowUp');
   await expect(cards.first()).toBeFocused();
   await popup.locator('.wb-library-scroll').evaluate(element=>{element.scrollTop=element.scrollHeight;});
   await expect(cards).toHaveCount(53);
@@ -221,7 +225,7 @@ test('floating composer keeps turns when toggled, stops replies, and records new
   await settings.getByRole('button',{name:'Change Chat Sidebar shortcut'}).click();
   await expect(settings.getByText('Press a shortcut. Escape cancels.',{exact:true})).toBeVisible();
   await page.keyboard.press('Meta+k');
-  await expect(page.getByRole('dialog',{name:'Switch Whiteboard'})).toHaveCount(0);
+  await expect(page.getByRole('region',{name:'Whiteboards',exact:true})).toHaveCount(0);
   await page.keyboard.press('Meta+Shift+l');
   await expect.poll(()=>nativeAccelerator(desk,'View','Toggle Chat Sidebar')).toBe('CommandOrControl+Shift+L');
   await expect(settings.getByRole('button',{name:/reset|default/i})).toHaveCount(0);

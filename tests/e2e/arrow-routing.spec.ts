@@ -52,6 +52,7 @@ test('tree router shares bends between pointer previews, canvas selection and th
   };
   await replaceFile(file, JSON.stringify(board));
   await desk.open(file);
+  await desk.app.evaluate(({ app }) => app.hide());
   const blocked = page.getByTestId('blocked-connectors');
   await expect(blocked).toHaveAttribute('data-blocked-count', '1');
   await expect(page.locator('[data-arrow-id="blocked"]')).toHaveCount(0);
@@ -115,7 +116,7 @@ test('tree router shares bends between pointer previews, canvas selection and th
   await expect(arrow).toHaveAttribute('data-selection', 'true');
 
   await page.getByRole('button', { name: 'Switch Whiteboard', exact: true }).click();
-  const switcher = page.getByRole('dialog', { name: 'Switch Whiteboard' });
+  const switcher = page.getByRole('region', { name: 'Whiteboards', exact: true });
   await expect(switcher).toBeVisible();
   const thumbnail = switcher.locator(`[data-preview-arrow-id="${id}"]`);
   await expect(thumbnail).toBeVisible();

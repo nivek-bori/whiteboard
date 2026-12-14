@@ -55,6 +55,7 @@ function publish(source: BoardFile) {
   if (source.currentPath && source.currentPath !== cataloguedPath) {
     cataloguedPath = source.currentPath;
     library.remember(source.currentPath);
+    library.refresh();
     try { chat.syncPath(source.token, source.currentPath); } catch { /* Chat IPC reports storage errors separately from board saves. */ }
   }
   sequence += 1;

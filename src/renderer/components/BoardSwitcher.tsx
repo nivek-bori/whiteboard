@@ -5,14 +5,15 @@ import { BoardLibraryPreview } from './BoardLibraryPreview';
 import './board-switcher.css';
 
 export interface BoardSwitcherProps {
-  documentVersion: string;
+  documentIdentity: string;
+  previewVersion: string;
   currentMiniature(): BoardMiniature | undefined;
   onDismiss(): void;
 }
 
 const pageSize = 48;
 
-export function BoardSwitcher({ onDismiss, documentVersion, currentMiniature }: BoardSwitcherProps) {
+export function BoardSwitcher({ onDismiss, documentIdentity, previewVersion, currentMiniature }: BoardSwitcherProps) {
   const search = useRef<HTMLInputElement>(null);
   const grid = useRef<HTMLUListElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
@@ -21,9 +22,9 @@ export function BoardSwitcher({ onDismiss, documentVersion, currentMiniature }: 
   const pending = useRef(false);
   const previewRequests = useRef(new Set<string>());
   const searchId = useId();
-  const titleId = useId();
 
   const [catalog, setCatalog] = useState<BoardCatalog | null>(null);
+  const [currentPreview, setCurrentPreview] = useState<BoardPreview>();
   const [previews, setPreviews] = useState(() => new Map<string, BoardPreview>());
   const [query, setQuery] = useState('');
   const [activePath, setActivePath] = useState<string | null>(null);
@@ -35,8 +36,9 @@ export function BoardSwitcher({ onDismiss, documentVersion, currentMiniature }: 
   const visible = matches.slice(0, visibleCount);
   const activeIndex = Math.max(0, visible.findIndex(({ path }) => path === activePath));
   const hasMore = matches.length > visibleCount;
+  const currentKey = visible.find(entry => entry.currentPreview)?.currentPreview;
 
-  useLayoutEffect(() => search.current?.focus(), []);
+  useLayoutEffect(() => search.current?.focus({ preventScroll: true }), []);
 
   useLayoutEffect(() => {
     if (activePath && document.activeElement === document.body && !matches.some(({ path }) => path === activePath)) {
@@ -65,7 +67,23 @@ export function BoardSwitcher({ onDismiss, documentVersion, currentMiniature }: 
       unsubscribe();
       window.removeEventListener('focus', refreshCatalog);
     };
-  }, [documentVersion]);
+  }, [documentIdentity]);
+
+  useEffect(() => {
+    if (!currentKey) return;
+    const miniature = currentMiniature();
+    if (miniature) {
+      setCurrentPreview({ kind: 'ready', miniature });
+      return;
+    }
+    let active = true;
+    void window.boardLibrary.preview(currentKey).then(preview => {
+      if (active) setCurrentPreview(preview);
+    }).catch(() => {
+      if (active) setCurrentPreview({ kind: 'unavailable' });
+    });
+    return () => { active = false; };
+  }, [currentKey, currentMiniature, previewVersion]);
 
   useEffect(() => {
     if (!hasMore || !nextPage.current) return;
@@ -78,44 +96,14 @@ export function BoardSwitcher({ onDismiss, documentVersion, currentMiniature }: 
     return () => observer.disconnect();
   }, [hasMore, query, visibleCount]);
 
-  useEffect(() => {
-    function focusSearch(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing) return;
-      const { key } = event;
-      if (key === 'Escape' && event.keyCode !== 229) {
-        event.preventDefault();
-        event.stopPropagation();
-        onDismiss();
-        return;
-      }
-      if (event.target === search.current || event.metaKey ||
-          (event.ctrlKey && !event.getModifierState('AltGraph'))) return;
-      // Space activates a focused card. Other text input follows the native
-      // keydown default to the search field after focus moves.
-      if (key === ' ' && event.target instanceof HTMLButtonElement && !event.altKey) return;
-      if ([...key].length === 1 || key === 'Dead' || key === 'Process' || event.keyCode === 229) {
-        search.current?.focus({ preventScroll: true });
-      }
-    }
-    document.addEventListener('keydown', focusSearch);
-    return () => document.removeEventListener('keydown', focusSearch);
-  }, [onDismiss]);
-
   const loadPreview = useCallback((path: string) => {
-    if (path.startsWith('current:')) {
-      const miniature = currentMiniature();
-      if (miniature) {
-        setPreviews(current => new Map(current).set(path, { kind: 'ready', miniature }));
-        return;
-      }
-    }
     if (previewRequests.current.has(path)) return;
     previewRequests.current.add(path);
     void window.boardLibrary.preview(path).catch((): BoardPreview => ({ kind: 'unavailable' })).then((preview) => {
       previewRequests.current.delete(path);
       if (mounted.current) setPreviews((current) => new Map(current).set(path, preview));
     });
-  }, [currentMiniature]);
+  }, []);
 
   async function openBoard(path: string) {
     if (catalog?.entries.find(entry => entry.path === path)?.currentPreview) {
@@ -150,18 +138,6 @@ export function BoardSwitcher({ onDismiss, documentVersion, currentMiniature }: 
 
   function handleKeyDown(event: ReactKeyboardEvent<HTMLElement>) {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.key === 'Tab') {
-      const controls = event.currentTarget.querySelectorAll<HTMLElement>(
-        'input, button:not(:disabled):not([tabindex="-1"])',
-      );
-      const first = controls[0];
-      const last = controls[controls.length - 1];
-      if (event.target === (event.shiftKey ? first : last)) {
-        event.preventDefault();
-        (event.shiftKey ? last : first).focus();
-      }
-      return;
-    }
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || visible.length === 0) return;
 
     if (event.target === search.current) {
@@ -197,7 +173,7 @@ export function BoardSwitcher({ onDismiss, documentVersion, currentMiniature }: 
   }
 
   return (
-    <section className="wb-library" role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={handleKeyDown}>
+    <section className="wb-library" aria-label="Whiteboards" onKeyDown={handleKeyDown}>
       <div className="wb-library-inner">
         <header className="wb-library-header">
           <div className="wb-library-search">
@@ -210,7 +186,6 @@ export function BoardSwitcher({ onDismiss, documentVersion, currentMiniature }: 
                 if (scroll.current) scroll.current.scrollTop = 0;
               }} />
           </div>
-          <h1 className="wb-library-sr-only" id={titleId}>Switch Whiteboard</h1>
         </header>
         <div className="wb-library-scroll" ref={scroll}>
           {error && <p className="wb-library-notice" role="alert">{error}</p>}
@@ -228,9 +203,9 @@ export function BoardSwitcher({ onDismiss, documentVersion, currentMiniature }: 
           {visible.length > 0 && (
             <ul className="wb-library-grid" ref={grid}>
               {visible.map((entry, index) => {
-                const previewKey = entry.currentPreview ?? entry.path;
-                const preview = previews.get(previewKey);
+                const preview = entry.currentPreview ? currentPreview : previews.get(entry.path);
                 const displayPath = entry.displayPath ?? entry.path;
+                const caption = entry.filename.replace(/\.whiteboard$/i, '') || entry.filename;
                 const description = preview?.kind === 'unavailable' ? `${displayPath}. Preview unavailable.` : displayPath;
                 return (
                   <li key={entry.path} data-current={entry.currentPreview ? true : undefined}>
@@ -240,8 +215,8 @@ export function BoardSwitcher({ onDismiss, documentVersion, currentMiniature }: 
                       data-active={index === activeIndex} tabIndex={index === activeIndex ? 0 : -1}
                       onFocus={() => setActivePath(entry.path)}
                       onClick={() => { void openBoard(entry.path); }}>
-                      <BoardLibraryPreview path={previewKey} preview={preview} onVisible={loadPreview} />
-                      <span className="wb-library-filename" dir="auto">{entry.filename}{entry.currentPreview && <small>Current</small>}</span>
+                      <BoardLibraryPreview path={entry.path} preview={preview} onVisible={entry.currentPreview ? undefined : loadPreview} />
+                      <span className="wb-library-filename" dir="auto">{caption}{entry.currentPreview && <small>Current</small>}</span>
                       <span className="wb-library-folder"><bdi>{entry.folder}</bdi></span>
                     </button>
                   </li>

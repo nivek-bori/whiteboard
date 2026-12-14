@@ -6,14 +6,14 @@ import { arrowPath } from '../../shared/geometry';
 interface BoardLibraryPreviewProps {
   path: string;
   preview: BoardPreview | undefined;
-  onVisible(path: string): void;
+  onVisible?(path: string): void;
 }
 
 export function BoardLibraryPreview({ path, preview, onVisible }: BoardLibraryPreviewProps) {
   const frame = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
-    if (preview || !frame.current) return;
+    if (preview || !frame.current || !onVisible) return;
     const observer = new IntersectionObserver(([entry]) => {
       if (!entry.isIntersecting) return;
       observer.disconnect();

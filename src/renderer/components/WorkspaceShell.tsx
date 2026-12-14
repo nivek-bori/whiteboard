@@ -33,12 +33,13 @@ export function useWorkspaceShortcuts() {
 export interface WorkspaceHeaderProps {
   filename: string;
   chatOpen: boolean;
+  navigationOpen: boolean;
   onChat(): void;
   onSwitcher(): void;
   onSettings(): void;
 }
 
-export function WorkspaceHeader({ filename, chatOpen, onChat, onSwitcher, onSettings }: WorkspaceHeaderProps) {
+export function WorkspaceHeader({ filename, chatOpen, navigationOpen, onChat, onSwitcher, onSettings }: WorkspaceHeaderProps) {
   const { shortcuts } = useWorkspaceShortcuts();
   const chatLabel = chatOpen ? 'Hide Chat Sidebar' : 'Show Chat Sidebar';
   const switcherLabel = 'Switch Whiteboard';
@@ -48,7 +49,7 @@ export function WorkspaceHeader({ filename, chatOpen, onChat, onSwitcher, onSett
       <div className="wb-workspace-drag" aria-hidden="true" />
       <div className="wb-workspace-filename">{filename}</div>
       <div className="wb-workspace-actions" role="group" aria-label="Whiteboard actions">
-        <button type="button" aria-label={switcherLabel}
+        <button type="button" aria-label={switcherLabel} aria-expanded={navigationOpen}
           aria-keyshortcuts={shortcuts ? formatWorkspaceShortcut(shortcuts.switcher, isMac, true) : undefined}
           title={shortcuts ? `${switcherLabel} (${formatWorkspaceShortcut(shortcuts.switcher, isMac)})` : switcherLabel}
           onClick={onSwitcher}>

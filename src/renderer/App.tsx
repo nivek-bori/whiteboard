@@ -7,6 +7,7 @@ import { Canvas, type CanvasHandle } from './components/Canvas';
 import { FileStatus } from './components/FileStatus';
 import { BoardSwitcher } from './components/BoardSwitcher';
 import { WorkspaceHeader } from './components/WorkspaceShell';
+import { WorkspaceNavigation, type NavigationView } from './components/WorkspaceNavigation';
 import { WorkspaceSettings } from './components/WorkspaceSettings';
 import { useCodexConnection } from './components/useCodexConnection';
 import type { WorkspaceToggle } from '../shared/workspace-shell';
@@ -31,9 +32,10 @@ export default function App() {
   const [pointerActive, setPointerActive] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
   const actionRunning = useRef(false);
-  const [screen, setScreen] = useState<'board' | 'switcher' | 'settings'>('board');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [navigation, setNavigation] = useState<NavigationView | null>(null);
+  const dialogFocus = useRef<Element | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
-  const [historyOpen,setHistoryOpen] = useState(false);
   const [naming,setNaming] = useState(false);
   const [preview,setPreview] = useState<Board|null>(null);
   const [modelPicker, setModelPicker] = useState(false);
@@ -57,18 +59,50 @@ export default function App() {
   const draftVisible = !!codexDraft && hiddenDraftId !== codexDraft.id;
   const layoutMode = state?.layoutMode ?? defaultTreeLayoutMode;
   const currentMiniature = useCallback(() => canvas.current?.miniature(), []);
-  const overlayOpen = screen !== 'board' || modelPicker || naming;
-  const closeHistory = useCallback(() => {setPreview(null); setHistoryOpen(false);},[]);
+  const overlayOpen = settingsOpen || modelPicker || naming;
   const stepHistory = useCallback(async(direction:'undo'|'redo') => {
     const token = local.current?.token;
     if (token && !preview && !overlayOpen) await window.boardHistory.step(token,direction);
   }, [preview,overlayOpen]);
-  const connection = useCodexConnection(state?.token, (chatOpen && screen === 'board') || screen === 'settings');
+  const connection = useCodexConnection(state?.token, chatOpen || settingsOpen);
   const focusCanvas = useCallback(() => requestAnimationFrame(() => canvas.current?.focus()), []);
-  const dismissOverlay = useCallback(() => {
-    setScreen('board');
-    if (!chatOpen) focusCanvas();
-  }, [chatOpen, focusCanvas]);
+  const closeNavigation = useCallback(() => {
+    setNavigation(null);
+    setPreview(null);
+    focusCanvas();
+  }, [focusCanvas]);
+  const selectNavigation = useCallback((view: NavigationView) => {
+    setPreview(null);
+    setNavigation(view);
+  }, []);
+  const restoreDialogFocus = useCallback(() => {
+    const previous = dialogFocus.current;
+    dialogFocus.current = null;
+    requestAnimationFrame(() => {
+      if (previous instanceof HTMLElement && previous.isConnected && !previous.closest('[inert], [hidden]')) {
+        previous.focus({ preventScroll: true });
+      } else {
+        canvas.current?.focus();
+      }
+    });
+  }, []);
+  const closeSettings = useCallback(() => {
+    setSettingsOpen(false);
+    restoreDialogFocus();
+  }, [restoreDialogFocus]);
+  const closeNaming = useCallback(() => {
+    setNaming(false);
+    restoreDialogFocus();
+  }, [restoreDialogFocus]);
+  const closeModelPicker = useCallback(() => {
+    setModelPicker(false);
+    restoreDialogFocus();
+  }, [restoreDialogFocus]);
+  const nameVersion = useCallback(() => {
+    if (!local.current || preview || overlayOpen || !canvas.current?.finish()) return;
+    dialogFocus.current = document.activeElement;
+    setNaming(true);
+  }, [preview, overlayOpen]);
   const closeChat = useCallback(() => { setChatOpen(false); focusCanvas(); }, [focusCanvas]);
   const isCurrentDocument = useCallback((token: string) => local.current?.token === token, []);
   const onDraftChange = useCallback((token: string, draft: CodexDraft | null) => {
@@ -76,17 +110,35 @@ export default function App() {
   }, []);
   const toggleSurface = useCallback((target: WorkspaceToggle, nativeEdit?: 'cut' | 'copy' | 'paste') => {
     if (target === 'model-picker') {
-      if (!document.activeElement?.closest('[data-workspace-shortcut-recording]')) setModelPicker(open => !open);
+      if (settingsOpen || naming || document.activeElement?.closest('[data-workspace-shortcut-recording]')) return;
+      if (modelPicker) closeModelPicker();
+      else {
+        dialogFocus.current = document.activeElement;
+        setModelPicker(true);
+      }
       return;
     }
     if (modelPicker || naming) return;
-    if (target === 'history' || target === 'name-version') {
-      if (screen !== 'board' || !canvas.current?.finish()) return;
-      if (target === 'history') { if (historyOpen) closeHistory(); else setHistoryOpen(true); }
-      else if (!preview) setNaming(true);
+    if (target === 'history' || target === 'switcher') {
+      if ((settingsOpen && target === 'history') || !canvas.current?.finish()) return;
+      if (settingsOpen) {
+        setSettingsOpen(false);
+        dialogFocus.current = null;
+      }
+      if (navigation === target && !settingsOpen) closeNavigation();
+      else {
+        selectNavigation(target);
+        if (settingsOpen && navigation === target) {
+          requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.workspace-navigation input[type="search"]')?.focus());
+        }
+      }
       return;
     }
-    if (preview && target !== 'switcher' && target !== 'settings') return;
+    if (target === 'name-version') {
+      nameVersion();
+      return;
+    }
+    if (preview && target !== 'settings') return;
     if (target === 'local-graph' || target === 'region-chat') {
       if (overlayOpen || (document.activeElement?.closest('[data-workspace-controls]') && !document.activeElement.closest('.local-graph'))) return;
       if (target === 'local-graph') canvas.current?.toggleLocalGraph();
@@ -119,15 +171,19 @@ export default function App() {
       return;
     }
     if (!canvas.current?.finish()) return;
-    if (target === 'settings' || target === 'switcher') {
-      if (screen === target) dismissOverlay();
-      else setScreen(target);
+    if (target === 'settings') {
+      if (settingsOpen) closeSettings();
+      else {
+        dialogFocus.current = document.activeElement;
+        setSettingsOpen(true);
+      }
       return;
     }
-    setScreen('board');
+    setSettingsOpen(false);
     if (chatOpen && !overlayOpen) closeChat();
     else { regions.navigate(); setChatOpen(true); }
-  }, [screen, modelPicker, naming, historyOpen, closeHistory, preview, overlayOpen, chatOpen, dismissOverlay, closeChat, regions.open, regions.navigate]);
+  }, [settingsOpen, modelPicker, naming, closeModelPicker, navigation, closeNavigation, selectNavigation,
+    nameVersion, preview, overlayOpen, chatOpen, closeSettings, closeChat, regions.open, regions.navigate]);
 
   useEffect(() => window.workspaceShell.onToggle(toggleSurface), [toggleSurface]);
 
@@ -165,7 +221,11 @@ export default function App() {
         setDraftState(null);
         setModelPicker(false);
         setPreview(null); setNaming(false);
-        setScreen('board');
+        setSettingsOpen(false);
+        if (current) {
+          setNavigation(open => open === 'switcher' ? null : open);
+          if (document.activeElement?.closest('.wb-library')) focusCanvas();
+        }
         setRequestError(null);
       } else if (next.revision > current.revision) {
         const preserveLocal = next.loadKind === 'external' &&
@@ -212,7 +272,7 @@ export default function App() {
       offState();
       offEditor();
     };
-  }, []);
+  }, [focusCanvas]);
 
   const showFileStatus = Boolean(state?.diskIssue || state?.saveError || requestError);
   useEffect(() => {
@@ -236,30 +296,39 @@ export default function App() {
     setInAction(true);
     setRequestError(null);
     void window.boards.action(operation, token).then((opened) => {
-      if (operation === 'open' && opened === true) dismissOverlay();
+      if (operation === 'open' && opened === true) closeSettings();
     }).catch((error: unknown) => {
       setRequestError(error instanceof Error ? error.message : String(error));
     }).finally(() => {
       actionRunning.current = false;
       setInAction(false);
     });
-  }, [dismissOverlay]);
+  }, [closeSettings]);
 
   return (
     <main className="workspace-root">
       <div className="workspace-header-layer" data-workspace-controls inert={overlayOpen}>
-        <WorkspaceHeader filename={state?.filename ?? 'Untitled'} chatOpen={chatOpen}
+        <WorkspaceHeader filename={state?.filename ?? 'Untitled'} chatOpen={chatOpen} navigationOpen={navigation === 'switcher'}
           onChat={() => toggleSurface('chat')} onSwitcher={() => toggleSurface('switcher')} onSettings={() => toggleSurface('settings')} />
       </div>
       <div className="workspace-content">
-        {historyOpen && state && <div className="history-host" inert={overlayOpen} data-workspace-controls>
-          <HistorySidebar key={state.token} token={state.token} version={state.sequence} previewActive={!!preview}
-            onPreview={setPreview} onDismiss={closeHistory}/>
-        </div>}
+        {navigation && (
+          <WorkspaceNavigation view={navigation} inactive={overlayOpen} onSelect={toggleSurface} onDismiss={closeNavigation}>
+            {navigation === 'switcher' ? (
+              <BoardSwitcher currentMiniature={currentMiniature} onDismiss={closeNavigation}
+                documentIdentity={`${state?.token}/${state?.filename}`}
+                previewVersion={`${state?.revision}/${state?.generation}/${JSON.stringify(layoutMode)}`} />
+            ) : state && (
+              <HistorySidebar key={state.token} token={state.token} version={state.sequence} previewActive={!!preview}
+                onPreview={setPreview} onDismiss={closeNavigation} />
+            )}
+          </WorkspaceNavigation>
+        )}
         <div className="workspace-board">
           <Canvas blocked={overlayOpen || !!preview} onHistoryStep={stepHistory}
             onNavigate={regions.navigate} threads={regions.threads} activeThread={regions.active} onOpenThread={openThread}
             onAnchorPosition={onAnchorPosition} layoutMode={layoutMode} draftVisible={draftVisible} codexDraft={codexDraft} ref={canvas} onCommit={onCommit} onActivity={onActivity}>
+          <div inert={overlayOpen}>
           <FileStatus state={state} blocked={pointerActive || inAction || Boolean(state?.saving)}
             requestError={requestError} onAction={action} />
         {codexDraft && !preview && !overlayOpen && (codexDraft.threadId ? regions.active?.id !== codexDraft.threadId : !chatOpen) && (
@@ -275,20 +344,16 @@ export default function App() {
         </div>}
         {regions.error && <div role="alert" className="region-error">{regions.error}
           <button onClick={() => regions.setError('')}>Dismiss</button></div>}
-      {!modelPicker && screen === 'switcher' && (
-        <div className="workspace-switcher-host" data-workspace-controls>
-          <BoardSwitcher currentMiniature={currentMiniature} onDismiss={dismissOverlay} documentVersion={`${state?.token}/${state?.revision}/${state?.generation}/${state?.filename}`} />
+          </div>
+      {settingsOpen && (
+        <div className="workspace-settings-host">
+          <WorkspaceSettings layoutMode={layoutMode} onDismiss={closeSettings} connection={connection} />
         </div>
       )}
-      {!modelPicker && screen === 'settings' && (
-        <div className="workspace-switcher-host" data-workspace-controls>
-          <WorkspaceSettings layoutMode={layoutMode} onDismiss={dismissOverlay} connection={connection} />
-        </div>
-      )}
-      {modelPicker && <ModelPicker onDismiss={() => setModelPicker(false)} />}
-      {naming && state && <NamedVersionDialog token={state.token} onDismiss={() => setNaming(false)}/>}
+      {modelPicker && <ModelPicker onDismiss={closeModelPicker} />}
+      {naming && state && <NamedVersionDialog token={state.token} onDismiss={closeNaming} />}
       {preview && !overlayOpen && <VersionPreview board={preview} layoutMode={layoutMode}
-        onExit={() => {setPreview(null); canvas.current?.focus();}}/>}
+        onExit={() => { setPreview(null); focusCanvas(); }}/>}
           </Canvas>
         </div>
         {state && (

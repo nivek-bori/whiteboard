@@ -1,13 +1,11 @@
 .wb-library {
   --wb-library-muted: color-mix(in srgb, var(--wb-ink) 69%, var(--wb-canvas));
-  position: absolute;
-  inset: 0;
-  z-index: 1;
+  height: 100%;
   display: flex;
   justify-content: center;
   background: var(--wb-canvas);
   color: var(--wb-ink);
-  font: 14.3px system-ui, sans-serif;
+  font: 13px system-ui, sans-serif;
 }
 
 .wb-library-inner {
@@ -15,17 +13,16 @@
   flex-direction: column;
   width: 100%;
   min-height: 0;
-  padding-top: 48px;
   box-sizing: border-box;
 }
 
 .wb-library-header {
   flex: none;
-  padding: 0 22px 13px;
+  padding: 0 14px 10px;
 }
 
 .wb-library-search {
-  border-bottom: 1px solid var(--wb-panel-border);
+  border-bottom: 1px solid var(--wb-search-line);
 }
 
 .wb-library-search:focus-within {
@@ -37,7 +34,7 @@
 .wb-library-search input {
   box-sizing: border-box;
   width: 100%;
-  min-height: 40px;
+  min-height: 34px;
   padding: 7px 2px;
   border: 0;
   outline: none;
@@ -60,7 +57,7 @@
   flex: 1;
   min-height: 0;
   container-type: inline-size;
-  padding: 4px 22px 24px;
+  padding: 4px 14px 18px;
   overflow: auto;
   scroll-padding: 4px;
   overscroll-behavior: contain;
@@ -68,12 +65,26 @@
 
 .wb-library-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  grid-auto-rows: calc((100cqw - 39px) * 0.15 + 54px);
-  gap: 13px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: calc((100cqw - 8px) * 0.3 + 44px);
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+@container (min-width: 315px) {
+  .wb-library-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-auto-rows: calc((100cqw - 16px) * 0.2 + 44px);
+  }
+}
+
+@container (min-width: 450px) {
+  .wb-library-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-auto-rows: calc((100cqw - 24px) * 0.15 + 44px);
+  }
 }
 
 .wb-library-grid li {
@@ -89,13 +100,14 @@
   height: 100%;
   box-sizing: border-box;
   width: 100%;
-  padding: 7px;
+  padding: 5px;
   border: 1px solid var(--wb-panel-border);
-  border-radius: 9px;
+  border-radius: 7px;
   background: var(--wb-surface);
   color: inherit;
   cursor: pointer;
   text-align: start;
+  font: inherit;
 }
 
 .wb-library-card:hover:not([aria-disabled="true"]) {
@@ -202,14 +214,4 @@
   clip-path: inset(50%);
   overflow: hidden;
   white-space: nowrap;
-}
-
-@media (max-width: 600px) {
-  .wb-library-header {
-    padding-inline: 13px;
-  }
-
-  .wb-library-scroll {
-    padding-inline: 13px;
-  }
 }

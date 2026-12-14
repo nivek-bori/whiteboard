@@ -46,3 +46,48 @@ test('searches named history, previews without saving, restores as an undoable e
   await expect(desk.boxes).toHaveCount(1);
   await expect(desk.boxes).toHaveText('First');
 });
+
+test('the left pane switches between whiteboards and versions while the canvas remains editable', async ({ desk }) => {
+  const { page } = desk;
+  const canvas = page.getByTestId('canvas');
+  await desk.create('Interview plan', 170, 180);
+  await saveNamed(desk, 'Interview baseline');
+  await nativeKey(desk, 'K');
+  const library = page.getByRole('region', { name: 'Whiteboards', exact: true });
+  const search = library.getByRole('searchbox');
+  const folder = page.getByRole('button', { name: 'Whiteboards', exact: true });
+  const history = page.getByRole('button', { name: 'Version History', exact: true });
+  await expect(search).toBeFocused();
+  await expect(folder).toHaveAttribute('aria-pressed', 'true');
+  const searchBox = (await search.boundingBox())!;
+  const nav = (await library.boundingBox())!;
+  const surface = (await canvas.boundingBox())!;
+  for (const button of [folder, history]) {
+    const bounds = (await button.boundingBox())!;
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(searchBox.y);
+  }
+  expect(nav.x + nav.width).toBeLessThanOrEqual(surface.x + 1);
+  await desk.create('Findings', surface.x + surface.width * .58, surface.y + surface.height * .62);
+  await expect(search).toHaveValue('');
+  await expect(desk.box('Findings')).toBeVisible();
+  const current = library.getByRole('button', { name: 'Untitled', exact: true });
+  await expect(current.locator('svg text').filter({ hasText: 'Findings' })).toHaveCount(1);
+  await history.click();
+  await expect(history).toHaveAttribute('aria-pressed', 'true');
+  const versions = page.getByRole('complementary', { name: 'Version History' });
+  await expect(versions.getByRole('searchbox')).toBeFocused();
+  await versions.getByRole('button', { name: /Interview baseline/ }).click();
+  const preview = page.getByRole('region', { name: 'Version preview' });
+  await expect(preview).toBeVisible();
+  await expect(preview.getByText('Findings')).toHaveCount(0);
+  await folder.click();
+  await expect(preview).toHaveCount(0);
+  await expect(search).toBeFocused();
+  await expect(desk.box('Findings')).toBeVisible();
+  await nativeKey(desk, 'H', true);
+  await expect(versions).toBeVisible();
+  await nativeKey(desk, 'K');
+  await expect(library).toBeVisible();
+  await nativeKey(desk, 'K');
+  await expect(library).toHaveCount(0);
+});

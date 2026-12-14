@@ -97,7 +97,7 @@ test('styles mixed canvas selections in one undo and renders saved styles in bot
   await expect(card.locator('svg text').filter({ hasText: 'Revised' })).toHaveCSS('font-family', 'Menlo, monospace');
   await expect(card.locator('svg path')).toHaveCSS('stroke', 'rgb(255, 192, 52)');
   await card.click();
-  await expect(page.getByRole('dialog', { name: 'Switch Whiteboard' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Whiteboards', exact: true })).toHaveCount(0);
   await expect(source).toHaveAttribute('data-board-color', 'yellow');
 });
 
