@@ -4,7 +4,7 @@ import {
 } from './board';
 import type { Point, Rect } from './geometry';
 import { arrangeTree, type LayoutNode } from './tree-layout';
-import { defaultTreeLayoutMode, treeLayoutBlend, treeLayoutSpacing, type TreeLayoutMode } from './tree-layout-mode';
+import { defaultTreeLayoutMode, treeLayoutBlend, treeLayoutEngine, treeLayoutSpacing, type TreeLayoutMode } from './tree-layout-mode';
 
 export class TreeNode<T> {
   constructor(
@@ -69,8 +69,9 @@ export function layoutTrees(
     // A partial measurement would reorder or overlap members while the caller measures them.
     if (nodes.length !== tree.members.length) continue;
     const connections = edges.get(treeId) ?? [];
-    const key = JSON.stringify([treeLayoutBlend(mode), treeLayoutSpacing(mode),
-      nodes.map(n => [n.id, n.bounds.w, n.bounds.h]), connections.map(e => [e.from, e.to])]);
+    const key = JSON.stringify([treeLayoutEngine(mode), treeLayoutBlend(mode), treeLayoutSpacing(mode),
+      nodes.map(n => [n.id, n.bounds.w, n.bounds.h]), connections.map(e => [e.from, e.to]).sort(([a,b], [c,d]) =>
+        a < c ? -1 : a > c ? 1 : b < d ? -1 : b > d ? 1 : 0)]);
     let cached = previousLayouts.get(tree.members);
     if (cached?.key !== key) {
       const { placements } = layoutTree(nodes, connections, { x: 0, y: 0 }, mode);

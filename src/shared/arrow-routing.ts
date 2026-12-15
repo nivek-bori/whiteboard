@@ -14,6 +14,8 @@ type RoutingStyle = {
   standardArm?: number;
   clearance?: number;
   obstaclePadding?: number;
+  /** Layout trials can cache a route while every rectangle in its search area stays put. */
+  onProbe?: (a: Point, b: Point, padding: number) => void;
 };
 
 const WAYPOINT_GAP = 0.01;
@@ -180,7 +182,7 @@ function checkedHead(
 
 /** A measured scene's reusable obstacle index. Ordinary arrows retain center-line clipping. */
 export function createArrowRouter(boxes: readonly ArrowEndpoint[], membership: ReadonlyMap<string, string>, {
-  strokeRadius, minimumArm = 0, standardArm = 10.5, clearance = TREE_ARROW_CLEARANCE, obstaclePadding = ARROW_OBSTACLE_PADDING,
+  strokeRadius, minimumArm = 0, standardArm = 10.5, clearance = TREE_ARROW_CLEARANCE, obstaclePadding = ARROW_OBSTACLE_PADDING, onProbe,
 }: RoutingStyle) {
   // Boards without trees use only ordinary arrows. Defer building the index until a route requires it.
   let index: RectangleIndex | undefined;
@@ -196,9 +198,10 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], membership: R
     if (coveredByOther(obstacles, from, source.id, target?.id)
       || (target && coveredByOther(obstacles, to, source.id, target.id))) return null;
     const discovered = new Set<ArrowEndpoint>();
-    const clear = (a: Point, b: Point, found?: Set<ArrowEndpoint>, extraPadding = 0) => (
-      !obstacleOnSegment(obstacles, a, b, padding + extraPadding, source.id, target?.id, found)
-    );
+    const clear = (a: Point, b: Point, found?: Set<ArrowEndpoint>, extraPadding = 0) => {
+      onProbe?.(a, b, padding + extraPadding);
+      return !obstacleOnSegment(obstacles, a, b, padding + extraPadding, source.id, target?.id, found);
+    };
     const directShaft = clipArrowShaft(from, to, startGap, endGap);
     if (directShaft) {
       const { start, end } = directShaft;

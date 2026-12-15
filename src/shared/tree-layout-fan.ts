@@ -1,6 +1,6 @@
 import { createArrowRouter } from './arrow-routing';
 import {
-  arrowStrokeWidth, clipArrowShaft, shaftSegments, TREE_ARROW_CLEARANCE, type Point, type Rect,
+  arrowStrokeWidth, clipArrowShaft, shaftSegments, TREE_ARROW_CLEARANCE, type ArrowGeometry, type Point, type Rect,
 } from './geometry';
 import type { LayoutNode } from './tree-layout';
 
@@ -133,16 +133,51 @@ function segmentContact([a, b]: Segment, [c, d]: Segment) {
   return shared > EPSILON ? 1 : 0;
 }
 
-function routeScene(positions: Positions, edges: readonly Edge[]) {
+// A local swap changes only a few routes. Record the full set of visibility
+// probes, including rejected segments and chevrons, in one conservative box.
+// If neither the old nor new position of any moved label touches it, routing
+// would follow exactly the same decisions. Never share this cache with paint.
+interface Dependencies {
+  left: number; top: number; right: number; bottom: number;
+  route: ArrowGeometry | null;
+}
+interface TrialCache {
+  previous: Positions;
+  paths: Map<Edge, Dependencies>;
+}
+
+function touches(region: Dependencies, rect: Rect) {
+  return rect.x <= region.right && rect.x + rect.w >= region.left &&
+    rect.y <= region.bottom && rect.y + rect.h >= region.top;
+}
+
+export function routeScene(positions: Positions, edges: readonly Edge[], cache?: TrialCache) {
+  const changed: Rect[] = [];
+  if (cache) {
+    for (const [node, rect] of positions) {
+      const before = cache.previous.get(node)!;
+      if (rect.x !== before.x || rect.y !== before.y) changed.push(before, rect);
+    }
+    cache.previous = positions;
+  }
+  let region: Dependencies | undefined;
+  const probe = (a: Point, b: Point, padding: number) => {
+    if (!region) return;
+    region.left = Math.min(region.left, a.x - padding, b.x - padding);
+    region.right = Math.max(region.right, a.x + padding, b.x + padding);
+    region.top = Math.min(region.top, a.y - padding, b.y - padding);
+    region.bottom = Math.max(region.bottom, a.y + padding, b.y + padding);
+  };
   const endpoints = new Map([...positions].map(([node, rect]) => [node, { id: String(node.index), rect }]));
   const membership = new Map([...endpoints.values()].map(({ id }) => [id, 'tree']));
   // Include the same stroke floor and selection halo used by the canvas.
   const router = createArrowRouter([...endpoints.values()], membership, {
     strokeRadius: (arrowStrokeWidth(1) + 3) / 2,
-    minimumArm: 3,
+    minimumArm: 3, onProbe: cache ? probe : undefined,
   });
 
   const departures = new Map<LayoutNode, Map<LayoutNode, Segment>>();
+  const detailed = edges.length <= MAX_ROUTED_EDGES;
   const routes: { parent: LayoutNode; child: LayoutNode; segments: readonly Segment[]; bounds: Rect }[] = [];
   let blocked = 0;
   let contacts = 0;
@@ -151,10 +186,24 @@ function routeScene(positions: Positions, edges: readonly Edge[]) {
   let turns = 0;
   let detour = 0;
   let length = 0;
-  for (const [parent, child] of edges) {
+  for (const edge of edges) {
+    const [parent, child] = edge;
     const source = endpoints.get(parent)!;
     const target = endpoints.get(child)!;
-    const route = router.bound(source, target);
+    const cached = cache?.paths.get(edge);
+    let route: ArrowGeometry | null;
+    if (cached && !changed.some(rect => touches(cached, rect))) {
+      route = cached.route;
+    } else if (cache) {
+      const a = source.rect, b = target.rect;
+      region = {
+        left: Math.min(a.x, b.x), top: Math.min(a.y, b.y),
+        right: Math.max(rightOf(a), rightOf(b)), bottom: Math.max(a.y + a.h, b.y + b.h),
+        route: null,
+      };
+      route = region.route = router.bound(source, target);
+      cache.paths.set(edge, region);
+    } else route = router.bound(source, target);
     if (!route) {
       blocked++;
       continue;
@@ -175,6 +224,7 @@ function routeScene(positions: Positions, edges: readonly Edge[]) {
     const direct = clipArrowShaft(source.rect, target.rect, TREE_ARROW_CLEARANCE, TREE_ARROW_CLEARANCE);
     length += distance;
     if (direct) detour += Math.max(0, distance - Math.hypot(direct.end.x - direct.start.x, direct.end.y - direct.start.y));
+    if (!detailed) continue;
     let minX = route.start.x, maxX = minX, minY = route.start.y, maxY = minY;
     for (const [, point] of segments) {
       minX = Math.min(minX, point.x);
@@ -302,7 +352,8 @@ function evenFamily(
 // each other. Try matching the next row to the already-routed parent order.
 function refineRows(rows: readonly LayoutNode[][], initial: Positions, edges: readonly Edge[], gap: number, flexible: ReadonlySet<LayoutNode>) {
   let current = initial;
-  let best = routeScene(current, edges);
+  const cache: TrialCache = { previous: initial, paths: new Map() };
+  let best = routeScene(current, edges, cache);
   const quality = (traffic: typeof best) =>
     traffic.contacts + traffic.detour / (gap * 8) + traffic.turns * 0.09 + traffic.length / (gap * 60);
   for (const row of rows.slice(1)) {
@@ -344,7 +395,7 @@ function refineRows(rows: readonly LayoutNode[][], initial: Positions, edges: re
       const disruptsFan = [...parents].some(parent => parent.children.length >= 4 &&
         parent.children.some(child => Math.abs(option.get(child)!.x - original.get(child)!.x) > gap));
       if (disruptsFan) continue;
-      const traffic = routeScene(option, edges);
+      const traffic = routeScene(option, edges, cache);
       if (traffic.blocked <= best.blocked && quality(traffic) < quality(best) - EPSILON) {
         current = option;
         best = traffic;
@@ -374,7 +425,7 @@ function refineRows(rows: readonly LayoutNode[][], initial: Positions, edges: re
         const option = new Map(current);
         option.set(b, { ...br, x: ar.x });
         option.set(a, { ...ar, x: rightOf(br) - ar.w });
-        const traffic = routeScene(option, edges);
+        const traffic = routeScene(option, edges, cache);
         if (traffic.blocked <= best.blocked && quality(traffic) < quality(best) - EPSILON) {
           current = option;
           best = traffic;
@@ -405,7 +456,7 @@ function refineRows(rows: readonly LayoutNode[][], initial: Positions, edges: re
         if (Math.abs(x - rect.x) < 1) continue;
         const option = new Map(original);
         option.set(node, { ...rect, x });
-        const traffic = routeScene(option, edges);
+        const traffic = routeScene(option, edges, cache);
         const trial = score(x, traffic);
         if (traffic.blocked <= best.blocked && traffic.contacts <= best.contacts && trial < incumbent - EPSILON) {
           current = option;
@@ -436,7 +487,7 @@ function refineRows(rows: readonly LayoutNode[][], initial: Positions, edges: re
           const rect = original.get(node)!;
           option.set(node, { ...rect, x: rect.x + delta });
         }
-        const traffic = routeScene(option, edges);
+        const traffic = routeScene(option, edges, cache);
         if (traffic.blocked <= best.blocked && traffic.independent < best.independent &&
             traffic.contacts <= best.contacts + 1 && traffic.length < best.length * 1.025) {
           current = option;
@@ -461,6 +512,7 @@ export function spreadFans(ranked: readonly LayoutNode[], initial: Positions, ed
 
   let current = initial;
   let traffic: ReturnType<typeof routeScene> | undefined;
+  const trials: TrialCache | undefined = localScoring ? undefined : { previous: initial, paths: new Map() };
   let budget = ROUTE_BUDGET;
   // Spend the routing budget first on high fan-out nodes with the most
   // unoccupied sibling space. A large gap late in the tree still gets a turn.
@@ -520,7 +572,7 @@ export function spreadFans(ranked: readonly LayoutNode[], initial: Positions, ed
       sample = edges.filter(([a, b]) => nearby.has(a) || nearby.has(b)).slice(0, MAX_ROUTED_EDGES);
     }
     if (!traffic || localScoring) {
-      traffic = routeScene(current, sample);
+      traffic = routeScene(current, sample, trials);
       budget -= sample.length;
     }
     const baseline = traffic;
@@ -539,7 +591,7 @@ export function spreadFans(ranked: readonly LayoutNode[], initial: Positions, ed
       if (seen.has(key)) continue;
       seen.add(key);
       budget -= sample.length;
-      const routes = routeScene(candidate, sample);
+      const routes = routeScene(candidate, sample, trials);
       if (routes.blocked > baseline.blocked) continue;
       const score = cost(candidate, routes);
       if (score < best - EPSILON) {

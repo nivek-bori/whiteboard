@@ -97,7 +97,7 @@
   cursor: default;
 }
 
-.wb-settings :is(button, summary, input[type='range']):focus-visible {
+.wb-settings :is(button, summary, select, input[type='range']):focus-visible {
   outline: 2px solid var(--wb-selection);
   outline-offset: 2px;
 }
@@ -203,6 +203,25 @@
   border: 1px solid var(--wb-panel-border);
   border-radius: 8px;
   background: var(--wb-surface);
+}
+
+.wb-layout-engine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+
+.wb-layout-engine select {
+  min-height: 26px;
+  padding-inline: 6px;
+  border: 1px solid var(--wb-panel-border);
+  border-radius: 6px;
+  color: var(--wb-ink);
+  background: var(--wb-button-surface);
+  font: inherit;
 }
 
 .wb-layout-slider > span {

@@ -1,5 +1,14 @@
 # Whiteboard acceptance report
 
+## Whiteboard 1.14.0
+
+- Switched an open tree to Physics, checked local graph rendering, changed both sliders and relaunched in an isolated profile. Measured placements after reopening matched the adjusted view. The saved board remained byte-for-byte unchanged.
+- Compared a private 83-node, 91-arrow board copy in packaged Electron at blends of 0, 25, 50, 75 and 100 percent and spacings of 0.5, 1 and 1.5. All 1,365 physics routes were present. All ranks stayed aligned and no label rectangles overlapped. Measured clearance from unrelated labels stayed above 6 world units for the rendered strokes and heads. The original file and private captures are excluded from this repository.
+- At 100 percent toward Fewer crossings and regular spacing, eight connectors bent in Ranked and four in Physics. At the compact endpoint, seven bent in Ranked and twelve in Physics. These are results for one board, not a guarantee for other trees.
+- TypeScript, 51 targeted unit cases and eight packaged desktop scenarios passed. Coverage included cache invalidation, deterministic force settlement, routing and clearance, engine persistence, slider behavior, graph navigation and tree editing.
+
+[Release plan](PHYSICS_RELEASE_PLAN.md) · [Physics design](PHYSICS_AND_PANES_PLAN.md)
+
 ## Whiteboard 1.13.0
 
 - Verified the right sidebar’s Transcript first layout with a deterministic CLI fixture. Branching after a reply preserved the original conversation and excluded later messages from the new branch. The chat retained its active transcript when hidden.

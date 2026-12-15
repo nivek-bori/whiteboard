@@ -6,7 +6,10 @@ import {
 } from '../../shared/workspace-shell';
 import type { CodexConnectionControls } from './useCodexConnection';
 import { useWorkspaceShortcuts } from './WorkspaceShell';
-import { treeLayoutBlend, treeLayoutSpacing, treeLayoutSpacingBounds, type TreeLayoutMode } from '../../shared/tree-layout-mode';
+import {
+  treeLayoutBlend, treeLayoutEngine, treeLayoutSpacing, treeLayoutSpacingBounds,
+  type TreeLayoutEngine, type TreeLayoutMode,
+} from '../../shared/tree-layout-mode';
 import './WorkspaceSettings.css';
 
 const isMac = navigator.platform.startsWith('Mac');
@@ -84,9 +87,25 @@ export function WorkspaceSettings({ onDismiss, connection, layoutMode }: Workspa
   const statusId = useId();
   const shortcutsTitle = useId();
   const connectionTitle = useId();
+  const engineRequest = useRef(0);
+  const [pendingEngine, setPendingEngine] = useState<TreeLayoutEngine | null>(null);
+  const [engineFailed, setEngineFailed] = useState(false);
   const blend = useLayoutSlider(Math.round(treeLayoutBlend(layoutMode) * 100), 'blend');
   const spacing = useLayoutSlider(treeLayoutSpacing(layoutMode), 'spacing');
   const layoutPercent = blend.value;
+
+  async function saveEngine(engine: TreeLayoutEngine) {
+    const request = ++engineRequest.current;
+    setPendingEngine(engine);
+    setEngineFailed(false);
+    try {
+      await window.boards.setTreeLayout({ engine });
+    } catch {
+      if (request === engineRequest.current) setEngineFailed(true);
+    } finally {
+      if (request === engineRequest.current) setPendingEngine(null);
+    }
+  }
 
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -256,9 +275,17 @@ export function WorkspaceSettings({ onDismiss, connection, layoutMode }: Workspa
             </details>
           </section>
           <div className="wb-settings-preferences">
-            <fieldset className="wb-layout-options" aria-busy={blend.saving}>
+            <fieldset className="wb-layout-options" aria-busy={blend.saving || pendingEngine !== null}>
               <legend>Tree layout</legend>
               <div className="wb-layout-slider">
+                <label className="wb-layout-engine">
+                  <span>Layout engine</span>
+                  <select value={pendingEngine ?? treeLayoutEngine(layoutMode)}
+                    onChange={(event) => void saveEngine(event.currentTarget.value === 'physics' ? 'physics' : 'ranked')}>
+                    <option value="ranked">Ranked</option>
+                    <option value="physics">Physics</option>
+                  </select>
+                </label>
                 <span aria-hidden="true">{layoutPercent}%</span>
                 <input ref={blend.ref} type="range" min={0} max={100} step={1} value={layoutPercent}
                   aria-label="Tree layout blend" aria-valuetext={layoutPercent === 0 ? 'Compact branches'
@@ -269,6 +296,7 @@ export function WorkspaceSettings({ onDismiss, connection, layoutMode }: Workspa
                   <span>Fewer crossings</span>
                 </div>
               </div>
+              {engineFailed && <p role="alert">Couldn’t save the layout engine. Try again.</p>}
               {blend.failed && <p role="alert">Couldn’t save the tree layout. Try again.</p>}
             </fieldset>
             <fieldset className="wb-layout-options" aria-busy={spacing.saving}>

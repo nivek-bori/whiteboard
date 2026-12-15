@@ -1,7 +1,8 @@
 import { clipArrowShaft, segmentIntersectsRect, TREE_ARROW_CLEARANCE, type ArrowShaft, type Point, type Rect } from './geometry';
 import { compactCenters } from './tree-layout-compact';
-import { spreadFans } from './tree-layout-fan';
-import { treeLayoutBlend, treeLayoutSpacing, type TreeLayoutMode } from './tree-layout-mode';
+import { spreadFans, routeScene } from './tree-layout-fan';
+import { relaxTree } from './tree-layout-physics';
+import { treeLayoutBlend, treeLayoutEngine, treeLayoutSpacing, type TreeLayoutMode } from './tree-layout-mode';
 
 export interface LayoutNode {
   index: number;
@@ -431,6 +432,101 @@ function spaceComponent(
   return scaled;
 }
 
+/** Keep a regularly spaced family readable even when a long edge pulls one
+ * of its leaves harder than the others. Both outside nodes stay in place.
+ * Only adjust uninterrupted families that were even in the ranked seed. */
+function balanceFans(nodes: readonly LayoutNode[], seed: Positions, candidate: Positions) {
+  const rows = rowsOf([...nodes]);
+  for (const row of rows) row.sort((a, b) => seed.get(a)!.x - seed.get(b)!.x);
+  for (const parent of nodes) {
+    const children = parent.children.filter(child => child.rank === parent.rank + 1);
+    if (children.length < 3 || children.some(child => child.parents.length !== 1)) continue;
+    children.sort((a, b) => seed.get(a)!.x - seed.get(b)!.x);
+    const row = rows[parent.rank + 1];
+    if (row.indexOf(children.at(-1)!) - row.indexOf(children[0]) !== children.length - 1) continue;
+    const first = seed.get(children[0])!, next = seed.get(children[1])!;
+    const gap = next.x - first.x - first.w;
+    if (children.some((node, i) => {
+      if (i === 0) return false;
+      const prev = seed.get(children[i - 1])!;
+      return Math.abs(seed.get(node)!.x - prev.x - prev.w - gap) > 0.01;
+    })) continue;
+    const start = candidate.get(children[0])!, end = candidate.get(children.at(-1)!)!;
+    const open = end.x + end.w - start.x - children.reduce((total, child) => total + child.w, 0);
+    const interval = open / (children.length - 1);
+    let x = start.x + start.w + interval;
+    for (const child of children.slice(1, -1)) {
+      candidate.set(child, { ...candidate.get(child)!, x });
+      x += child.w + interval;
+    }
+  }
+}
+
+/** Use actual rounded routes to constrain the move toward equilibrium.
+ * Fractional steps preserve the order and minimum gaps of both legal states. */
+function settleComponent(
+  nodes: LayoutNode[], seed: Positions, edges: LayoutEdge[], gap: number, blend: number,
+): Positions {
+  const relaxed = relaxTree(nodes, seed, gap);
+  if (nodes.every(n => Math.abs(relaxed.get(n)!.x - seed.get(n)!.x) < 1e-4)) return seed;
+  balanceFans(nodes, seed, relaxed);
+  // For very large diagrams keep pairwise route comparison bounded. The
+  // same obstacle-aware router still validates every published connector.
+  const detailed = edges.length <= 160;
+  const cache = { previous: seed, paths: new Map() };
+  const baseline = routeScene(seed, edges, cache);
+  const bounds = boundsOf(seed);
+  const width = Math.max(1, bounds.right - bounds.left);
+  const movement = (positions: Positions) => nodes.reduce((sum, node) =>
+    sum + Math.abs(positions.get(node)!.x - relaxed.get(node)!.x), 0);
+  const initialDistance = movement(seed);
+  if (initialDistance < 1e-4) return seed;
+  let best = seed;
+  let bestCost = 0;
+  function consider(candidate: Positions) {
+    const routes = routeScene(candidate, edges, cache);
+    if (routes.blocked > baseline.blocked || (blend === 1 &&
+      (routes.independent > baseline.independent || routes.contacts > baseline.contacts))) return;
+    const span = boundsOf(candidate);
+    const growth = (span.right - span.left - width) / width;
+    const length = (routes.length - baseline.length) / Math.max(gap, baseline.length);
+    const bends = (routes.turns - baseline.turns) / Math.max(4, baseline.turns);
+    const extraCrossings = routes.independent - baseline.independent;
+    const extraContacts = routes.contacts - baseline.contacts;
+    const progress = 1 - movement(candidate) / initialDistance;
+    const cost = (1 - blend) * 0.65 * growth + (0.25 + 0.35 * blend) * length
+      + (0.08 + 0.32 * blend) * extraCrossings + 0.025 * extraContacts + 0.045 * bends
+      - 0.23 * progress;
+    if (cost < bestCost - 1e-6) {
+      best = candidate;
+      bestCost = cost;
+    }
+  }
+  consider(relaxed);
+  if (best === relaxed || !detailed) return best;
+
+  // A long skip-level edge can make a single whole-layout move undesirable.
+  // Accept compatible rows separately. The other rows keep their best pose.
+  const rows = rowsOf(nodes).map(row => ({
+    row, shift: row.reduce((sum, n) => sum + Math.abs(seed.get(n)!.x - relaxed.get(n)!.x), 0),
+  })).sort((a, b) => b.shift - a.shift);
+  for (const { row, shift } of rows.slice(0, 24)) {
+    if (shift < 0.01) break;
+    const next = new Map(best);
+    for (const node of row) next.set(node, relaxed.get(node)!);
+    consider(next);
+  }
+  for (const fraction of [0.5, 0.2]) {
+    const trial = new Map(best);
+    for (const node of nodes) {
+      const rect = best.get(node)!;
+      trial.set(node, { ...rect, x: rect.x + (relaxed.get(node)!.x - rect.x) * fraction });
+    }
+    consider(trial);
+  }
+  return best;
+}
+
 export function arrangeTree(ranked: readonly LayoutNode[], anchor: Point, mode: TreeLayoutMode): Rect[] {
   const result: Rect[] = [];
   const spacing = treeLayoutSpacing(mode);
@@ -456,6 +552,9 @@ export function arrangeTree(ranked: readonly LayoutNode[], anchor: Point, mode: 
           : blendLayouts(component, rankTops, edges, compact, [shortest, crossings], blend, gap);
       }
       positions = spreadFans(component, positions, edges, gap, blend);
+      if (treeLayoutEngine(mode) === 'physics') {
+        positions = settleComponent(component, positions, edges, gap, blend);
+      }
     }
     if (spacing !== 1) positions = spaceComponent(component, positions, spacedTops, spacing);
     const { left, right } = boundsOf(positions);

@@ -1361,7 +1361,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
       </div>
       {children}
       </div>
-      {showGraph && <LocalGraph ref={graphRef} disabled={interactionBlocked} graph={neighborhood} measured={layout} selection={selectedIds}
+      {showGraph && <LocalGraph ref={graphRef} layoutMode={layoutMode} disabled={interactionBlocked} graph={neighborhood} measured={layout} selection={selectedIds}
         onSelect={id => select([id])} onClose={() => {setShowGraph(false); focusViewport();}} />}
     </div>
   );

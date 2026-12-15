@@ -2,6 +2,7 @@ import { useImperativeHandle, useLayoutEffect, useMemo, useState, useRef, type R
 import { treeMembership, type Board } from '../../shared/board';
 import { arrowPath, type Rect } from '../../shared/geometry';
 import { layoutTrees } from '../../shared/trees';
+import { treeLayoutEngine, type TreeLayoutMode } from '../../shared/tree-layout-mode';
 import type { PositionedBox } from '../editor/layout';
 import { getArrowRoutes } from '../editor/viewport';
 import { RichLabel } from './RichLabel';
@@ -14,8 +15,8 @@ export interface LocalGraphHandle {
   zoomIfFocused(direction: 'in' | 'out'): boolean;
 }
 
-export function LocalGraph({ ref, disabled, graph, measured, selection, onSelect, onClose }: {
-  ref: Ref<LocalGraphHandle>;
+export function LocalGraph({ ref, disabled, layoutMode, graph, measured, selection, onSelect, onClose }: {
+  ref: Ref<LocalGraphHandle>; layoutMode: TreeLayoutMode;
   disabled?:boolean; graph: Board | null; measured: readonly PositionedBox[]; selection: ReadonlySet<string>;
   onSelect(id: string): void; onClose(): void;
 }) {
@@ -66,7 +67,7 @@ export function LocalGraph({ ref, disabled, graph, measured, selection, onSelect
     let left = 0;
     const nodes: {id: string; rect: Rect}[] = [];
     // Pack independent trees side by side even when their source anchors are far apart.
-    const positions = layoutTrees(graph, bounds, 'compact').positions;
+    const positions = layoutTrees(graph, bounds, treeLayoutEngine(layoutMode) === 'physics' ? layoutMode : 'compact').positions;
     for (const tree of Object.values(graph.trees ?? {})) {
       const group = tree.members.map(id => ({id, rect: positions.get(id)!}));
       const min = Math.min(...group.map(n => n.rect.x));
@@ -80,7 +81,7 @@ export function LocalGraph({ ref, disabled, graph, measured, selection, onSelect
     const viewWidth = Math.max(280, width), viewHeight = Math.max(200, h);
     const viewBox = [ -16 - (viewWidth-width)/2, -16 - (viewHeight-h)/2, viewWidth, viewHeight ].join(' ');
     return {nodes, arrows, viewBox};
-  }, [graph, measured]);
+  }, [graph, measured, layoutMode]);
   return <aside inert={disabled} ref={pane} style={{width}} className="local-graph" aria-label="Local graph" data-workspace-controls tabIndex={-1}
     onMouseDown={event => {
       if (event.button === 0 && !(event.target as Element).closest('button, [role="separator"]')) {

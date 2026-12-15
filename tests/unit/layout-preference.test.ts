@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readLayoutMode, saveLayoutMode } from '../../src/main/layout-preference';
-import { defaultTreeLayoutMode } from '../../src/shared/tree-layout-mode';
+import { defaultTreeLayoutMode, treeLayoutEngine } from '../../src/shared/tree-layout-mode';
 
 describe('tree layout preference', () => {
   let profile: string;
@@ -33,6 +33,33 @@ describe('tree layout preference', () => {
     expect(() => saveLayoutMode(profile, { spacing: 0.49 })).toThrow();
     expect(readLayoutMode(profile)).toEqual({ blend: 0, spacing: 1.5 });
     expect(saveLayoutMode(profile, { spacing: 1 })).toBe('compact');
+  });
+
+  it('round-trips the engine and preserves the other settings on independent updates', () => {
+    expect(treeLayoutEngine(readLayoutMode(profile))).toBe('ranked');
+    saveLayoutMode(profile, { blend: 0.25, spacing: 1.4 });
+    expect(saveLayoutMode(profile, { engine: 'physics' })).toEqual({ blend: 0.25, spacing: 1.4, engine: 'physics' });
+    expect(treeLayoutEngine(readLayoutMode(profile))).toBe('physics');
+    expect(saveLayoutMode(profile, 'compact')).toEqual({ blend: 0, spacing: 1.4, engine: 'physics' });
+    expect(saveLayoutMode(profile, { spacing: 1 })).toEqual({ blend: 0, spacing: 1, engine: 'physics' });
+    expect(readLayoutMode(profile)).toEqual({ blend: 0, spacing: 1, engine: 'physics' });
+    expect(saveLayoutMode(profile, { engine: 'ranked' })).toBe('compact');
+    expect(readLayoutMode(profile)).toBe('compact');
+  });
+
+  it('saves a complete choice and rejects invalid engine updates without changing it', () => {
+    const choice = { blend: 0.37, spacing: 0.8, engine: 'physics' } as const;
+    expect(saveLayoutMode(profile, choice)).toEqual(choice);
+    expect(() => saveLayoutMode(profile, { engine: 'unknown', spacing: 1.2 })).toThrow('Unknown tree layout engine.');
+    expect(() => saveLayoutMode(profile, { engine: 'ranked', spacing: 2 })).toThrow('Unknown node spacing.');
+    expect(readLayoutMode(profile)).toEqual(choice);
+  });
+
+  it('uses Ranked for an unknown saved engine and retains the valid preferences', async () => {
+    await writeFile(join(profile, 'tree-layout.json'), JSON.stringify({ mode: 'short', spacing: 1.25, engine: 'unknown' }));
+    const mode = readLayoutMode(profile);
+    expect(mode).toEqual({ blend: 0.5, spacing: 1.25 });
+    expect(treeLayoutEngine(mode)).toBe('ranked');
   });
 
   it('persists fractional choices and rejects invalid replacements', () => {
