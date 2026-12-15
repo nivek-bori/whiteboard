@@ -278,7 +278,9 @@ export class BoardFile {
     if (response.accepted) {
       this.history?.record(this.board, true);
       this.pendingReload = null;
-      if (this.history?.error) this.changed();
+      // The external revision becomes a history frame only after acceptance.
+      // Refresh snapshot titles and undo availability with the new cursor.
+      if (this.history) this.changed();
       return;
     }
     const board = response.board === undefined ? undefined : parseBoard(JSON.stringify(response.board));

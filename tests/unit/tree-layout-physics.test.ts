@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Rect } from '../../src/shared/geometry';
-import { relaxTree } from '../../src/shared/tree-layout-physics';
+import { animateTree, relaxTree } from '../../src/shared/tree-layout-physics';
 import type { LayoutNode } from '../../src/shared/tree-layout';
 
 const GAP = 63;
@@ -33,24 +33,14 @@ function branchingFixture() {
 }
 
 function checkGeometry(nodes: readonly LayoutNode[], seed: ReadonlyMap<LayoutNode, Rect>, result: ReadonlyMap<LayoutNode, Rect>) {
-  const rows = new Map<number, LayoutNode[]>();
   expect(result.size).toBe(seed.size);
-  for (const node of nodes) {
-    const { x, ...dimensions } = result.get(node)!;
-    const { x: seedX, ...expected } = seed.get(node)!;
-    expect(dimensions).toEqual(expected);
-    expect(Number.isFinite(x)).toBe(true);
-    const row = rows.get(node.rank) ?? [];
-    row.push(node);
-    rows.set(node.rank, row);
-  }
-  for (const row of rows.values()) {
-    row.sort((a, b) => seed.get(a)!.x - seed.get(b)!.x);
-    let right = -Infinity;
-    for (const node of row) {
-      const rect = result.get(node)!;
-      expect(rect.x - right).toBeGreaterThanOrEqual(GAP);
-      right = rect.x + rect.w;
+  for (const [i, node] of nodes.entries()) {
+    const { x, y, w, h } = result.get(node)!;
+    expect({ w, h }).toEqual({ w: seed.get(node)!.w, h: seed.get(node)!.h });
+    expect(Number.isFinite(x) && Number.isFinite(y)).toBe(true);
+    for (let j = 0; j < i; j++) {
+      const other = result.get(nodes[j])!;
+      expect(x >= other.x + other.w || other.x >= x + w || y >= other.y + other.h || other.y >= y + h).toBe(true);
     }
   }
 }
@@ -69,7 +59,7 @@ function edgeLength(nodes: readonly LayoutNode[], positions: ReadonlyMap<LayoutN
 }
 
 describe('tree physics relaxation', () => {
-  it('shortens off-axis edges while holding seeded label order and exact dimensions and ranks', () => {
+  it('shortens off-axis edges and gives siblings independent vertical coordinates', () => {
     const { nodes, seed } = branchingFixture();
     const seedValues = [...seed.values()].map((rect) => ({ ...rect }));
     const result = relaxTree(nodes, seed, GAP);
@@ -77,11 +67,8 @@ describe('tree physics relaxation', () => {
     expect(edgeLength(nodes, result)).toBeLessThan(edgeLength(nodes, seed) * 0.7);
     expect([...seed.values()]).toEqual(seedValues);
 
-    const midpoint = (positions: ReadonlyMap<LayoutNode, Rect>) => {
-      const rects = [...positions.values()];
-      return (Math.min(...rects.map(({ x }) => x)) + Math.max(...rects.map(({ x, w }) => x + w))) / 2;
-    };
-    expect(midpoint(result)).toBeCloseTo(midpoint(seed), 5);
+    expect(Math.abs(result.get(nodes[1])!.y - result.get(nodes[2])!.y)).toBeGreaterThan(2);
+    expect(result.get(nodes[1])!.x).toBeGreaterThan(result.get(nodes[2])!.x);
   });
 
   it('is deterministic across member and edge order and ignores edges outside the component', () => {
@@ -96,20 +83,40 @@ describe('tree physics relaxation', () => {
     expect(relaxTree([...nodes].reverse(), seed, GAP)).toEqual(first);
   });
 
-  it('uses rectangle distance to separate nearby labels with open space', () => {
+  it('separates overlapping measured rectangles in both axes', () => {
     const { nodes, seed } = fixture([
-      { rank: 0, x: -35, y: 0, w: 70, h: 30 },
-      { rank: 1, x: -132.5, y: 120, w: 100, h: 40 },
-      { rank: 1, x: 32.5, y: 120, w: 100, h: 40 },
+      { rank: 0, x: 0, y: 0, w: 100, h: 30 },
+      { rank: 1, x: -18, y: 6, w: 180, h: 40 },
+      { rank: 1, x: -42, y: 6, w: 64, h: 85 },
     ], [[0, 1], [0, 2]]);
     const result = relaxTree(nodes, seed, GAP);
     checkGeometry(nodes, seed, result);
-    // Tension and centering both pull the siblings inward at the seed.
-    // The short-range label force must push back against them.
-    expect(result.get(nodes[2])!.x - result.get(nodes[1])!.x - nodes[1].w).toBeGreaterThan(65);
+    expect(result).not.toEqual(seed);
   });
 
-  it('handles wide labels and ordinary labels together above the exact-pair threshold', () => {
+  it('pins a dragged node, moves its neighbors and settles to the shared target once released', () => {
+    const rectangles = new Map([['a', { x: 0, y: 0, w: 70, h: 32 }], ['b', { x: 15, y: 108, w: 90, h: 32 }]]);
+    const links = [['a', 'b']] as const;
+    const motion = animateTree(rectangles, rectangles, links, GAP)!;
+    const pin = { x: 50, y: 30 };
+    for (let i = 0; i < 8; i++) expect(motion.step(new Map([['a', pin]]))).toBe(true);
+    const during = motion.positions();
+    expect(during.get('a')).toMatchObject(pin);
+    expect(during.get('b')!.x).toBeGreaterThan(rectangles.get('b')!.x + 5);
+    expect(during.get('b')!.y).toBeGreaterThan(rectangles.get('b')!.y + 5);
+
+    const released = animateTree(rectangles, during, links, GAP, motion)!;
+    let ticks = 0;
+    while (!released.settled && ticks++ < 160) expect(released.step()).toBe(true);
+    expect(ticks).toBeGreaterThan(4);
+    expect(ticks).toBeLessThan(120);
+    for (const [id, target] of rectangles) {
+      const current = released.positions().get(id)!;
+      expect(Math.hypot(current.x - target.x, current.y - target.y)).toBeLessThan(0.12);
+    }
+  });
+
+  it('handles wide labels and ordinary labels together in a larger component', () => {
     const boxes: Box[] = [{ rank: 0, x: 0, y: 0, w: 80, h: 35 }];
     const edges: Link[] = [];
     let x = -5000;

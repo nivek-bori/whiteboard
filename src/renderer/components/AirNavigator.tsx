@@ -2,7 +2,6 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import type { CSSProperties, KeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
 import type { BoardVersion } from '../../shared/board-history';
 import { searchBoardCatalog, type BoardCatalog, type BoardCatalogEntry } from '../../shared/board-library';
-import { formatWorkspaceShortcut, settingsShortcut } from '../../shared/workspace-shell';
 import {
   aimAir, airArc, airEmphasis, boundIndex, selectedAirIndex, stepAir, stillAir,
   visibleAirRows, wheelAir, wheelQuietMs, type AirMotion,
@@ -19,7 +18,6 @@ interface AirNavigatorProps {
   inactive: boolean;
   onSelect(view: AirView): void;
   onDismiss(): void;
-  onSettings?(): void;
   onActivate(item: AirItem): Promise<boolean>;
   onDrag(item: AirItem, x: number, y: number): void;
   onDrop(item: AirItem, x: number, y: number): Promise<boolean>;
@@ -30,7 +28,6 @@ interface AirRow { key: string; title: string; subtitle: string; item: AirItem }
 interface AirGesture { cancel(): void }
 const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const normalizeSearch = (value: string) => value.trim().normalize('NFC').toLowerCase();
-const isMac = navigator.platform.startsWith('Mac');
 
 function message(error: unknown, fallback: string) {
   const text = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
@@ -41,8 +38,6 @@ const icons = {
   switcher: <path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
   history: <path d="M3 11a9 9 0 1 1 2.6 7.4M3 5v6h6m3-4v5l3 2" />,
   search: <><circle cx="10.5" cy="10.5" r="7" /><path d="m16 16 5 5" /></>,
-  close: <path d="m5 5 14 14M5 19 19 5" />,
-  settings: <><path d="M10 3h4l.5 2.6 1.7 1 2.5-.9 2 3.5-2 1.7v2.2l2 1.7-2 3.5-2.5-.9-1.7 1-.5 2.6h-4l-.5-2.6-1.7-1-2.5.9-2-3.5 2-1.7V11l-2-1.7 2-3.5 2.5.9 1.7-1Z" /><circle cx="12" cy="12" r="3" /></>,
 };
 
 function Icon({ name }: { name: keyof typeof icons }) {
@@ -50,7 +45,7 @@ function Icon({ name }: { name: keyof typeof icons }) {
 }
 
 export function AirNavigator(props: AirNavigatorProps) {
-  const { view, token, sequence, inactive, onSelect, onDismiss, onSettings } = props;
+  const { view, token, sequence, inactive, onSelect, onDismiss } = props;
   const latest = useRef(props);
   latest.current = props;
   const dialog = useRef<HTMLElement>(null);
@@ -368,16 +363,6 @@ export function AirNavigator(props: AirNavigatorProps) {
       else if (!pending.current) onDismiss();
       return;
     }
-    if (key === 'Tab') {
-      const controls = Array.from(dialog.current?.querySelectorAll<HTMLElement>('[data-air-tab]:not([disabled])') ?? []);
-      const first = controls[0];
-      const last = controls.at(-1);
-      if (!controls.includes(document.activeElement as HTMLElement) || document.activeElement === (event.shiftKey ? first : last)) {
-        consume();
-        (event.shiftKey ? last : first)?.focus();
-      }
-      return;
-    }
     if (event.metaKey || event.ctrlKey || event.altKey || gesture.current || pending.current) return;
     const source = event.target as HTMLElement;
     const editor = input.current;
@@ -405,6 +390,7 @@ export function AirNavigator(props: AirNavigatorProps) {
   const isFiles = view === 'switcher';
   const loading = isFiles ? !catalog : !!token && history?.token !== token;
   const loadError = isFiles ? catalogError : historyError;
+  const totalCount = isFiles ? catalog?.entries.length : history?.token === token ? history.entries.length : 0;
   const searchLabel = isFiles ? 'Search whiteboards' : 'Search versions';
   const activeIndex = rows.length ? boundIndex(selectedAirIndex(painted), rows.length) : -1;
   const visible = visibleAirRows(painted.position, rows.length, arc.slots);
@@ -413,38 +399,34 @@ export function AirNavigator(props: AirNavigatorProps) {
     '--air-left': `${arc.left}px`, '--air-top': `${arc.top}px`, '--air-tools-top': `${arc.toolsTop}px`,
     '--air-height': `${arc.trackHeight}px`, '--air-footer-bottom': `${arc.footerBottom}px`,
     '--air-row-width': `${arc.rowWidth}px`, '--air-row-height': `${arc.rowHeight}px`,
+    '--air-center-x': `${arc.center.x}px`, '--air-center-y': `${arc.top + arc.center.y}px`,
+    '--air-confirm-from': `${arc.confirmFrom}px`, '--air-digits': Math.max(2, String(totalCount ?? 0).length),
   } as CSSProperties;
 
-  return <section ref={dialog} role="dialog" aria-modal={!inactive} aria-label={isFiles ? 'Whiteboards' : 'Version History'}
+  return <section ref={dialog} role="dialog" aria-label={isFiles ? 'Whiteboards' : 'Version History'}
     className={`air-navigator${dragging ? ' air-navigator--dragging' : ''}`} style={variables} inert={inactive}
     data-workspace-controls data-air-moving={painted.phase !== 'idle'} onKeyDown={handleKey}>
-    <div className="air-navigator-backdrop" aria-hidden="true" onClick={() => {
-      if (!gesture.current && !pending.current) onDismiss();
-    }} />
+    <div className="air-navigator-backdrop" aria-hidden="true" />
+    {activeIndex >= 0 && <div className="air-navigator-confirm-area" aria-hidden="true"
+      onClick={() => activate(selectedAirIndex(motion.current))} />}
     <header className="air-navigator-tools">
       <div className="air-navigator-modes" role="group" aria-label="Navigation">
-        <button type="button" className="air-navigator-mode" aria-pressed={isFiles} data-air-tab
+        <button type="button" className="air-navigator-mode" aria-pressed={isFiles}
           onClick={() => { onSelect('switcher'); input.current?.focus(); }}><Icon name="switcher" />Whiteboards</button>
-        <button type="button" className="air-navigator-mode" aria-pressed={!isFiles} data-air-tab
+        <button type="button" className="air-navigator-mode" aria-pressed={!isFiles}
           onClick={() => { onSelect('history'); input.current?.focus(); }}><Icon name="history" />Version History</button>
       </div>
       <label className="air-navigator-search"><Icon name="search" />
         <input ref={input} type="search" role="combobox" aria-label={searchLabel} aria-expanded="true"
           aria-controls={listId} aria-activedescendant={activeId} autoComplete="off" autoCapitalize="off" spellCheck={false}
-          data-air-tab placeholder={searchLabel} value={composition ?? query}
+          placeholder={searchLabel} value={composition ?? query}
           onCompositionStart={() => setComposition(query)}
           onCompositionEnd={event => { setComposition(undefined); updateQuery(event.currentTarget.value); }}
           onChange={event => composition !== undefined || (event.nativeEvent as InputEvent).isComposing
             ? setComposition(event.target.value) : updateQuery(event.target.value)} />
       </label>
     </header>
-    <div className="air-navigator-actions">
-      {onSettings && <button type="button" aria-label="Settings" aria-haspopup="dialog" data-air-tab
-        aria-keyshortcuts={formatWorkspaceShortcut(settingsShortcut, isMac, true)} onClick={onSettings}><Icon name="settings" /></button>}
-      <button type="button" aria-label="Close navigator" data-air-tab disabled={busy}
-        onClick={onDismiss}><Icon name="close" /></button>
-    </div>
-    {rows.length > 1 && <svg className="air-navigator-track" aria-hidden="true"><path d={arc.path} /></svg>}
+    <svg className="air-navigator-track" aria-hidden="true"><path d={arc.path} /></svg>
     <div id={listId} className="air-navigator-results" role="listbox" aria-label="Results" aria-busy={loading && !loadError}>
       {visible.map(({ index, offset, opacity }) => {
         const row = rows[index];
@@ -456,8 +438,8 @@ export function AirNavigator(props: AirNavigatorProps) {
           onPointerDown={event => hold(event, row, index)} onClick={event => { if (event.detail === 0) pick(index); }}
           style={{ '--air-x': `${x}px`, '--air-y': `${y}px`, '--air-emphasis': emphasis,
             opacity, pointerEvents: opacity > .3 ? undefined : 'none' } as CSSProperties}>
-          <span className="air-navigator-number" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
           <span className="air-navigator-dot" aria-hidden="true" />
+          <span className="air-navigator-number" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
           <span className="air-navigator-copy">
             <span className="air-navigator-name" dir="auto">{row.title}</span>
             {row.subtitle !== row.title && <span className="air-navigator-detail" dir="auto">{row.subtitle}</span>}
@@ -472,7 +454,7 @@ export function AirNavigator(props: AirNavigatorProps) {
     </p>}
     <footer className="air-navigator-footer">
       <span className="air-navigator-count">{rows.length ? `${activeIndex + 1} of ${rows.length}` : '0 results'}</span>
-      <button type="button" className="air-navigator-confirm" data-air-tab disabled={activeIndex < 0 || busy}
+      <button type="button" className="air-navigator-confirm" disabled={activeIndex < 0 || busy}
         onClick={() => activate(selectedAirIndex(motion.current))}>{isFiles ? 'Open' : 'Preview'}<span aria-hidden="true">↵</span></button>
       {(error || loadError) ? <p className="air-navigator-notice" role="alert">{error || loadError}</p>
         : (isFiles && !!catalog?.unavailableFolders.length) && <p className="air-navigator-notice" role="status"

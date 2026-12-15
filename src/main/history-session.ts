@@ -48,6 +48,8 @@ export class HistorySession {
     } else this.queue({ type: 'record', board, external });
   }
 
+  get frame() { return this.store?.currentFrame; }
+
   get canUndo() {
     if (this.error) return false;
     try { return this.store?.canUndo ?? false; }

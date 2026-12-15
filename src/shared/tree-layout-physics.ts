@@ -1,397 +1,287 @@
-import type { Rect } from './geometry';
+import type { Point, Rect } from './geometry';
 import type { LayoutNode } from './tree-layout';
 
-const REPULSION_RANGE = 150;
-const GRID_PADDING = 24;
-const CELL_SIZE = REPULSION_RANGE + 2 * GRID_PADDING;
-const EXACT_LIMIT = 96;
-const MAX_CELLS_PER_LABEL = 16;
-const MAX_NODES = 2048;
-const MAX_EDGES = 8192;
-const MAX_WORK = 2_000_000;
-const MAX_TICKS = 160;
-const MAX_SPEED = 12;
-const MAX_ROW_OFFSET = 8;
-const DAMPING = 0.78;
-const SETTLED_MOTION = 0.05;
-const SETTLED_TICKS = 8;
-const COORDINATE_PRECISION = 1_000_000;
+export const TREE_NODE_GAP = 63;
+const MAX_NODES = 1_024;
+const MAX_EDGES = 4_096;
+const MAX_PAIR_CHECKS = 24_000;
+const MAX_SOLVE_WORK = 2_000_000;
+const MAX_SOLVE_STEPS = 160;
+const DAMPING = 0.76;
+const SETTLED_DISTANCE = 0.12;
+const MAX_SPEED = 24;
 
-interface Row {
-  top: number;
-  height: number;
-  members: number[];
-  offset: number;
-  velocity: number;
-  force: number;
-  motion: number;
-}
+type Link<Key> = readonly [Key, Key];
 
-interface Body {
+interface Body<Key> {
+  key: Key;
   rect: Rect;
-  row: Row;
-  seedX: number;
-  baseY: number;
-  halfW: number;
-  halfH: number;
-  centering: number;
-  rowDistance: number;
+  x: number;
+  y: number;
+  restX: number;
+  restY: number;
+  previousX: number;
+  previousY: number;
+  vx: number;
+  vy: number;
+  fx: number;
+  fy: number;
 }
 
-interface Edge {
-  parent: number;
-  child: number;
-  stiffness: number;
+interface Spring<Key> {
+  parent: Body<Key>;
+  child: Body<Key>;
+  strength: number;
 }
 
-interface Neighbors {
-  xs: Float64Array;
-  ys: Float64Array;
-  pairs: number[];
-  work: number;
+interface PhysicsOptions {
+  gap: number;
+  blend: number;
+  live: boolean;
 }
 
-function internalEdges(nodes: readonly LayoutNode[]) {
-  const index = new Map(nodes.map((node, i) => [node, i]));
-  const outgoing = new Uint32Array(nodes.length);
-  const incoming = new Uint32Array(nodes.length);
-  const seenFrom = new Int32Array(nodes.length).fill(-1);
-  const edges: Edge[] = [];
-  let lookups = 0;
-  for (const [parent, node] of nodes.entries()) {
-    const children: number[] = [];
-    for (const neighbor of node.children) {
-      if (++lookups > MAX_EDGES * 2) return;
-      const child = index.get(neighbor);
-      if (child === undefined || seenFrom[child] === parent) continue;
-      if (child === parent || neighbor.rank <= node.rank || edges.length + children.length >= MAX_EDGES) return;
-      seenFrom[child] = parent;
-      children.push(child);
+function center(rect: Rect): Point {
+  return { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 };
+}
+
+function validRect(rect: Rect) {
+  return Number.isFinite(rect.x + rect.w) && Number.isFinite(rect.y + rect.h) && rect.w >= 0 && rect.h >= 0;
+}
+
+function boxRadius({ w, h }: Rect, x: number, y: number) {
+  return Math.min(x ? w / (2 * Math.abs(x)) : Infinity, y ? h / (2 * Math.abs(y)) : Infinity);
+}
+
+class RectangleSimulation<Key> {
+  readonly bodies: Body<Key>[];
+  readonly springs: Spring<Key>[];
+  private readonly byKey: Map<Key, Body<Key>>;
+  private readonly separation: number;
+  private readonly range: number;
+  private quietSteps = 0;
+  private steps = 0;
+  settled = false;
+  work = 0;
+
+  constructor(target: ReadonlyMap<Key, Rect>, start: ReadonlyMap<Key, Rect>, links: readonly Link<Key>[],
+    private readonly options: PhysicsOptions, previous?: RectangleSimulation<Key>) {
+    this.separation = options.gap * 0.22;
+    this.range = options.gap * 1.5;
+    this.bodies = [...target].map(([key, rect]) => {
+      const rest = center(rect);
+      const prior = start.get(key) ?? rect;
+      const old = previous?.byKey.get(key);
+      return {
+        key, rect, restX: rest.x, restY: rest.y, x: prior.x + rect.w / 2, y: prior.y + rect.h / 2,
+        previousX: 0, previousY: 0, vx: old?.vx ?? 0, vy: old?.vy ?? 0, fx: 0, fy: 0,
+      };
+    });
+    this.byKey = new Map(this.bodies.map(body => [body.key, body]));
+    const degrees = new Map<Key, number>();
+    for (const [parent, child] of links) {
+      degrees.set(parent, (degrees.get(parent) ?? 0) + 1);
+      degrees.set(child, (degrees.get(child) ?? 0) + 1);
     }
-    children.sort((a, b) => a - b);
-    outgoing[parent] = children.length;
-    for (const child of children) {
-      incoming[child]++;
-      edges.push({ parent, child, stiffness: 0 });
-    }
+    this.springs = links.map(([parent, child]) => ({
+      parent: this.byKey.get(parent)!, child: this.byKey.get(child)!,
+      strength: (options.live ? 0.11 : 0.048) / Math.sqrt(Math.max(degrees.get(parent)!, degrees.get(child)!)),
+    }));
   }
-  for (const edge of edges) {
-    edge.stiffness = 0.022 / Math.sqrt(Math.max(1, outgoing[edge.parent], incoming[edge.child]));
-  }
-  return { edges, outgoing, lookups };
-}
 
-function repel(
-  a: number, b: number, bodies: readonly Body[], xs: Float64Array, ys: Float64Array, forces: Float64Array,
-) {
-  const first = bodies[a];
-  const second = bodies[b];
-  const dx = xs[b] - xs[a];
-  const gapX = Math.max(0, Math.abs(dx) - first.halfW - second.halfW);
-  if (gapX >= REPULSION_RANGE) return;
-  const dy = ys[b] - ys[a];
-  const gapY = Math.max(0, Math.abs(dy) - first.halfH - second.halfH);
-  const squared = gapX * gapX + gapY * gapY;
-  if (squared >= REPULSION_RANGE ** 2) return;
-  if (squared === 0) {
-    const push = second.seedX < first.seedX ? -12 : 12;
-    forces[a] -= push;
-    forces[b] += push;
-    return;
-  }
-  const distance = Math.sqrt(squared);
-  const strength = 12 * (1 - distance / REPULSION_RANGE) ** 2 / distance;
-  const pushX = Math.sign(dx) * gapX * strength;
-  const pushY = Math.sign(dy) * gapY * strength;
-  forces[a] -= pushX;
-  forces[b] += pushX;
-  first.row.force -= pushY;
-  second.row.force += pushY;
-}
-
-function radiusAlong(body: Body, absX: number, absY: number) {
-  return Math.min(absX === 0 ? Infinity : body.halfW / absX, absY === 0 ? Infinity : body.halfH / absY);
-}
-
-function pullEdges(
-  edges: readonly Edge[], bodies: readonly Body[], xs: Float64Array, ys: Float64Array, forces: Float64Array,
-) {
-  for (const { parent, child, stiffness } of edges) {
-    const dx = xs[child] - xs[parent];
-    const dy = ys[child] - ys[parent];
-    const length = Math.sqrt(dx * dx + dy * dy);
-    if (length === 0) continue;
-    const unitX = dx / length;
-    const unitY = dy / length;
-    const absX = Math.abs(unitX);
-    const absY = Math.abs(unitY);
-    const parentBody = bodies[parent];
-    const childBody = bodies[child];
-    const preferred = Math.max(Math.abs(dy), 72 + radiusAlong(parentBody, absX, absY) + radiusAlong(childBody, absX, absY));
-    const tension = (length - preferred) * stiffness;
-    const pullX = tension * unitX;
-    const pullY = tension * unitY;
-    forces[parent] += pullX;
-    forces[child] -= pullX;
-    parentBody.row.force += pullY;
-    childBody.row.force -= pullY;
-  }
-}
-
-/** Extra padding keeps the pair list valid until a label has moved beyond it. */
-function gridNeighbors(bodies: readonly Body[], xs: Float64Array, ys: Float64Array, budget: number): Neighbors | undefined {
-  const grid = new Map<number, Map<number, number[]>>();
-  const cells: { left: number; right: number; top: number; bottom: number }[] = [];
-  const large: number[] = [];
-  const pairs: number[] = [];
-  let work = 0;
-  for (const [i, { halfW, halfH }] of bodies.entries()) {
-    const xExtent = halfW + CELL_SIZE / 2;
-    const yExtent = halfH + CELL_SIZE / 2;
-    const left = Math.floor((xs[i] - xExtent) / CELL_SIZE);
-    const right = Math.floor((xs[i] + xExtent) / CELL_SIZE);
-    const top = Math.floor((ys[i] - yExtent) / CELL_SIZE);
-    const bottom = Math.floor((ys[i] + yExtent) / CELL_SIZE);
-    if (![left, right, top, bottom].every(Number.isSafeInteger)) return;
-    cells.push({ left, right, top, bottom });
-    const count = (right - left + 1) * (bottom - top + 1);
-    if (count > MAX_CELLS_PER_LABEL) {
-      large.push(i);
-      continue;
-    }
-    work += count;
-    if (work > budget) return;
-    for (let y = top; y <= bottom; y++) {
-      let row = grid.get(y);
-      if (!row) grid.set(y, row = new Map());
-      for (let x = left; x <= right; x++) {
-        const members = row.get(x);
-        if (members) members.push(i);
-        else row.set(x, [i]);
+  pin(pins: ReadonlyMap<Key, Point>) {
+    for (const [key, point] of pins) {
+      const body = this.byKey.get(key);
+      if (body) {
+        body.x = point.x + body.rect.w / 2;
+        body.y = point.y + body.rect.h / 2;
+        body.vx = body.vy = 0;
       }
     }
   }
 
-  const seenFrom = new Int32Array(bodies.length).fill(-1);
-  const nearby: number[] = [];
-  const appendPair = (a: number, b: number) => {
-    if (Math.abs(xs[a] - xs[b]) < bodies[a].halfW + bodies[b].halfW + CELL_SIZE
-      && Math.abs(ys[a] - ys[b]) < bodies[a].halfH + bodies[b].halfH + CELL_SIZE) pairs.push(a, b);
-  };
-  let nextLarge = 0;
-  for (const [a, { left, right, top, bottom }] of cells.entries()) {
-    if (large[nextLarge] === a) {
-      nextLarge++;
-      work += bodies.length - a - 1;
-      if (work > budget) return;
-      for (let b = a + 1; b < bodies.length; b++) appendPair(a, b);
-      continue;
+  positions(): Map<Key, Rect> {
+    return new Map(this.bodies.map(({ key, rect, x, y }) =>
+      [key, { ...rect, x: x - rect.w / 2, y: y - rect.h / 2 }]));
+  }
+
+  /** Sweep along the wider dimension and bound the cost of densely overlapping input. */
+  private visitNearby(range: number, visit: (a: Body<Key>, b: Body<Key>) => void): boolean {
+    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+    for (const { x, y } of this.bodies) {
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
     }
-    nearby.length = 0;
-    for (let y = top; y <= bottom; y++) {
-      const row = grid.get(y)!;
-      for (let x = left; x <= right; x++) {
-        const members = row.get(x)!;
-        work += members.length;
-        if (work > budget) return;
-        for (const b of members) {
-          if (b <= a || seenFrom[b] === a) continue;
-          seenFrom[b] = a;
-          nearby.push(b);
-        }
+    const horizontal = right - left >= bottom - top;
+    const intervals = this.bodies.map(body => {
+      const mid = horizontal ? body.x : body.y;
+      const radius = (horizontal ? body.rect.w : body.rect.h) / 2;
+      return { body, min: mid - radius, max: mid + radius };
+    }).sort((a, b) => a.min - b.min);
+    let checks = intervals.length;
+    for (let i = 0; i < intervals.length; i++) {
+      const a = intervals[i];
+      for (let j = i + 1; j < intervals.length && intervals[j].min < a.max + range; j++) {
+        if (++checks > MAX_PAIR_CHECKS) return false;
+        const b = intervals[j].body;
+        if (horizontal ? Math.abs(a.body.y - b.y) < (a.body.rect.h + b.rect.h) / 2 + range
+          : Math.abs(a.body.x - b.x) < (a.body.rect.w + b.rect.w) / 2 + range) visit(a.body, b);
       }
     }
-    work += large.length - nextLarge + nearby.length;
-    if (work > budget) return;
-    for (let i = nextLarge; i < large.length; i++) nearby.push(large[i]);
-    nearby.sort((a, b) => a - b);
-    for (const b of nearby) appendPair(a, b);
+    this.work += checks;
+    return true;
   }
-  return { xs: xs.slice(), ys: ys.slice(), pairs, work };
-}
 
-function needsGridUpdate(neighbors: Neighbors, xs: Float64Array, ys: Float64Array) {
-  for (let i = 0; i < xs.length; i++) {
-    if (Math.abs(xs[i] - neighbors.xs[i]) > GRID_PADDING || Math.abs(ys[i] - neighbors.ys[i]) > GRID_PADDING) return true;
-  }
-  return false;
-}
-
-function moveRows(rows: readonly Row[]) {
-  let minimumOffset = 0;
-  let largestMotion = 0;
-  for (const [i, row] of rows.entries()) {
-    const lower = Math.max(-MAX_ROW_OFFSET, minimumOffset);
-    const velocity = DAMPING * (row.velocity + row.force / row.members.length - 0.2 * row.offset);
-    const next = i === 0 ? 0 : Math.max(lower, Math.min(MAX_ROW_OFFSET,
-      row.offset + Math.max(-MAX_SPEED, Math.min(MAX_SPEED, velocity))));
-    row.motion = next - row.offset;
-    largestMotion = Math.max(largestMotion, Math.abs(row.motion));
-    row.velocity = i === 0 || (next === lower && velocity < 0) || (next === MAX_ROW_OFFSET && velocity > 0)
-      ? 0 : row.motion;
-    row.offset = next;
-    const following = rows[i + 1];
-    if (following) {
-      // Respect the preceding label height and at least 80% of the normal gap.
-      minimumOffset = next - 0.2 * (following.top - row.top - row.height);
-    }
-  }
-  return largestMotion;
-}
-
-/** Ordered least-squares projection with the same separation as the ranked seed. */
-function moveBodies(
-  rows: readonly Row[], bodies: readonly Body[], xs: Float64Array, velocities: Float64Array, forces: Float64Array,
-  means: Float64Array, sizes: Uint32Array,
-) {
-  let largestMotion = 0;
-  for (const row of rows) {
-    const speedLimit = Math.sqrt(Math.max(0, MAX_SPEED ** 2 - row.motion ** 2));
-    let blocks = 0;
-    for (const i of row.members) {
-      velocities[i] = Math.max(-speedLimit, Math.min(speedLimit, DAMPING * (velocities[i] + forces[i])));
-      let mean = xs[i] + velocities[i] - bodies[i].rowDistance;
-      let size = 1;
-      while (blocks > 0 && means[blocks - 1] > mean) {
-        blocks--;
-        mean = (means[blocks] * sizes[blocks] + mean * size) / (sizes[blocks] + size);
-        size += sizes[blocks];
+  private applySprings() {
+    const { live, gap, blend } = this.options;
+    for (const { parent, child, strength } of this.springs) {
+      const dx = child.x - parent.x;
+      const dy = child.y - parent.y;
+      let fx: number;
+      let fy: number;
+      if (live) {
+        // Use rest vectors from the shared settled layout so every pane and
+        // preview ends at the same pose, regardless of its path through it.
+        fx = strength * (dx - (child.restX - parent.restX));
+        fy = strength * (dy - (child.restY - parent.restY));
+      } else {
+        const length = Math.hypot(dx, dy);
+        const x = length ? dx / length : 0;
+        const y = length ? dy / length : 1;
+        const preferred = gap * (0.92 + 0.24 * blend) + boxRadius(parent.rect, x, y) + boxRadius(child.rect, x, y);
+        const tension = strength * (length - preferred);
+        const downwardRoom = (parent.rect.h + child.rect.h) / 2 + gap * 0.55;
+        fx = tension * x;
+        fy = tension * y - 0.13 * Math.max(0, downwardRoom - dy);
       }
-      means[blocks] = mean;
-      sizes[blocks++] = size;
-    }
-    let member = 0;
-    for (let block = 0; block < blocks; block++) {
-      for (let count = sizes[block]; count > 0; count--) {
-        const i = row.members[member++];
-        const target = means[block] + bodies[i].rowDistance;
-        const movement = target - xs[i];
-        if ((velocities[i] > 0 && movement < velocities[i] - 1e-9)
-          || (velocities[i] < 0 && movement > velocities[i] + 1e-9)) velocities[i] = 0;
-        largestMotion = Math.max(largestMotion, Math.abs(movement));
-        xs[i] = target;
-      }
-    }
-  }
-  return largestMotion;
-}
-
-/** Relax one already ranked component. Publication restores the seed's exact row tops. */
-export function relaxTree(component: readonly LayoutNode[], seed: ReadonlyMap<LayoutNode, Rect>, gap: number): Map<LayoutNode, Rect> {
-  const fallback = () => new Map(seed);
-  if (component.length < 2 || component.length > MAX_NODES || !Number.isFinite(gap) || gap < 0
-    || component.every((node) => node.parents.length <= 1 && node.children.length <= 1)) return fallback();
-
-  const nodes = [...component].sort((a, b) => a.index - b.index);
-  const graph = internalEdges(nodes);
-  if (!graph?.edges.length) return fallback();
-  const { edges, outgoing, lookups } = graph;
-  const rankRows = new Map<number, Row>();
-  const bodies: Body[] = [];
-  let left = Infinity;
-  let right = -Infinity;
-  for (const [i, node] of nodes.entries()) {
-    const rect = seed.get(node);
-    if (!rect || ![rect.x, rect.y, rect.w, rect.h].every(Number.isFinite) || rect.w < 0 || rect.h < 0) return fallback();
-    let row = rankRows.get(node.rank);
-    if (!row) {
-      row = { top: rect.y, height: 0, members: [], offset: 0, velocity: 0, force: 0, motion: 0 };
-      rankRows.set(node.rank, row);
-    }
-    if (row.top !== rect.y) return fallback();
-    row.height = Math.max(row.height, rect.h);
-    row.members.push(i);
-    left = Math.min(left, rect.x);
-    right = Math.max(right, rect.x + rect.w);
-    const halfW = rect.w / 2;
-    const halfH = rect.h / 2;
-    bodies.push({ rect, row, halfW, halfH, seedX: rect.x + halfW, baseY: rect.y + halfH,
-      centering: 0.0015 * (1 + 0.15 * Math.min(outgoing[i], 5)), rowDistance: 0 });
-  }
-  const origin = left / 2 + right / 2;
-  if (!Number.isFinite(origin)) return fallback();
-  const rows = [...rankRows].sort(([a], [b]) => a - b).map(([, row]) => row);
-  let previousBottom = -Infinity;
-  for (const { members, height, top } of rows) {
-    if (top < previousBottom) return fallback();
-    previousBottom = top + height;
-    members.sort((a, b) => bodies[a].rect.x - bodies[b].rect.x || a - b);
-    let distance = 0;
-    for (const i of members) {
-      const body = bodies[i];
-      body.seedX -= origin;
-      body.baseY -= rows[0].top;
-      body.rowDistance = distance + body.halfW;
-      distance += body.rect.w + gap;
+      parent.fx += fx;
+      parent.fy += fy;
+      child.fx -= fx;
+      child.fy -= fy;
     }
   }
 
-  const xs = Float64Array.from(bodies, (body) => body.seedX);
-  const ys = new Float64Array(bodies.length);
-  const forces = new Float64Array(bodies.length);
-  const velocities = new Float64Array(bodies.length);
-  const means = new Float64Array(bodies.length);
-  const sizes = new Uint32Array(bodies.length);
-  const exact = bodies.length <= EXACT_LIMIT;
-  let neighbors: Neighbors | undefined;
-  let work = lookups;
-  let stable = 0;
-  let midpoint = 0;
+  private repel(a: Body<Key>, b: Body<Key>) {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const gx = Math.max(0, Math.abs(dx) - (a.rect.w + b.rect.w) / 2);
+    const gy = Math.max(0, Math.abs(dy) - (a.rect.h + b.rect.h) / 2);
+    const distance = Math.hypot(gx, gy);
+    if (distance === 0 || distance >= this.range) return;
+    const force = 6 * (1 - distance / this.range) ** 2 / distance;
+    const fx = Math.sign(dx) * gx * force;
+    const fy = Math.sign(dy) * gy * force;
+    a.fx -= fx;
+    a.fy -= fy;
+    b.fx += fx;
+    b.fy += fy;
+  }
 
-  for (let tick = 0; tick < MAX_TICKS; tick++) {
-    work += bodies.length + edges.length;
-    if (work > MAX_WORK) return fallback();
-    for (const row of rows) row.force = 0;
-    for (let i = 0; i < bodies.length; i++) {
-      ys[i] = bodies[i].baseY + bodies[i].row.offset;
-      forces[i] = -bodies[i].centering * (xs[i] - midpoint);
-    }
-    if (exact) {
-      work += bodies.length * (bodies.length - 1) / 2;
-      if (work > MAX_WORK) return fallback();
-      for (let a = 0; a < bodies.length; a++) {
-        for (let b = a + 1; b < bodies.length; b++) repel(a, b, bodies, xs, ys, forces);
-      }
+  private separate(a: Body<Key>, b: Body<Key>, pins?: ReadonlyMap<Key, Point>) {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const xGap = (a.rect.w + b.rect.w) / 2 + this.separation - Math.abs(dx);
+    const yGap = (a.rect.h + b.rect.h) / 2 + this.separation - Math.abs(dy);
+    if (xGap <= 0 || yGap <= 0) return;
+    const first = pins?.has(a.key) ? 0 : 1;
+    const second = pins?.has(b.key) ? 0 : 1;
+    if (first + second === 0) return;
+    const horizontal = xGap <= yGap;
+    const direction = horizontal ? dx || b.restX - a.restX : dy || b.restY - a.restY;
+    const distance = Math.min(MAX_SPEED, horizontal ? xGap : yGap);
+    const delta = (direction < 0 ? -distance : distance) / (first + second);
+    if (horizontal) {
+      a.x -= first * delta;
+      b.x += second * delta;
     } else {
-      if (!neighbors || needsGridUpdate(neighbors, xs, ys)) {
-        neighbors = gridNeighbors(bodies, xs, ys, MAX_WORK - work);
-        if (!neighbors) return fallback();
-        work += neighbors.work;
-      }
-      const { pairs } = neighbors;
-      work += pairs.length / 2;
-      if (work > MAX_WORK) return fallback();
-      for (let i = 0; i < pairs.length; i += 2) repel(pairs[i], pairs[i + 1], bodies, xs, ys, forces);
+      a.y -= first * delta;
+      b.y += second * delta;
     }
-    pullEdges(edges, bodies, xs, ys, forces);
-    const yMotion = moveRows(rows);
-    const xMotion = moveBodies(rows, bodies, xs, velocities, forces, means, sizes);
-    left = Infinity;
-    right = -Infinity;
-    for (let i = 0; i < bodies.length; i++) {
-      left = Math.min(left, xs[i] - bodies[i].halfW);
-      right = Math.max(right, xs[i] + bodies[i].halfW);
-    }
-    midpoint = left / 2 + right / 2;
-    if (!Number.isFinite(midpoint) || !Number.isFinite(yMotion)) return fallback();
-    stable = Math.sqrt(xMotion * xMotion + yMotion * yMotion) < SETTLED_MOTION ? stable + 1 : 0;
-    if (stable >= SETTLED_TICKS) break;
   }
 
-  const positions = new Map<LayoutNode, Rect>();
-  for (const { members } of rows) {
-    let previousRight = -Infinity;
-    for (const i of members) {
-      const { rect, halfW } = bodies[i];
-      const rounded = Math.round((origin + (xs[i] - midpoint) - halfW) * COORDINATE_PRECISION) / COORDINATE_PRECISION;
-      // A round-off at a tight gap must never move a label into that gap.
-      const minimum = previousRight + gap;
-      const x = rounded >= minimum && rounded - previousRight >= gap ? rounded
-        : Math.ceil(minimum * COORDINATE_PRECISION + 1) / COORDINATE_PRECISION;
-      if (!Number.isFinite(x) || !Number.isFinite(x + rect.w) || x < minimum || x - previousRight < gap) return fallback();
-      positions.set(nodes[i], { ...rect, x });
-      previousRight = x + rect.w;
+  step(pins?: ReadonlyMap<Key, Point>) {
+    if (pins) this.pin(pins);
+    const { live, blend } = this.options;
+    this.steps++;
+    this.work += this.bodies.length + this.springs.length;
+    for (const body of this.bodies) {
+      body.previousX = body.x;
+      body.previousY = body.y;
+      body.fx = (body.restX - body.x) * (live ? 0.115 : 0.01 + 0.025 * blend);
+      body.fy = (body.restY - body.y) * (live ? 0.115 : 0.017);
     }
+    this.applySprings();
+    if (!live && !this.visitNearby(this.range, (a, b) => this.repel(a, b))) return false;
+    for (const body of this.bodies) {
+      if (pins?.has(body.key)) continue;
+      body.vx = DAMPING * (body.vx + body.fx);
+      body.vy = DAMPING * (body.vy + body.fy);
+      const speed = Math.hypot(body.vx, body.vy);
+      if (speed > MAX_SPEED) {
+        body.vx *= MAX_SPEED / speed;
+        body.vy *= MAX_SPEED / speed;
+      }
+      body.x += body.vx;
+      body.y += body.vy;
+    }
+    if (!this.visitNearby(this.separation, (a, b) => this.separate(a, b, pins))) return false;
+    let motion = 0;
+    let error = 0;
+    const returning = live && !pins?.size;
+    for (const { x, y, previousX, previousY, restX, restY } of this.bodies) {
+      motion = Math.max(motion, Math.hypot(x - previousX, y - previousY));
+      if (returning) error = Math.max(error, Math.hypot(x - restX, y - restY));
+    }
+    const quiet = motion < SETTLED_DISTANCE && error < SETTLED_DISTANCE;
+    this.quietSteps = quiet ? this.quietSteps + 1 : 0;
+    this.settled = this.quietSteps >= 4 || (live && this.steps >= 120);
+    return true;
   }
-  return positions;
+
+  hasOverlaps() {
+    let overlap = false;
+    const checked = this.visitNearby(0, (a, b) => {
+      overlap ||= Math.abs(a.x - b.x) < (a.rect.w + b.rect.w) / 2
+        && Math.abs(a.y - b.y) < (a.rect.h + b.rect.h) / 2;
+    });
+    return !checked || overlap;
+  }
+}
+
+function createSimulation<Key>(target: ReadonlyMap<Key, Rect>, start: ReadonlyMap<Key, Rect>, links: readonly Link<Key>[],
+  options: PhysicsOptions, previous?: RectangleSimulation<Key>) {
+  if (target.size < 2 || target.size > MAX_NODES || links.length > MAX_EDGES || !Number.isFinite(options.gap)
+    || options.gap < 0 || [...target.values(), ...start.values()].some(rect => !validRect(rect))) return;
+  return new RectangleSimulation(target, start, links, options, previous);
+}
+
+export function animateTree<Key>(target: ReadonlyMap<Key, Rect>, start: ReadonlyMap<Key, Rect>, links: readonly Link<Key>[],
+  gap: number, previous?: RectangleSimulation<Key>) {
+  return createSimulation(target, start, links, { gap, blend: 0, live: true }, previous);
+}
+
+/** Compute a stable pose from a deterministic seed without constraining nodes to ranks. */
+export function relaxTree(component: readonly LayoutNode[], seed: ReadonlyMap<LayoutNode, Rect>, gap: number, blend = 1) {
+  const fallback = () => new Map(seed);
+  if (component.length < 2 || component.length > MAX_NODES) return fallback();
+  const nodes = [...component].sort((a, b) => a.index - b.index);
+  const targets = new Map<LayoutNode, Rect>();
+  const links: Link<LayoutNode>[] = [];
+  const included = new Set(nodes);
+  for (const node of nodes) {
+    const rect = seed.get(node);
+    if (!rect) return fallback();
+    targets.set(node, rect);
+    const children = [...new Set(node.children.filter(child => included.has(child)))];
+    if (links.length + children.length > MAX_EDGES) return fallback();
+    children.sort((a, b) => a.index - b.index);
+    for (const child of children) links.push([node, child]);
+  }
+  const simulation = createSimulation(targets, targets, links, { gap, blend, live: false });
+  if (!simulation) return fallback();
+  for (let i = 0; i < MAX_SOLVE_STEPS && !simulation.settled; i++) {
+    if (!simulation.step() || simulation.work > MAX_SOLVE_WORK) return fallback();
+  }
+  return simulation.hasOverlaps() ? fallback() : simulation.positions();
 }

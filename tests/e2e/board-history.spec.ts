@@ -28,7 +28,9 @@ test('searches named history, previews without saving, restores as an undoable e
   const before = await readFile(firstPath, 'utf8');
   const pane = await viewHistory(desk);
   await pane.getByRole('combobox', { name: 'Search versions' }).fill('one');
-  await pane.getByRole('option', { name: /One idea/ }).click();
+  await expect(pane.getByRole('option', { name: /One idea/ })).toHaveAttribute('aria-selected','true');
+  await page.mouse.click(await page.evaluate(()=>innerWidth-50),250);
+  await expect(page.locator('.wb-workspace-filename')).toHaveText('session.whiteboard · One idea');
   const preview = page.getByRole('region', { name: 'Version preview' });
   await expect(preview.locator('[data-version-box]')).toHaveText('First');
   await expect(preview.getByText('Second')).toHaveCount(0);
@@ -90,7 +92,7 @@ test('Air switches between whiteboards and versions and Settings covers it witho
   await nativeKey(desk, 'K');
   await expect(library).toBeVisible();
   await search.fill('Interview');
-  await library.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings' }).click();
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
   await expect(settings).toBeVisible();
   const bounds = (await settings.boundingBox())!;

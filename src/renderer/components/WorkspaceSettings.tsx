@@ -18,6 +18,7 @@ const fixedShortcuts = [
   ['Open', 'CommandOrControl+O'],
   ['Save', 'CommandOrControl+S'],
   ['Save As', 'CommandOrControl+Shift+S'],
+  ['Close Pane', 'CommandOrControl+W'],
   ['Undo', 'CommandOrControl+Z'],
   ['Redo', 'CommandOrControl+Shift+Z'],
   ['Pan', 'Space + drag'],
@@ -231,7 +232,7 @@ export function WorkspaceSettings({ onDismiss, connection, layoutMode }: Workspa
             <h2 id={shortcutsTitle}>Shortcuts</h2>
             <dl className="wb-settings-shortcuts">
               {shortcutActions.map((action) => {
-                const name = action === 'chat' ? 'Chat Sidebar' : shortcutNames[action];
+                const name = shortcutNames[action];
                 const value = shortcuts?.[action];
                 const active = recording?.action === action;
                 const key = value ? formatWorkspaceShortcut(value, isMac) : '';
@@ -324,7 +325,7 @@ export function WorkspaceSettings({ onDismiss, connection, layoutMode }: Workspa
                   <button type="button" disabled={!available || checking || sending}
                     onClick={() => void check('chooseBinary')}>Choose Codex…</button>
                 </div>
-                {sending && <p className="wb-settings-waiting">Wait for the current reply or stop it in the sidebar.</p>}
+                {sending && <p className="wb-settings-waiting">Wait for the current reply or stop it in Chat.</p>}
               </div>
             </section>
           </div>

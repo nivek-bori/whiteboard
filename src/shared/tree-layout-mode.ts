@@ -8,7 +8,7 @@ export const defaultTreeLayoutMode = 'crossings' as const;
 export const treeLayoutSpacingBounds = { min: 0.5, max: 1.5, default: 1 } as const;
 
 export function treeLayoutEngine(mode: TreeLayoutMode): TreeLayoutEngine {
-  return typeof mode === 'object' && mode.engine === 'physics' ? 'physics' : 'ranked';
+  return typeof mode === 'object' && mode.engine === 'ranked' ? 'ranked' : 'physics';
 }
 
 export function treeLayoutBlend(mode: TreeLayoutMode): number {

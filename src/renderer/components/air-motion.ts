@@ -94,32 +94,34 @@ export function airEmphasis(position: number, velocity: number, index: number) {
 
 export function airArc(width: number, height: number) {
   const compact = height < 610;
-  const toolsTop = compact ? 30 : clamp(height * .065, 38, 68);
+  const toolsTop = compact ? 36 : clamp(height * .065, 38, 68);
   const footerBottom = compact ? 10 : clamp(height * .045, 17, 42);
   const top = toolsTop + (compact ? 78 : 106);
   const trackHeight = Math.max(1, height - top - footerBottom - (compact ? 39 : 50));
-  const slots = clamp(Math.floor(trackHeight / 30), 3, 7);
+  const slots = clamp(Math.floor(trackHeight / 29), 3, 7);
   const pitch = Math.min(105, trackHeight / (slots + .35));
   const half = (slots - 1) / 2;
   const span = pitch * (slots - 1);
-  const margin = width < 440 ? 37 : 52;
-  const angle = Math.min(Math.PI / 5.2, 2 * Math.atan(Math.max(.03, (width * .24 - margin) * 2 / span)));
-  const radius = span / (2 * Math.sin(angle));
+  const angle = Math.PI / 5.2;
   const edge = half + .5;
-  const inset = radius * (1 - Math.cos(edge * angle / half));
-  const center = Math.max(margin + inset, Math.min(width * .19, 330));
+  const edgeCosine = Math.cos(edge * angle / half);
+  // An ellipse keeps the row pitch independent of the curve's horizontal reach.
+  const radiusY = span / (2 * Math.sin(angle));
+  const radiusX = Math.min(width * .19, 330) / (1 - edgeCosine);
   function point(offset: number) {
     const theta = offset * angle / half;
-    return { x: center + radius * (Math.cos(theta) - 1), y: trackHeight / 2 + radius * Math.sin(theta) };
+    return { x: radiusX * (Math.cos(theta) - edgeCosine), y: trackHeight / 2 + radiusY * Math.sin(theta) };
   }
   const start = point(-edge);
   const end = point(edge);
+  const center = point(0);
+  const left = clamp(width * .05, 16, 52);
+  const rowWidth = Math.min(640, width * .43);
   return {
-    slots, half, point, toolsTop, footerBottom, top, trackHeight,
-    left: start.x,
-    rowWidth: Math.max(1, Math.min(640, width - center - 14)),
+    slots, half, point, start, end, center, toolsTop, footerBottom, top, trackHeight, left, rowWidth,
+    confirmFrom: Math.max(left, center.x) + rowWidth + clamp(width * .027, 12, 32),
     rowHeight: pitch * .88,
-    path: `M ${start.x} ${start.y} A ${radius} ${radius} 0 0 1 ${end.x} ${end.y}`,
+    path: `M ${start.x} ${start.y} A ${radiusX} ${radiusY} 0 0 1 ${end.x} ${end.y}`,
   };
 }
 

@@ -176,7 +176,7 @@ export class BoardHistory {
   }
 
   list(): BoardVersion[] {
-    return this.db.prepare('SELECT id,name,kind,time FROM marker WHERE track=? ORDER BY time DESC,id DESC')
+    return this.db.prepare('SELECT id,frame,name,kind,time FROM marker WHERE track=? ORDER BY time DESC,id DESC')
       .all(this.track.id) as unknown as BoardVersion[];
   }
 
@@ -185,6 +185,8 @@ export class BoardHistory {
     if (!row) throw new Error('This version is unavailable on the current board.');
     return this.reconstruct(Number(row.frame));
   }
+
+  get currentFrame() { return this.track.cursor; }
 
   get canUndo() {
     return this.db.prepare('SELECT parent FROM frame WHERE id=?').get(this.track.cursor)?.parent != null;

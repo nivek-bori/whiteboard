@@ -36,15 +36,17 @@ describe('tree layout preference', () => {
   });
 
   it('round-trips the engine and preserves the other settings on independent updates', () => {
-    expect(treeLayoutEngine(readLayoutMode(profile))).toBe('ranked');
+    expect(treeLayoutEngine(readLayoutMode(profile))).toBe('physics');
     saveLayoutMode(profile, { blend: 0.25, spacing: 1.4 });
     expect(saveLayoutMode(profile, { engine: 'physics' })).toEqual({ blend: 0.25, spacing: 1.4, engine: 'physics' });
     expect(treeLayoutEngine(readLayoutMode(profile))).toBe('physics');
     expect(saveLayoutMode(profile, 'compact')).toEqual({ blend: 0, spacing: 1.4, engine: 'physics' });
     expect(saveLayoutMode(profile, { spacing: 1 })).toEqual({ blend: 0, spacing: 1, engine: 'physics' });
     expect(readLayoutMode(profile)).toEqual({ blend: 0, spacing: 1, engine: 'physics' });
-    expect(saveLayoutMode(profile, { engine: 'ranked' })).toBe('compact');
-    expect(readLayoutMode(profile)).toBe('compact');
+    expect(saveLayoutMode(profile, { engine: 'ranked' })).toEqual({ blend: 0, spacing: 1, engine: 'ranked' });
+    expect(saveLayoutMode(profile, 0.37)).toEqual({ blend: 0.37, spacing: 1, engine: 'ranked' });
+    expect(saveLayoutMode(profile, { spacing: 0.75 })).toEqual({ blend: 0.37, spacing: 0.75, engine: 'ranked' });
+    expect(readLayoutMode(profile)).toEqual({ blend: 0.37, spacing: 0.75, engine: 'ranked' });
   });
 
   it('saves a complete choice and rejects invalid engine updates without changing it', () => {
@@ -55,11 +57,11 @@ describe('tree layout preference', () => {
     expect(readLayoutMode(profile)).toEqual(choice);
   });
 
-  it('uses Ranked for an unknown saved engine and retains the valid preferences', async () => {
-    await writeFile(join(profile, 'tree-layout.json'), JSON.stringify({ mode: 'short', spacing: 1.25, engine: 'unknown' }));
+  it.each([undefined, 'unknown'])('uses Physics for an absent or unknown saved engine (%s)', async engine => {
+    await writeFile(join(profile, 'tree-layout.json'), JSON.stringify({ mode: 'short', spacing: 1.25, engine }));
     const mode = readLayoutMode(profile);
     expect(mode).toEqual({ blend: 0.5, spacing: 1.25 });
-    expect(treeLayoutEngine(mode)).toBe('ranked');
+    expect(treeLayoutEngine(mode)).toBe('physics');
   });
 
   it('persists fractional choices and rejects invalid replacements', () => {

@@ -1,5 +1,14 @@
 # Whiteboard acceptance report
 
+## Whiteboard 1.16.0
+
+- **Panes** — Verified single and split title centering, title-strip drag and cancellation, hover placement, keyboard placement, and ⌘W from a board, a graph, and a chat composer. The last pane retained the native Save, Discard, and Cancel flow. A graph placed below Chat exactly matched the preview and stayed interactive after closing its board. Unsent chat text survived moving, closing and reopening the pane.
+- **Navigation** — Measured both arc endpoints at the left window boundary and the empty message at the arc midpoint. Checked outside-click activation for files and historical versions, disabled Chat while browsing, identical action coordinates, and Settings over the navigator. A pinned version gained its name after a live external edit moved the history cursor.
+- **Trees** — Checked independent horizontal and vertical movement, measured rectangle separation, live dragging with a held node, animated release, text resizing, adding a branch, one-step undo, and Reduce Motion. Confirmed that Physics is the default and an explicit Ranked selection survives relaunch with the blend and spacing controls. Switching engines left the example file unchanged.
+- **Verification** — TypeScript, 139 focused unit and filesystem tests, and 39 distinct packaged desktop scenarios passed across the focused runs. Electron used isolated profiles and sample boards. Chat tests used a local fixture. The Apple Silicon bundle passed strict code-signature verification.
+
+[Implementation plan](LIVE_TREES_PANE_TOOLS_PLAN.md)
+
 ## Whiteboard 1.15.0
 
 - Air replaces the old file and history list. The window-wide Settings surface covered Air, the graph and chat, then returned to the same search. Control-S, Command-K and Command-Shift-H toggled their intended views. Checked momentum, snapped selection, keyboard search, duplicate paths, removal of missing files, and Reduce Motion.

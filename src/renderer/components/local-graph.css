@@ -1,32 +1,31 @@
 .local-graph {
-  width: clamp(210px, 32vw, 420px);
-  flex-shrink: 0;
+  height: 100%;
+  width: 100%;
+  min-width: 0;
   box-sizing: border-box;
-  border-inline-start: 1px solid var(--wb-panel-border);
   background: var(--wb-surface);
   color: var(--wb-ink);
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding-top: 48px;
+  overflow: hidden;
 }
-.local-graph header, .local-graph footer {
-  display: flex; align-items: center; justify-content: space-between; padding: 8px 14px;
+.local-graph footer {
+  flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 3px; padding: 8px 4px;
 }
 .local-graph button {
   border: 0; border-radius: 7px; background: transparent; color: inherit; cursor: pointer;
 }
-.local-graph header button, .local-graph footer button { width: 28px; height: 28px; font-size: 18px; }
+.local-graph footer button { width: 28px; height: 28px; font-size: 18px; }
 .local-graph button:hover { background: var(--wb-hover); }
-.local-graph footer { justify-content: flex-end; gap: 3px; }
 .local-graph footer button[aria-disabled=true] { opacity: .35; }
-.local-graph-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; align-content: safe center; }
+.local-graph-scroll { flex: 1 1 0; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; align-content: safe center; }
 .local-graph svg { display: block; margin-inline: auto; }
 .local-graph path { fill: none; stroke: var(--wb-muted,var(--wb-ink)); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .local-graph path[data-active=true] { stroke: var(--wb-selection); stroke-width: 4; }
 .local-graph .local-graph-node { padding: 4px; width: 100%; height: 100%; text-align: left; }
 .local-graph-node[data-active=true] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--wb-selection); }
-.local-graph footer { padding-inline: 4px; }
 .local-graph output { font: 12px/1.4 system-ui; font-variant-numeric: tabular-nums; min-width: 37px; text-align: center; }
+.local-graph-empty { display:grid; flex:1; min-width:0; min-height:0; place-items:center; padding:16px; color:var(--wb-muted,var(--wb-ink)); text-align:center; overflow-wrap:anywhere; }
 .local-graph:focus { outline: none; }
 .local-graph-scroll:focus-visible { outline: 1px solid var(--wb-panel-border); outline-offset: -1px; }

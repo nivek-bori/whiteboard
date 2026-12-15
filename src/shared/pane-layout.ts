@@ -27,11 +27,34 @@ function modify(tree: Layout, id: string, update: (node: Layout) => Layout): Lay
   return tree.a === a && tree.b === b ? tree : { ...tree, a, b };
 }
 
+function findNode(root: Layout, id: string): Layout | undefined {
+  if (root.id === id) return root;
+  if (root.kind === 'split') return findNode(root.a,id) ?? findNode(root.b,id);
+}
+
+/** Collapse the original parent before checking the proposed split against the limits. */
+export function movePane(root: Layout, source: string, target: string, side: Side): Layout | null {
+  if (source === target || findNode(root,source)?.kind !== 'leaf') return null;
+  return splitPane(closeLeaf(root,source),target,source,side);
+}
+
+export function nextFocus(root: Layout, removed: string): string | undefined {
+  if (root.kind === 'leaf') return;
+  const sibling = root.a.id === removed ? root.b : root.b.id === removed ? root.a : null;
+  if (!sibling) return nextFocus(root.a,removed) ?? nextFocus(root.b,removed);
+  let leaf = sibling;
+  while (leaf.kind === 'split') leaf = leaf.a;
+  return leaf.id;
+}
+
 export function splitPane(root: Layout, target: string, id: string, side: Side): Layout | null {
+  if (findNode(root,id)) return null;
   const incoming: Pane = {kind:'leaf', id};
+  let dividerId = 'split-' + id;
+  while (findNode(root,dividerId)) dividerId += '-next';
   const first = side === 'left' || side === 'top';
   const next = modify(root,target,old => old.kind !== 'leaf' ? old : ({
-    kind:'split', id:'split-' + id, axis:side === 'left' || side === 'right' ? 'x' : 'y',
+    kind:'split', id:dividerId, axis:side === 'left' || side === 'right' ? 'x' : 'y',
     ratio:.5, a:first ? incoming : old, b:first ? old : incoming,
   }));
   const {cols,rows,depth} = metrics(next);

@@ -69,11 +69,25 @@ describe('Air result arc', () => {
     const last = arc.point(arc.half);
     expect(arc.slots).toBeGreaterThanOrEqual(4);
     expect(arc.slots).toBeLessThan(7);
-    expect(arc.left).toBeGreaterThan(35);
+    expect(arc.left).toBeGreaterThan(20);
     expect(arc.top + first.y - arc.rowHeight / 2).toBeGreaterThan(arc.toolsTop + 67);
     expect(arc.top + last.y + arc.rowHeight / 2).toBeLessThan(height - arc.footerBottom - 30);
-    expect(arc.point(0).x + arc.rowWidth).toBeLessThanOrEqual(width);
   });
+
+  it.each([[580, 282], [780, 600], [1080, 760], [2400, 1400]])(
+    'meets the left boundary and reserves a confirmation area at %i × %i', (width, height) => {
+      const arc = airArc(width, height);
+      expect(arc.start.x).toBe(0);
+      expect(arc.end.x).toBe(0);
+      expect(arc.start.y).toBeGreaterThanOrEqual(0);
+      expect(arc.end.y).toBeLessThanOrEqual(arc.trackHeight);
+      expect((arc.start.y + arc.end.y) / 2).toBeCloseTo(arc.center.y);
+      expect(arc.point(-arc.half).x).toBeGreaterThan(0);
+      expect(arc.point(arc.half).x).toBeGreaterThan(0);
+      expect(arc.confirmFrom).toBeGreaterThan(Math.max(arc.left, arc.center.x) + arc.rowWidth);
+      expect(arc.confirmFrom).toBeLessThan(width * .72);
+    },
+  );
 
   it('keeps seven or fewer stable rows and fades the entering and leaving arc edges', () => {
     expect(airArc(1080, 760).slots).toBe(7);

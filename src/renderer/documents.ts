@@ -1,15 +1,15 @@
 import type { RefObject } from 'react';
-import type { Board } from '../shared/board';
+import { validateBoard, type Board } from '../shared/board';
 import type { CodexDraft } from '../shared/codex-chat';
 import type { EditorRequest, EditorUpdate, WindowState } from '../shared/ipc';
-import { closeLeaf, firstPane, type Layout } from '../shared/pane-layout';
+import { closeLeaf, firstPane, nextFocus, type Layout } from '../shared/pane-layout';
 import type { CanvasHandle } from './components/Canvas';
 
 export interface Snapshot {
   token: string;
   id: number;
   name: string;
-  filename: string;
+  frame: number;
   board: Board;
 }
 
@@ -21,7 +21,20 @@ interface DocumentRecord {
   hidden: boolean;
 }
 
-export type Binding = { token: string; snapshot?: Snapshot };
+export type ToolKind = 'chat' | 'graph';
+export type Binding = {
+  token: string;
+  snapshot?: Snapshot;
+  tool?: ToolKind;
+  source?: string;
+  selection?: readonly string[];
+};
+
+export function paneTitle(view: Binding, state: WindowState) {
+  const file = state.filename ?? 'Untitled';
+  if (view.tool) return (view.tool === 'chat' ? 'Chat' : 'Local graph') + ' · ' + file;
+  return view.snapshot && view.snapshot.frame !== state.historyFrame ? file + ' · ' + view.snapshot.name : file;
+}
 type Port = RefObject<CanvasHandle | null>;
 
 /** Local generations advance synchronously, ahead of IPC acknowledgements.
@@ -29,29 +42,42 @@ type Port = RefObject<CanvasHandle | null>;
 export class Documents {
   root: Layout = firstPane;
   active = firstPane.id;
-  lastLive = firstPane.id;
   bindings = new Map<string,Binding>();
   docs = new Map<string,DocumentRecord>();
   ports = new Map<string,Port>();
   constructor(readonly render: () => void) {}
 
-  get liveId() {
-    const view = this.bindings.get(this.active);
-    if (!view?.snapshot) return this.active;
-    if (this.bindings.get(this.lastLive)?.token === view.token) return this.lastLive;
-    return this.ids(view.token)[0] ?? this.lastLive;
+  get live() { return this.forPane(this.active); }
+  toolId(token: string, kind: ToolKind) {
+    return [...this.bindings].find(([,item]) => item.tool === kind && item.token === token)?.[0];
   }
-  get live() { return this.forPane(this.liveId); }
+  select(id: string, selection: readonly string[]) {
+    const view = this.bindings.get(id);
+    if (!view || view.tool || view.snapshot) return;
+    view.selection = selection;
+    const graph = this.toolId(view.token,'graph');
+    if (!graph) return;
+    const binding = this.bindings.get(graph)!;
+    binding.source = id;
+    binding.selection = selection;
+    this.render();
+  }
+  showBoard(id: string) {
+    const view = this.bindings.get(id);
+    if (!view) return;
+    this.bindings.set(id,{token:view.token});
+    this.focus(id,true);
+  }
   forPane(id:string) {
     const pane = this.bindings.get(id);
     return pane ? this.docs.get(pane.token) : undefined;
   }
   editor(id = this.active) { return this.ports.get(id)?.current ?? null; }
   ids(token:string) {
-    return [...this.bindings].filter(([,item]) => !item.snapshot && item.token === token).map(([id])=>id);
+    return [...this.bindings].filter(([,item]) => !item.snapshot && !item.tool && item.token === token).map(([id])=>id);
   }
   private forget(token:string) {
-    if (!this.ids(token).length) this.docs.delete(token);
+    if (![...this.bindings.values()].some(view=>view.token === token)) this.docs.delete(token);
   }
 
   bind(id:string, state:WindowState) {
@@ -92,20 +118,23 @@ export class Documents {
     const binding = this.bindings.get(id);
     if (!binding || (id === this.active && !force)) return;
     this.active = id;
-    if (!binding.snapshot) this.lastLive = id;
-    window.boards.focusPane(binding.snapshot ? null : id);
+    // Every leaf owns a reference to its document. A historical view can be
+    // replaced by Open, but must never receive native board edit commands.
+    window.boards.focusPane(id);
+    if (binding.snapshot) window.boards.focusPane(null);
     this.render();
   }
 
   remove(id:string) {
     const old = this.bindings.get(id);
     if (!old) return;
+    const sibling = nextFocus(this.root,id);
+    if (!sibling) return;
     this.root = closeLeaf(this.root,id);
     this.bindings.delete(id);
     this.ports.delete(id);
     this.forget(old.token);
-    if (this.lastLive === id) this.lastLive = [...this.bindings].find(([,p])=> !p.snapshot)![0];
-    this.focus(this.active === id ? this.lastLive : this.active,true);
+    this.focus(this.active === id ? sibling : this.active,true);
   }
 
   commit(id:string,token:string,board:Board) {
@@ -136,12 +165,21 @@ export class Documents {
     const editor = this.editor(ids.includes(this.active) ? this.active : ids[0]);
     let allowed = false;
     try {
-      if (!doc || !editor || Date.now() >= request.expiresAt) return;
+      if (!doc || Date.now() >= request.expiresAt) return;
       if (action === 'finish') allowed = ids.every(key => this.editor(key)?.finish());
       else if (action === 'allow-use-disk') allowed = ids.every(key=>!this.editor(key)?.isPointerActive());
       else if (request.action === 'apply-history' || request.action === 'apply-codex') {
         if (doc.local.revision !== request.revision || doc.local.generation !== request.generation || doc.local.active) return;
-        allowed = request.action === 'apply-history' ? editor.applyHistoryEdit(request.board) : editor.applyCodexEdit(request.board);
+        if (editor) {
+          allowed = request.action === 'apply-history' ? editor.applyHistoryEdit(request.board) : editor.applyCodexEdit(request.board);
+        } else if (!ids.length) {
+          // Chat, graphs and historical views can outlive every visible canvas.
+          const owner = [...this.bindings].find(([,view]) => view.token === token);
+          if (!owner) return;
+          validateBoard(request.board);
+          this.commit(owner[0], token, request.board);
+          allowed = true;
+        }
       }
     } catch { allowed = false; }
     finally { window.boards.editorResult({id,token,allowed}); }

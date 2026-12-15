@@ -3,6 +3,7 @@ import path from 'node:path';
 import { test, expect, disk, templateFile, type Desktop, replaceFile } from './desktop';
 import { nativeKey, configureFixtureCodex } from './settings-helpers';
 import { nativeAppearance } from './appearance-helper';
+import { closeChat, openChat, placeCurrentToolOnMainRight } from './tool-helpers';
 
 const addRequest = 'Add a box named Added by Codex and connect it to an existing box.';
 const delayedRequest = 'Add a box named Delayed Codex edit and connect it to an existing box.';
@@ -13,7 +14,7 @@ async function openFixture(desk: Desktop) {
   await desk.open(file);
   await expect(desk.arrows).toHaveCount(1);
   await configureFixtureCodex(desk);
-  await desk.page.getByRole('button',{name:'Show Chat Sidebar'}).click();
+  await openChat(desk);
   return file;
 }
 
@@ -46,9 +47,10 @@ test('a connected draft is visible off disk and applies as one undoable edit',as
   await expect(preview).not.toBeInViewport();
   await chat.getByRole('button',{name:'View draft'}).click();
   await expect(preview).toBeInViewport();
-  await chat.getByRole('button',{name:'Close Chat'}).click();
+  await closeChat(desk);
   await expect(preview).toBeInViewport();
   await page.getByRole('button',{name:'Open Draft'}).click();
+  await placeCurrentToolOnMainRight(desk);
   await chat.getByRole('button',{name:'Apply to board',exact:true}).click();
   await expect(chat.getByRole('button',{name:'Apply to board',exact:true})).toHaveCount(0);
   await expect(preview).toHaveCount(0);
@@ -111,7 +113,7 @@ test('reviewing a draft after an overlapping live edit keeps it available on con
   expect(await readFile(file,'utf8')).toBe(raw);
 });
 
-test('draft removal and movement marks render in both appearances and clear on switch',async({desk},info)=>{
+test('draft marks render in both appearances and stay with the original board when Chat is replaced',async({desk},info)=>{
   const file=await openFixture(desk);
   const {page}=desk;
   const initial=await readFile(file,'utf8');
@@ -136,9 +138,14 @@ test('draft removal and movement marks render in both appearances and clear on s
   await ask(desk,delayedRequest);
   await expect(chat.getByRole('button',{name:'Stop',exact:true})).toBeVisible();
   await desk.menu('New');
-  await expect(desk.boxes).toHaveCount(0);
+  const fresh=page.locator('[data-pane-id][aria-label="Untitled"]');
+  await expect(fresh).toHaveCount(1);
+  await expect(fresh.locator('[data-box-id],.wb-draft-overlay')).toHaveCount(0);
+  await expect(page.locator('[data-pane-id="main"] .wb-draft-overlay')).toHaveCount(1);
+  await expect(chat).toHaveCount(0);
+  await page.locator('[data-pane-id="main"] .pane-caption').click();
+  await nativeKey(desk,'W');
   await expect(page.locator('.wb-draft-overlay')).toHaveCount(0);
-  await expect(chat.getByRole('group',{name:'You'})).toHaveCount(0);
   expect(await readFile(file,'utf8')).toBe(initial);
 });
 

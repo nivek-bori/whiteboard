@@ -2,6 +2,7 @@ import { access, copyFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test, type Desktop } from './desktop';
 import { openSettings } from './settings-helpers';
+import { chatPane, closeChat, openChat } from './tool-helpers';
 
 const fixture = path.resolve('tests/fixtures/codex-chat-fake.cjs');
 const connectionError = 'Error: no Codex connection';
@@ -37,8 +38,7 @@ if (args[0] === 'login' && args[1] === 'status') {
   const settings = await chooseFixture(desk, binary);
   await expect.poll(() => access(probeStarted).then(() => true, () => false)).toBe(true);
   await settings.getByRole('button', { name: 'Done' }).click();
-  await page.getByRole('button', { name: 'Show Chat Sidebar' }).click();
-  const side = page.getByRole('complementary', { name: 'Chat' });
+  const side = await openChat(desk);
   const transcript = side.getByRole('log', { name: 'Chat messages' });
   const input = side.getByRole('textbox', { name: 'Message' });
   const send = side.getByRole('button', { name: 'Send' });
@@ -53,7 +53,7 @@ if (args[0] === 'login' && args[1] === 'status') {
   await expect(send).toBeEnabled();
   await input.fill('');
   await expect(transcript.locator('li')).toHaveCount(0);
-  await expect(transcript.locator('li')).toHaveCount(0);
+  await expect(side.getByRole('status')).toBeEmpty();
 
   await input.fill(message);
   await send.click();
@@ -68,8 +68,8 @@ if (args[0] === 'login' && args[1] === 'status') {
   await side.getByRole('button', { name: 'Stop' }).click();
   await expect(side.getByRole('status')).toHaveText('Stopped.');
   await expect(input).toHaveValue('Wait');
-  await side.getByRole('button', { name: 'Close Chat' }).click();
-  await expect(side).toHaveCount(0);
+  await closeChat(desk);
+  await expect(chatPane(desk)).toHaveCount(0);
 });
 
 test('a signed-out provider leaves the empty chat with only the connection error', async ({ desk }) => {
@@ -79,9 +79,8 @@ test('a signed-out provider leaves the empty chat with only the connection error
   const settings = await chooseFixture(desk, binary);
   await expect(settings.getByText('Run codex login in Terminal, then retry.', { exact: true })).toBeVisible();
   await settings.getByRole('button', { name: 'Done' }).click();
-  await page.getByRole('button', { name: 'Show Chat Sidebar' }).click();
+  const side = await openChat(desk);
 
-  const side = page.getByRole('complementary', { name: 'Chat' });
   await expect(side.getByRole('status')).toHaveText(connectionError);
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme });
@@ -101,9 +100,8 @@ test('a lost connection reports one error and a successful retry clears it', asy
   const settings = await chooseFixture(desk, binary);
   await expect(settings.getByText('Connected to the local Codex CLI', { exact: true })).toBeVisible();
   await settings.getByRole('button', { name: 'Done' }).click();
-  await page.getByRole('button', { name: 'Show Chat Sidebar' }).click();
+  const side = await openChat(desk);
 
-  const side = page.getByRole('complementary', { name: 'Chat' });
   const transcript = side.getByRole('log', { name: 'Chat messages' });
   const input = side.getByRole('textbox', { name: 'Message' });
   const send = side.getByRole('button', { name: 'Send' });

@@ -11,7 +11,7 @@ export const shortcutNames = {
   new: 'New',
   sidebar: 'Toggle Sidebar',
   switcher: 'Switch Whiteboard',
-  chat: 'Toggle Chat Sidebar',
+  chat: 'Open Chat',
   history: 'Version History',
   'name-version': 'Name Version',
   tree: 'Tree / Untree',
@@ -27,7 +27,7 @@ export const shortcutNames = {
 
 export type ShortcutAction = keyof typeof shortcutNames;
 export type WorkspaceShortcuts = Record<ShortcutAction, string>;
-export type WorkspaceToggle = Exclude<ShortcutAction, 'new'> | 'settings' | 'native-edit';
+export type WorkspaceToggle = Exclude<ShortcutAction, 'new'> | 'settings' | 'native-edit' | 'close-pane';
 export type ChatShortcutResult = { ok: true } | { ok: false; error: string };
 export const clipboardActions = ['copy', 'plain-copy', 'cut', 'paste'] as const;
 export type ClipboardAction = (typeof clipboardActions)[number];

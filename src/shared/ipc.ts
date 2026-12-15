@@ -38,6 +38,7 @@ export interface DocumentState {
 export interface WindowState extends DocumentState {
   sequence: number;
   canUndo: boolean;
+  historyFrame?: number;
   layoutMode: TreeLayoutMode;
 }
 

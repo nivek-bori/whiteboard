@@ -2,7 +2,7 @@ import {
   forwardRef, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
   type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent,
 } from 'react';
-import type { TreeLayoutMode } from '../../shared/tree-layout-mode';
+import { treeLayoutEngine, type TreeLayoutMode } from '../../shared/tree-layout-mode';
 import { treeMembership, validateBoard, type Board } from '../../shared/board';
 import { copyFragment, pasteFragment, pasteText, plainCopyText } from '../../shared/board-clipboard';
 import type { BoardStyle } from '../../shared/board-style';
@@ -23,13 +23,13 @@ import {
   MIN_BOX_WIDTH, positionBoxes, type BoxLayoutCache, type PositionedBox,
 } from '../editor/layout';
 import { marqueeSelection, rectBetween } from '../editor/marquee';
+import { useTreeMotion } from '../editor/tree-motion';
 import {
   arrowStrokeWidth, arrowPath, canvasArrowRouter, freeArrowPath, getArrowRoutes, getVisibleArrows, hitArrow,
   hitBox, initialCamera, selectionHaloWidth,
 } from '../editor/viewport';
 import { CanvasContextMenu, type CanvasMenuAction, type ClipboardAction, type TextWidthAction } from './CanvasContextMenu';
 import { DraftOverlay, type DraftOverlayHandle } from './DraftOverlay';
-import { LocalGraph, type LocalGraphHandle } from './LocalGraph';
 import { localGraph } from '../../shared/local-graph';
 import { SelectionInspector } from './SelectionInspector';
 import { RichLabel } from './RichLabel';
@@ -44,6 +44,9 @@ export type CanvasProps = {
   draftVisible: boolean;
   paneId: string;
   isActive(): boolean;
+  graphOpen: boolean;
+  onGraph(): void;
+  onSelection(ids: readonly string[]): void;
   children?: React.ReactNode;
   blocked?: boolean;
   onHistoryStep(direction:'undo'|'redo'): Promise<unknown>;
@@ -57,11 +60,12 @@ export type CanvasHandle = {
   focus(): void;
   applyHistoryEdit(board: Board): boolean;
   applyCodexEdit(board: Board): boolean;
-  fitDraft(composer: DOMRect): void;
+  fitDraft(): void;
   zoomStep(direction: 'in' | 'out'): void;
   clipboard(action: ClipboardAction): void;
   toggleTree(): void;
   toggleLocalGraph(): void;
+  selectGraphNode(id: string): void;
   editHistory(action: 'undo' | 'redo'): void;
 };
 
@@ -106,7 +110,7 @@ function ScreenOutline({ rect, camera, className = 'wb-outline', marquee }: {
     width={Math.max(minimum, rect.w * camera.scale)} height={Math.max(minimum, rect.h * camera.scale)} />;
 }
 
-export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ layoutMode, codexDraft, draftVisible, paneId, isActive, children, blocked: interactionBlocked, onHistoryStep, onCommit, onActivity }, ref) {
+export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ layoutMode, codexDraft, draftVisible, paneId, isActive, graphOpen: showGraph, onGraph, onSelection, children, blocked: interactionBlocked, onHistoryStep, onCommit, onActivity }, ref) {
   const rootRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
@@ -149,6 +153,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
   const [zoomOpen, setZoomOpen] = useState(false);
   const [fontReady, setFontReady] = useState(false);
   const [layout, setLayout] = useState<PositionedBox[]>([]);
+  const treeMotion = useTreeMotion(publishLayout);
   const [menu, setMenu] = useState<OpenMenu | null>(null);
   const [operationError, setOperationError] = useState<string | null>(null);
 
@@ -169,10 +174,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
   const mask = draftVisible && affected?.draftId === codexDraft?.id ? affected : null;
   const selectableLayout = (items: readonly PositionedBox[]) => mask ? items.filter(n=>!mask.boxes.has(n.id)) : items;
   const neighborhood = useMemo(() => localGraph(board, selection, membership), [board, selection, membership]);
-  const graphRef = useRef<LocalGraphHandle>(null);
-  const [showGraph, setShowGraph] = useState(false);
   const editingOrDragging = !!gesture || !!draft;
-  function toggleGraph() { setShowGraph(open => !open); }
+  function toggleGraph() { if (neighborhood && !interactionBlocked) onGraph(); }
 
   const [viewportWidth,setViewportWidth] = useState(0);
   useLayoutEffect(() => {
@@ -256,6 +259,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
     clipboardVersion.current += 1;
     selectionRef.current = ids;
     setSelection(ids);
+    onSelection(ids);
   }
 
   function choose(next: Tool) {
@@ -456,10 +460,12 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
 
   function measure(measuredBoard: Board): PositionedBox[] {
     if (!mirrorRef.current) return [];
-    const next = positionBoxes(measuredBoard, measureBoxes(measuredBoard, mirrorRef.current, cache.current), layoutMode);
+    return positionBoxes(measuredBoard, measureBoxes(measuredBoard, mirrorRef.current, cache.current), layoutMode);
+  }
+
+  function publishLayout(next: PositionedBox[]) {
     layoutRef.current = next;
     setLayout(next);
-    return next;
   }
 
   function fit(view = layoutRef.current) {
@@ -472,17 +478,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
     }
   }
 
-  function fitDraft(composer: DOMRect) {
+  function fitDraft() {
     const viewport = viewportRef.current?.getBoundingClientRect();
     const bounds = codexPreview.current?.bounds();
     if (!viewport || !bounds || gestureRef.current) return;
-    // Find the larger usable view at the proposed zoom while keeping the composer clear.
-    const leftWidth = composer.left - viewport.left;
-    const aboveHeight = composer.top - viewport.top;
-    const left = leftWidth > 96 ? fitCamera([bounds], { w: leftWidth, h: viewport.height }, 1) : null;
-    const above = aboveHeight > 96 ? fitCamera([bounds], { w: viewport.width, h: aboveHeight }, 1) : null;
-    const fit = above && (!left || above.scale > left.scale) ? above : left;
-    changeCamera(fit ?? fitCamera([bounds], { w: viewport.width, h: viewport.height }, 1));
+    changeCamera(fitCamera([bounds], { w: viewport.width, h: viewport.height }, 1));
   }
 
   useLayoutEffect(() => {
@@ -494,27 +494,44 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
 
   useLayoutEffect(() => {
     if (!fontReady) return;
-    // A drag is a rigid translation. Reuse the solved tree geometry for every
-    // pointer sample, including branches whose saved member positions are clamped.
     const moving = gestureRef.current;
-    if (moving?.kind === 'move' && moving.current === scene) {
-      const next = moving.baseLayout.map(item => {
+    const dragging = moving?.kind === 'move' && moving.current === scene ? moving : undefined;
+    const physics = treeLayoutEngine(layoutMode) === 'physics';
+    const pins = new Map<string, Point>();
+    const dragOffsets = new Map<string, Point>();
+    if (dragging) {
+      const selected = new Set(dragging.ids);
+      const translated = dragging.baseLayout.map(item => {
         const box = scene.boxes[item.id];
-        if (box === item.box) return item;
+        if (!physics && box === item.box) return item;
         const treeId = membership.get(item.id);
         const oldOrigin = treeId === undefined ? item.box : board.trees![treeId];
         const newOrigin = treeId === undefined ? box : scene.trees![treeId];
-        return { ...item, box, rect: { ...item.rect,
-          x: item.rect.x + (newOrigin.x - oldOrigin.x), y: item.rect.y + (newOrigin.y - oldOrigin.y) } };
+        const delta = { x: newOrigin.x - oldOrigin.x, y: newOrigin.y - oldOrigin.y };
+        const rect = { ...item.rect, x: item.rect.x + delta.x, y: item.rect.y + delta.y };
+        if (treeId !== undefined && selected.has(item.id)) {
+          pins.set(item.id, rect);
+          if (physics) dragOffsets.set(treeId, delta);
+        }
+        return { ...item, box, rect };
       });
-      layoutRef.current = next;
-      setLayout(next);
-      return;
+      if (!physics) {
+        treeMotion.stop();
+        publishLayout(translated);
+        return;
+      }
+      for (const treeId of dragOffsets.keys()) {
+        if (board.trees![treeId].members.every(id => selected.has(id))) dragOffsets.delete(treeId);
+      }
     }
     const next = measure(scene);
     if (fitPending.current) {
       fitPending.current = false;
+      treeMotion.stop();
+      publishLayout(next);
       fit(next);
+    } else {
+      treeMotion.display(scene, next, layoutRef.current, layoutMode, pins, dragOffsets);
     }
   }, [fontReady, scene, layoutMode]);
 
@@ -741,9 +758,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
     changeDraft(null);
     replaceBoard(next);
     fitPending.current = fitCamera && !fontReady;
-    if (fontReady) {
+    if (fontReady && fitCamera) {
+      treeMotion.stop();
       const nextLayout = measure(next);
-      if (fitCamera) fit(nextLayout);
+      publishLayout(nextLayout);
+      fit(nextLayout);
     }
     reportActivity();
   }
@@ -755,9 +774,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
       if (editing) editing.focus({preventScroll:true});
       else focusViewport();
     },
-    zoomStep(direction) {
-      if (!graphRef.current?.zoomIfFocused(direction)) zoomStep(direction);
-    },
+    zoomStep,
+    selectGraphNode(id) { if (Object.hasOwn(boardRef.current.boxes,id)) select([id]); },
     fitDraft,
     toggleLocalGraph: toggleGraph,
     editHistory,
@@ -1363,14 +1381,12 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
             : blocked.length === 1 ? '1 connector path unavailable' : `${blocked.length} connector paths unavailable`}
         </div>
       )}
-      <CanvasControls localGraphOpen={neighborhood || showGraph ? showGraph : undefined} toggleLocalGraph={toggleGraph} active={tool} percent={Math.round(camera.scale * 100)} zoomOpen={zoomOpen}
+      <CanvasControls localGraphOpen={neighborhood ? showGraph : undefined} toggleLocalGraph={toggleGraph} active={tool} percent={Math.round(camera.scale * 100)} zoomOpen={zoomOpen}
         onTool={onToolbarTool} onToggleZoom={() => { if (finishDraft(false)) showZoom(!zoomOpenRef.current); }}
         onZoom={menuZoom} />
       </div>
       {children}
       </div>
-      {showGraph && <LocalGraph ref={graphRef} layoutMode={layoutMode} disabled={interactionBlocked} graph={neighborhood} measured={layout} selection={selectedIds}
-        onSelect={id => select([id])} onClose={() => {setShowGraph(false); focusViewport();}} />}
     </div>
   );
 });

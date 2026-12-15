@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  closeLeaf, dropSide, firstPane, metrics, paneMinHeight, paneMinWidth, panes, resizePane, splitPane,
+  closeLeaf, dropSide, firstPane, metrics, movePane, nextFocus, paneMinHeight, paneMinWidth, panes, resizePane, splitPane,
   type Layout, type Pane, type Side, type Split,
 } from '../../src/shared/pane-layout';
 
@@ -141,5 +141,27 @@ describe('pane layout limits and resizing', () => {
     expect(leafIds(promoted)).toEqual(['lower', 'right']);
     expect(metrics(promoted)).toEqual({ cols: 2, rows: 1, depth: 1 });
     expect(closeLeaf(firstPane, 'main')).toEqual(firstPane);
+  });
+});
+
+describe('moving panes', () => {
+  it('preserves leaf identities and unique dividers when a nested pane moves', () => {
+    const root = split(split(firstPane, 'main', 'chat', 'right'), 'chat', 'graph', 'top');
+    const moved = movePane(root,'chat','main','left')!;
+    expect(leafIds(moved)).toEqual(['chat','main','graph']);
+    const ids = panes(moved,1200,800).dividers.map(d=>d.id);
+    expect(new Set(ids).size).toBe(2);
+    expect(nextFocus(moved,'chat')).toBe('main');
+    expect(nextFocus(moved,'graph')).toBe('chat');
+    expect(movePane(root,'main','main','left')).toBeNull();
+    expect(movePane(root,'absent','chat','right')).toBeNull();
+    expect(movePane(root,'main','absent','right')).toBeNull();
+    expect(leafIds(root)).toEqual(['main','graph','chat']);
+  });
+  it('makes space by detaching the source before testing the split limit', () => {
+    const root = grid(4,1);
+    const [a,b,c,d] = leafIds(root);
+    expect(leafIds(movePane(root,d,a,'left')!)).toEqual([d,a,b,c]);
+    expect(splitPane(root,a,d,'top')).toBeNull();
   });
 });

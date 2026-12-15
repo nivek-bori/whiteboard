@@ -3,6 +3,7 @@ import path from 'node:path';
 import { test, expect } from './desktop';
 import { openSettings } from './settings-helpers';
 import { nativeAppearance, withRelaunchedProfile } from './appearance-helper';
+import { openChat } from './tool-helpers';
 
 test('layout choices reposition the open diagram, persist on launch, and preserve file bytes', async ({ desk }) => {
   const file = path.join(desk.dir, 'Branches.whiteboard');
@@ -76,8 +77,7 @@ test('overview connectors render with a full screen-pixel stroke and visible arr
 
 test('chat composer uses a neutral focus cue in both appearances', async ({ desk }) => {
   const { page } = desk;
-  await page.getByRole('button', { name: 'Show Chat Sidebar' }).click();
-  const sidebar = page.getByRole('complementary', { name: 'Chat' });
+  const sidebar = await openChat(desk);
   const input = sidebar.getByRole('textbox', { name: 'Message' });
   for (const theme of ['light', 'dark'] as const) {
     await nativeAppearance(desk.app, theme);

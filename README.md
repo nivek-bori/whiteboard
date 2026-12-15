@@ -41,17 +41,20 @@ New text uses Times New Roman. Flexible labels grow with their text. Right-click
 
 ## Trees and clipboard
 
-**Tree / Untree** — select nodes and press **⌘T**, or use the right-click menu. **A** draws parent → child arrows. Children sit below their parents. Nodes at the same longest-path depth share a row, including nodes in disconnected branches. Shared children appear once and keep all incoming arrows.
+**Tree / Untree** groups selected nodes with **⌘T** or the right-click menu. Use **A** to draw parent → child arrows. A shared child keeps all its incoming arrows. A cycle inside a tree is rejected.
 
-**Settings → Tree layout → Layout engine** offers Ranked (default) and Physics. Physics uses the ranked layout as a starting point. Neighboring labels push apart, arrows pull connected labels together, and centering keeps branches near their tree. The hierarchy holds equal depths on one row. Physics settles when the graph or measurements change, then stays still while you read. Existing tree drags remain rigid. The layout engine is a local preference. You can switch engines without creating a board edit.
+**Settings → Tree layout → Layout engine** offers two choices.
 
-Physics checks the curved connector paths before accepting movement. If moving one row introduces a crossing elsewhere, it can keep that row in place while improving the others. A simple chain needs no horizontal adjustment. Trees that exceed the solver’s work budget keep their ranked placement.
+- **Physics** is the default. Arrows act as springs, nearby labels push apart, and each node can move horizontally and vertically. Add a branch or edit a label to see its neighbors react and settle. Drag a node to stretch its connections. On release the tree settles around the translated anchor. The drag counts as one edit. The animation itself creates no history entries.
+- **Ranked** aligns nodes at equal depth on one row and moves a tree as a rigid group. Both engines remember the blend and spacing controls. Switching engines leaves the document unchanged.
 
-**Tree layout blend** blends between **Compact branches** at 0% and **Fewer crossings** at 100%. The preference applies to the active canvas and version previews and is saved in the app profile. New profiles start at **Fewer crossings**. The previous Short connections preference migrates to 50%. Each rank begins below the tallest label on the preceding rank, with a gap 10% larger than the previous Compact branches gap. Tree connectors bend around unrelated objects. When an obstruction prevents a safe route, the canvas shows a blocked-connector count and retains the relationship in the file. Changing the setting alone leaves the saved board bytes and undo history intact.
+Reduce Motion skips animation. To keep the editor responsive, live motion is limited to 384 members at a time. A component that exceeds the solver’s work limit uses its ranked positions.
+
+**Tree layout blend** blends between **Compact branches** at 0% and **Fewer crossings** at 100%. The preference applies to the active canvas and version previews and is saved in the app profile. New profiles start at **Fewer crossings**. The previous Short connections preference migrates to 50%. In Ranked, each row begins below the tallest label on the preceding row. Tree connectors bend around unrelated objects. When an obstruction prevents a safe route, the canvas shows a blocked-connector count and retains the relationship in the file. Changing the setting alone leaves the saved board bytes and undo history intact.
 
 **Settings → Node spacing** scales the open space between labels equally on both axes. The midpoint preserves normal spacing. The minus and plus ends use half and one-and-a-half times that distance. Labels keep their measured sizes, and the distance slider preserves sibling order. Routed tree connectors round their turns and use the same head size as straight connectors at the same zoom, with a length cap for very short arrows.
 
-**Move or release** — dragging any member moves the group. Clicking one member selects only that member. Press **⌘T** on a member to release it at its current position. To extend or combine trees, select eligible nodes from the groups and choose Tree. External connectors follow their endpoints. A cycle inside a tree is rejected.
+Click a member to select it individually. Press **⌘T** on a member to release it at its current position. To extend or combine trees, select eligible nodes from the groups and choose Tree. External connectors follow their endpoints.
 
 **Clipboard** — Copy preserves selected nodes, connections and complete tree groups in readable Whiteboard JSON. Plain Copy writes text in reading order, with a newline between nodes. Cut removes the selection after a successful Copy. Paste inserts at the right-click position or the last canvas pointer position; the initial fallback is the viewport center. Pasted graphs receive fresh IDs. Partial trees paste as ordinary nodes; copying an arrow includes its endpoint boxes. Plain text pastes as one text box.
 
@@ -64,11 +67,12 @@ The [field study example](examples/field-study.whiteboard) shows four branches a
 | New whiteboard | **⌘N** | Starts an untitled document. A modified board goes through the usual Save, Discard, or Cancel prompt. |
 | Toggle sidebar | **⌃S** (Control-S) | Opens the most recently used navigator view, or dismisses it if already open. |
 | Switch whiteboard | **⌘K** | Opens Whiteboards from another view, or closes the navigator from Whiteboards. |
-| Toggle Chat | **⌘⇧J** | Shows or hides the chat sidebar. The current board keeps its draft and conversation while hidden. |
+| Open Chat | **⌘⇧J** | Choose a pane edge for this board’s chat, or focus its existing chat. |
+| Close Pane | **⌘W** | Close the focused pane. Closing the last pane closes the window after any save prompts. |
 | Tree / Untree | **⌘T** | Groups the selected shapes, or releases the selected members of one tree. |
 | Name Version | **⌘⌥N** | Saves a named checkpoint. |
 | Version History | **⌘⇧H** | Opens the active board’s versions, or closes the navigator from History. |
-| Local graph | **⌘L** | Opens or closes a resizable right pane. It stays empty when there is no tree selection. Click a node in the pane to explore its direct connections. |
+| Local graph | **⌘L** | Select a tree node or arrow, then choose a pane edge. Click a graph node to explore its direct connections. |
 | Choose model | **⌘/** | Arrow keys choose a model. Enter advances to thinking level. Enter again saves the pair for Board chat. Escape cancels. |
 | Zoom in / out | **⌘+** or **⌘=** / **⌘−** | Zooms the local graph when it has focus. Otherwise zooms the board. Both use 1.25× steps. |
 | Copy / Plain Copy | **⌘C** / **⌘⇧C** | Copies the selection as a Whiteboard fragment or as text. |
@@ -78,22 +82,24 @@ The [field study example](examples/field-study.whiteboard) shows four branches a
 
 Open **Whiteboard → Settings** or click the gear. Select a shortcut to record a new binding for a workspace, tree, zoom, or canvas clipboard command. Escape cancels recording. Duplicate or reserved shortcuts are identified inline.
 
-The other top-right controls open the switcher and chat. The filename floats at the center of the window; the native traffic lights and transparent drag area sit above the canvas.
+The borderless controls at top right stay in place while the navigator is open. The switcher highlights and Chat is disabled until the navigator closes. A single pane’s title appears at the top center of the window. After a split, each pane has its own centered title. An older version shows the filename and version name.
 
 ### Air navigation and panes
 
 Press **⌃S** to open the last navigator view. Use the two tabs or **⌘K** and **⌘⇧H** to switch views. Search by filename or by version name and date. Whiteboards shows recent files and boards directly inside folders chosen through **File → Add Folder**. Home paths start with `~`. For any other file use **File → Open**.
 
-- Scroll to move along the arc. It coasts and snaps to the nearest result. Reduce Motion disables the animation. Arrow keys select a result immediately. Click a row to select it, click the selected row again or press Return to open it. Escape dismisses Air.
+- Scroll to move along the arc. It coasts and snaps to the nearest result. Reduce Motion disables the animation. Arrow keys select a result immediately. Click a row to select it. Click it again, press Return, or click well to the right of the results to open it in the focused pane. Escape dismisses Air without opening anything.
 - **Drag a filename or version** in one continuous motion. The menu fades and the proposed half of the destination pane lights up. Drop at the left, right, top or bottom of any visible pane. Escape before release cancels. Repeat on a new pane to nest splits, up to four levels, four across and four down.
-- Drag dividers to resize. Focus a divider and use the arrow keys for smaller changes or Shift and an arrow for larger ones. In small windows, scroll to reach panes beyond the visible area. Close a pane with its ×. At least one live board remains in the workspace.
-- **Live panes** edit the file. Drag the current board to see it at another zoom. Views of the same board share edits, autosave, undo, history and chat. Each has its own camera and selection. Different files have independent histories. New, Open and Save target the active live pane. When viewing a snapshot, New and Open use the last live pane and Save is disabled.
-- **Version panes** keep a read-only snapshot alongside your work. Pan and zoom to compare it. Dropping or closing a version never restores it. Restore Version applies to its original open document and can be undone. If the source is closed, the comparison stays visible without a restore action.
+- **Place a tool** by hovering over an edge of any pane, then click the highlighted area. You can also press Tab to choose a pane, use the arrow keys to choose an edge and press Return. Escape cancels.
+- **Move a pane** by dragging its title strip to another pane’s edge. The original gap closes automatically. Press **⌘W** to close the focused pane. Its sibling fills the space.
+- Drag dividers to resize. Focus a divider and use the arrow keys for smaller changes or Shift and an arrow for larger ones. In small windows, scroll to reach panes beyond the visible area.
+- **Live panes** edit the file. Drag the current board to see it at another zoom. Views of the same board share edits, autosave, undo, history and chat. Each has its own camera and selection. Different files have independent histories. New and Open replace the focused pane. Save is disabled on historical views.
+- **Version panes** keep a read-only snapshot alongside your work. Pan and zoom to compare it. Dropping or closing a version never restores it. Restore Version applies to its original open document and can be undone. Use **Return to current board** to open the live document in that pane. A remaining tool or version keeps its source document open after you close the last canvas.
 - Pane arrangements last for the current window session. File contents and named history retain their existing persistence. Window layouts never go into the whiteboard JSON.
 
 ### Board chat
 
-**⌘⇧J** opens the transcript. Chat works on the whole active board. Ordinary selections do not change its scope. **Branch from here** starts another conversation through that reply. All branches share the same live document. Resolve a pending draft before branching. Closing the chat sidebar preserves the conversation until the last live view of its board closes or the app quits.
+**⌘⇧J** opens a transcript for the current document. Chat stays tied to that document when you focus another board. Ordinary selections do not change its scope. **Branch from here** starts another conversation through that reply. All branches share the same live document. Resolve a pending draft before branching. Closing Chat preserves the conversation until the last pane for its document closes or the app quits.
 
 ### Connect Codex
 
@@ -126,6 +132,6 @@ npm run package
 npm run test:e2e
 ```
 
-The desktop suite launches the packaged app with temporary boards and profiles. It exercises live JSON replacements, conflict recovery, and macOS document-open events. The release run and screenshots are in [the acceptance report](docs/ACCEPTANCE.md). The drawing and file contracts are in [the original implementation plan](docs/WHITEBOARD_IMPLEMENTATION_PLAN.md), with [appearance](docs/DARK_MODE_PLAN.md), [window, chat, and switcher](docs/WORKSPACE_PLAN.md), and [Codex edits, Settings, and zoom](docs/CODEX_EDITS_SETTINGS_PLAN.md), [trees and clipboard](docs/TREE_CLIPBOARD_PLAN.md), and [branch spacing, pointer selection and chat](docs/BRANCH_SELECTION_PLAN.md) covered separately.
+The desktop suite launches the packaged app with temporary boards and profiles. Set `WHITEBOARD_E2E_BACKGROUND=1` for background checks that should leave the Mac’s keyboard focus alone. It exercises live JSON replacements, conflict recovery, and macOS document-open events. The release run and screenshots are in [the acceptance report](docs/ACCEPTANCE.md). The drawing and file contracts are in [the original implementation plan](docs/WHITEBOARD_IMPLEMENTATION_PLAN.md), with [appearance](docs/DARK_MODE_PLAN.md), [window, chat, and switcher](docs/WORKSPACE_PLAN.md), and [Codex edits, Settings, and zoom](docs/CODEX_EDITS_SETTINGS_PLAN.md), [trees and clipboard](docs/TREE_CLIPBOARD_PLAN.md), and [branch spacing, pointer selection and chat](docs/BRANCH_SELECTION_PLAN.md) covered separately.
 
 Shantell Sans is bundled under the [SIL Open Font License](src/renderer/assets/OFL.txt).

@@ -4,6 +4,7 @@ export type HistoryStep = 'undo' | 'redo';
 export type VersionKind = 'initial' | 'automatic' | 'named' | 'external';
 export interface BoardVersion {
   id: number;
+  frame: number;
   name: string;
   kind: VersionKind;
   time: number;

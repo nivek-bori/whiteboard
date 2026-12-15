@@ -81,7 +81,7 @@ export const test = base.extend<{ desk: Desktop }>({
         executablePath: binary, args: ['--user-data-dir=' + path.join(dir, 'profile'), '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost'],
       });
       const page = await app.firstWindow();
-      page.on('pageerror', error => errors.push(error.message));
+      page.on('pageerror', error => errors.push(error.stack ?? error.message));
       await page.context().setOffline(true);
       await page.getByTestId('canvas').waitFor();
       await page.evaluate(async () => { await document.fonts.load('24px "Shantell Sans"'); });
@@ -89,6 +89,7 @@ export const test = base.extend<{ desk: Desktop }>({
       expect(errors).toEqual([]);
     } finally {
       if (app && info.status !== info.expectedStatus) {
+        if (errors.length) console.error(errors.join('\n'));
         const page = app.windows()[0];
         if (page) {
           await mkdir(info.outputDir, {recursive:true});

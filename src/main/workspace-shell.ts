@@ -157,7 +157,8 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
           altKey: key.alt, shiftKey: key.shift,
         }, isMac);
         const nativeEdit = nativeEditForChord(chord);
-        const command = chord === settingsShortcut ? 'settings'
+        const command = chord === 'CommandOrControl+W' ? 'close-pane'
+          : chord === settingsShortcut ? 'settings'
           : shortcutActions.find((action) => matchesShortcut(action, shortcuts[action], chord));
         if (!command && !nativeEdit && !pageZoomShortcuts.has(chord)) return;
         // Consume workspace accelerators and keep Chromium's page zoom inactive.
@@ -169,6 +170,9 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
         else if (nativeEdit) toggle('native-edit', nativeEdit);
       });
     },
+    closePaneItem: (): MenuItemConstructorOptions => ({
+      label: 'Close Pane', accelerator: 'CommandOrControl+W', click: () => toggle('close-pane'),
+    }),
     treeItem: (): MenuItemConstructorOptions => ({
       id: 'tree-toggle',
       label: shortcutNames.tree,

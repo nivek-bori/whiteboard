@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { Locator } from 'playwright';
 import { disk, expect, test, type Desktop } from './desktop';
 import { nativeKey, configureFixtureCodex } from './settings-helpers';
+import { openChat } from './tool-helpers';
 import { nativeAppearance } from './appearance-helper';
 
 async function controlS(d:Desktop) {
@@ -15,6 +16,10 @@ async function controlS(d:Desktop) {
 const nav = (d:Desktop)=>d.page.locator('.air-navigator');
 const panes = (d:Desktop)=>d.page.locator('[data-pane-id]');
 const main = (d:Desktop)=>d.page.locator('[data-pane-id="main"]');
+async function closePane(d:Desktop, pane:Locator) {
+  await pane.locator('.pane-caption').click();
+  await nativeKey(d,'W');
+}
 const row = (d:Desktop,label:string)=>nav(d).getByRole('option').filter({hasText:label}).first();
 async function openAir(d:Desktop,history=false) {
   await nativeKey(d,history?'H':'K',history);
@@ -55,7 +60,7 @@ async function place(d:Desktop,result:Locator,leaf:Locator,side:'top'|'left'|'bo
   const {page}=d;
   await page.mouse.move(start.x+10,start.y+start.height/2);
   await page.mouse.down();
-  await page.mouse.move(x,y,{steps:9});
+  await page.mouse.move(x,y,{steps:3});
   await expect(page.locator('.pane-drop-half')).toHaveAttribute('data-drop-side',side);
   if(cancel) await page.keyboard.press('Escape');
   await page.mouse.up();
@@ -71,7 +76,7 @@ async function createIn(d:Desktop,pane:Locator,text:string) {
 test('Air toggles by view, settles on scroll and yields the entire window to Settings',async({desk:d},info)=>{
   await fixture(d,12);
   await nativeAppearance(d.app,'dark');
-  await nativeKey(d,'J',true);
+  await openChat(d);
   await expect(d.page.getByRole('complementary',{name:'Chat'})).toBeVisible();
   const win=d.page.viewportSize()??await d.page.evaluate(()=>({width:innerWidth,height:innerHeight}));
   await controlS(d);
@@ -134,10 +139,10 @@ test('drag to split, cancel, edit and undo only in the active board, then share 
   await divider.press('Shift+ArrowLeft');
   await expect.poll(async()=>(await main(d).boundingBox())!.width).toBeLessThan(start);
   await d.page.screenshot({path:info.outputPath('nested.png')});
-  await duplicate.locator('[data-close-pane]').click();
+  await closePane(d,duplicate);
   await expect(panes(d)).toHaveCount(2);
   await expect(main(d).locator('[data-box-id]').filter({hasText:'Shared edit'})).toBeVisible();
-  await other.locator('[data-close-pane]').click();
+  await closePane(d,other);
   await expect(panes(d)).toHaveCount(1);
 });
 
@@ -173,13 +178,13 @@ test('two files keep independent chat and drafts when focus changes',async({desk
   await configureFixtureCodex(d);
   await openAir(d);
   await place(d,row(d,'Birch'),main(d),'right');
-  await nativeKey(d,'J',true);
+  await openChat(d);
   const chat=d.page.getByRole('complementary',{name:'Chat'});
   await chat.getByRole('textbox',{name:'Message'}).fill('Add a box named Added by Codex and connect it to an existing box.');
   await chat.getByRole('button',{name:'Send',exact:true}).click();
   await expect(chat.getByRole('button',{name:'Apply to board'})).toBeVisible();
   await main(d).getByTestId('canvas').click({position:{x:60,y:80}});
-  await expect(chat.getByRole('button',{name:'Apply to board'})).toHaveCount(0);
+  await expect(chat.getByRole('button',{name:'Apply to board'})).toBeVisible();
   await expect(main(d).locator('[data-draft-box-id]')).toHaveCount(0);
   await panes(d).filter({hasText:'Birch'}).getByTestId('canvas').click({position:{x:60,y:80}});
   await chat.getByRole('button',{name:'Apply to board'}).click();
@@ -208,7 +213,8 @@ test('multiple historical drops stay pinned when the live file reloads externall
   await place(d,row(d,'Before'),main(d),'right');
   await openAir(d,true);
   await place(d,row(d,'After'),panes(d).filter({hasText:'Before'}),'top');
-  const older=panes(d).filter({hasText:'Before'}),newer=panes(d).filter({hasText:'After'});
+  const older=panes(d).filter({hasText:'Before'}),newer=panes(d).filter({has:d.page.locator('[data-version-box]').filter({hasText:'Later'})});
+  await expect(newer.locator('.pane-caption')).toHaveText('Amber.whiteboard');
   await expect(older.locator('[data-version-box]')).toHaveCount(1);
   await expect(newer.locator('[data-version-box]')).toHaveCount(2);
   const original=await disk(file);
@@ -217,15 +223,16 @@ test('multiple historical drops stay pinned when the live file reloads externall
   await expect(main(d).locator('[data-box-id="a"]')).toHaveText('Live replacement');
   await expect(older.locator('[data-version-box="a"]')).toHaveText('Amber');
   await expect(newer.locator('[data-version-box="a"]')).toHaveText('Amber');
+  await expect(newer.locator('.pane-caption')).toHaveText('Amber.whiteboard · After');
   const camera=await older.locator('.wb-world').getAttribute('style');
   const beforeZoom=await newer.locator('.wb-world').getAttribute('style');
   await nativeKey(d,'-');
   await expect(newer.locator('.wb-world')).not.toHaveAttribute('style',beforeZoom!);
   expect(await older.locator('.wb-world').getAttribute('style')).toBe(camera);
   await d.page.screenshot({path:info.outputPath('compare.png')});
-  await newer.locator('[data-close-pane]').click();
+  await closePane(d,newer);
   await expect(panes(d)).toHaveCount(2);
-  await older.locator('[data-close-pane]').click();
+  await closePane(d,older);
   await expect(panes(d)).toHaveCount(1);
   expect(await disk(file)).toEqual(original);
 });
@@ -239,13 +246,13 @@ test('a canceled last-view close preserves its draft and a background document s
   await expect(unsaved).toHaveCount(1);
   await createIn(d,unsaved,'Keep me');
   await d.app.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:2,checkboxChecked:false});});
-  await unsaved.locator('[data-close-pane]').click();
+  await closePane(d,unsaved);
   await expect(unsaved.locator('[data-box-id]')).toHaveText('Keep me');
   await createIn(d,main(d),'Unrelated');
   await expect(main(d).locator('[data-box-id]')).toHaveCount(2);
   await expect(unsaved.locator('[data-box-id]')).toHaveText('Keep me');
   await d.app.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:1,checkboxChecked:false});});
-  await unsaved.locator('[data-close-pane]').click();
+  await closePane(d,unsaved);
   await expect(panes(d)).toHaveCount(1);
 });
 

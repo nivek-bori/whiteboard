@@ -2,6 +2,7 @@ import { copyFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { disk, expect, templateFile, test, type Desktop } from './desktop';
 import { configureFixtureCodex, nativeKey } from './settings-helpers';
+import { chatPane, openChat } from './tool-helpers';
 
 async function openBoard(desk: Desktop) {
   const file = join(desk.dir, 'Field study.whiteboard');
@@ -24,9 +25,8 @@ test('Cmd-I no longer opens selection chat; normal chat is whole-board and draft
 
   await desk.box('What changed?').click();
   await nativeKey(desk, 'I');
-  await expect(page.getByRole('complementary', { name: 'Chat' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Show Chat Sidebar' }).click();
-  const chat = page.getByRole('complementary', { name: 'Chat' });
+  await expect(chatPane(desk)).toHaveCount(0);
+  const chat = await openChat(desk);
   await expect(chat.getByRole('combobox', { name: 'Scope' })).toHaveCount(0);
   await expect(chat.getByRole('textbox', { name: 'Message' })).toHaveAttribute('placeholder', 'Ask about this board…');
 
@@ -44,10 +44,8 @@ test('Cmd-I no longer opens selection chat; normal chat is whole-board and draft
 });
 
 test('transcript branches preserve the original conversation', async ({ desk }) => {
-  const { page } = desk;
   await openBoard(desk);
-  await page.getByRole('button', { name: 'Show Chat Sidebar' }).click();
-  const chat = page.getByRole('complementary', { name: 'Chat' });
+  const chat = await openChat(desk);
   const replies = chat.getByRole('group', { name: 'Assistant' });
   await ask(desk, 'First question');
   await expect(replies).toHaveCount(1);

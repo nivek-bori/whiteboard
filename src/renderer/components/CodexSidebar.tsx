@@ -13,11 +13,9 @@ interface CodexSidebarProps {
   draft: CodexDraft | null;
   isCurrentDocument(token: string): boolean;
   onDraftChange(token: string, draft: CodexDraft | null): void;
-  onViewDraft(composer: DOMRect): void;
+  onViewDraft(): void;
   onApplied(): void;
-  onClose(): void;
   connection: CodexConnectionControls;
-  boardTitle: string;
   canUndo: boolean;
   onUndo(): void;
 }
@@ -77,8 +75,8 @@ function describeDraft({ base, candidate }: CodexDraft) {
 }
 
 export function CodexSidebar({
-  token, visible, draft, draftVisible, onToggleLayer, isCurrentDocument, onDraftChange, onViewDraft, onApplied, onClose,
-  connection, boardTitle, canUndo, onUndo,
+  token, visible, draft, draftVisible, onToggleLayer, isCurrentDocument, onDraftChange, onViewDraft, onApplied,
+  connection, canUndo, onUndo,
 }: CodexSidebarProps) {
   const [message, setMessage] = useState('');
   const [branches, setBranches] = useState<Exchange[][]>([[]]);
@@ -119,8 +117,7 @@ export function CodexSidebar({
   }, []);
 
   useEffect(() => {
-    // A click in another live pane changes which transcript is visible.
-    // Keep keyboard focus on the board the user just clicked.
+    // Opening a tool must not take focus from a newly focused board.
     if (visible && !document.activeElement?.closest('[data-pane-id]')) {
       composer.current?.focus({ preventScroll: true });
     }
@@ -145,7 +142,7 @@ export function CodexSidebar({
     setMessage('');
     composer.current?.focus({ preventScroll: true });
 
-    const reply = await connection.send(question, {
+    const reply = await connection.send(token, question, {
       history: exchanges.map(({ question, answer }) => ({ question, answer })),
     });
     if (!current()) return;
@@ -231,7 +228,7 @@ export function CodexSidebar({
       return;
     }
     setViewedDraftId(draft.id);
-    onViewDraft(panel.current.getBoundingClientRect());
+    onViewDraft();
   }
 
   const connectionFailed = !checking && status !== null && !ready;
@@ -260,15 +257,8 @@ export function CodexSidebar({
 
   return (
     <aside className="codex-sidebar global-chat" hidden={!visible} aria-label="Chat" ref={panel}
-      onKeyDown={(event) => {
-        event.stopPropagation();
-        if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
-          event.preventDefault();
-          onClose();
-        }
-      }}>
+      onKeyDown={event => event.stopPropagation()}>
       <header className="codex-sidebar-header">
-        <strong>Board chat</strong>
         <div className="codex-sidebar-window-actions">
           {draft && <button type="button" className="codex-sidebar-icon" aria-label="Show draft layer"
             aria-pressed={draftVisible} onClick={onToggleLayer} title={draftVisible ? 'Hide draft layer' : 'Show draft layer'}>
@@ -284,12 +274,6 @@ export function CodexSidebar({
               <path d="m5 3-3 3 3 3M2 6h7a4 4 0 0 1 4 4v2" />
             </svg>
           </button>
-          <button type="button" aria-label="Close Chat" title="Close Chat" className="codex-sidebar-icon" onClick={onClose}>
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
-              strokeLinecap="round" aria-hidden="true">
-              <path d="m4 4 8 8m0-8-8 8" />
-            </svg>
-          </button>
         </div>
       </header>
       {branches.length > 1 && (
@@ -303,12 +287,6 @@ export function CodexSidebar({
         </div>
       )}
       <div className="codex-sidebar-transcript" ref={log}>
-        {(exchanges.length > 0 || waiting || branches.length > 1) && (
-          <div className="codex-sidebar-conversation">
-            <span>Conversation</span>
-            <h2>{boardTitle}</h2>
-          </div>
-        )}
         <div role="log" aria-label="Chat messages" tabIndex={exchanges.length > 0 ? 0 : undefined}>
           <ol className="codex-sidebar-messages">
             {exchanges.map(({ id, question, answer }, index) => {

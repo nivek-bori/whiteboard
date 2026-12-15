@@ -34,7 +34,11 @@ export function VersionPreview({board, layoutMode, onExit, onRestore, busy, ref}
       setCamera(fitCamera(measured.map(n=>n.rect),{w:el.clientWidth,h:el.clientHeight},1.5));
     };
     fit();
-    void document.fonts.ready.then(fit);
+    void document.fonts.ready.then(() => {
+      if (!active) return;
+      cache.current.clear();
+      fit();
+    });
     let width=el.clientWidth, height=el.clientHeight;
     const observer = new ResizeObserver(()=>{
       const dx=el.clientWidth-width, dy=el.clientHeight-height;

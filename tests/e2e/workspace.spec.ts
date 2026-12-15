@@ -3,6 +3,7 @@ import path from 'node:path';
 import { configureFixtureCodex, openSettings, nativeKey as shortcut } from './settings-helpers';
 import { test, expect, disk, templateFile, type Desktop } from './desktop';
 import { nativeAppearance } from './appearance-helper';
+import { chatPane, closeChat, openChat, placeCurrentToolOnMainRight } from './tool-helpers';
 
 async function nativeAccelerator(desk: Desktop, parent: string, label: string) {
   return desk.app.evaluate(({ Menu }, {parent, label}) => {
@@ -50,6 +51,7 @@ test('switcher lists filenames and paths and supports guarded new and open',asyn
   await desk.open(first); await expect(desk.box('What changed?')).toHaveCount(1);
   await desk.open(second); await expect(desk.box('Diagram label')).toHaveCount(1);
   expect(await nativeAccelerator(desk,'File','New')).toBe('CommandOrControl+N');
+  expect(await nativeAccelerator(desk,'File','Close Pane')).toBe('CommandOrControl+W');
   expect(await nativeAccelerator(desk,'File','Switch Whiteboard')).toBe('CommandOrControl+K');
   await switcherMenu(desk);
   const dialog=page.getByRole('dialog',{name:'Whiteboards',exact:true});
@@ -182,7 +184,7 @@ test('Air keeps the full result count, searches by keyboard and handles stale fi
   await expect(cards.first()).toHaveAccessibleName(/Board 49\.whiteboard, .*Board 49\.whiteboard/);
 });
 
-test('sidebar transcript keeps turns when toggled, stops replies, and records new shortcuts', async({desk},info)=>{
+test('chat transcript survives refocusing, closes with ⌘W, and uses the Open Chat shortcut', async({desk},info)=>{
   const {page}=desk;
   await desk.create('Graph fixture',180,150);
   const file=await desk.save('chat-test.whiteboard');
@@ -190,12 +192,14 @@ test('sidebar transcript keeps turns when toggled, stops replies, and records ne
   await configureFixtureCodex(desk);
   const viewport=page.getByTestId('canvas');
   const canvasBefore=await viewport.boundingBox();
-  await page.getByRole('button',{name:'Show Chat Sidebar'}).click();
-  const side=page.getByRole('complementary',{name:'Chat'});
+  const side=await openChat(desk);
+  const pane=chatPane(desk);
   await expect(side).toBeVisible();
-  const bounds=await side.boundingBox(); const w=await page.evaluate(()=>innerWidth);
-  expect(bounds!.x).toBeGreaterThan(w/2); expect(bounds!.x+bounds!.width).toBeCloseTo(w,0);
-  expect(bounds!.height).toBeGreaterThan(canvasBefore!.height * .8);
+  const w=await page.evaluate(()=>innerWidth);
+  await expect.poll(async()=>{const r=(await side.boundingBox())!;return r.x+r.width;}).toBeCloseTo(w,0);
+  const bounds=(await side.boundingBox())!;
+  expect(bounds.x).toBeGreaterThan(w/2);
+  expect(bounds.height).toBeGreaterThan(canvasBefore!.height * .8);
   expect((await viewport.boundingBox())!.width).toBeLessThan(canvasBefore!.width);
   await desk.box('Graph fixture').click();
   const inspector=page.locator('[data-selection-inspector]');
@@ -207,9 +211,7 @@ test('sidebar transcript keeps turns when toggled, stops replies, and records ne
   const input=side.getByRole('textbox',{name:'Message'}); const send=side.getByRole('button',{name:'Send',exact:true});
   await input.fill('What is on the board?'); await send.click();
   await expect(side.getByRole('group',{name:'Assistant'})).toContainText('Boxes: Graph fixture');
-  await page.getByRole('button',{name:'Hide Chat Sidebar'}).click();
-  await expect(side).toHaveCount(0);
-  await page.getByRole('button',{name:'Show Chat Sidebar'}).click();
+  await openChat(desk);
   await expect(side.getByRole('group',{name:'Assistant'})).toContainText('Boxes: Graph fixture');
   await input.fill('And previously?'); await send.click();
   await expect(side.getByRole('group',{name:'Assistant'}).last()).toContainText('Previous: What is on the board');
@@ -218,17 +220,22 @@ test('sidebar transcript keeps turns when toggled, stops replies, and records ne
   await side.getByRole('button',{name:'Stop',exact:true}).click();
   await expect(send).toBeVisible(); await expect(input).toHaveValue('Wait');
   const settings=await openSettings(desk);
-  await settings.getByRole('button',{name:'Change Chat Sidebar shortcut'}).click();
+  await settings.getByRole('button',{name:'Change Open Chat shortcut'}).click();
   await expect(settings.getByText('Press a shortcut. Escape cancels.',{exact:true})).toBeVisible();
   await page.keyboard.press('Meta+k');
   await expect(page.getByRole('dialog',{name:'Whiteboards',exact:true})).toHaveCount(0);
   await page.keyboard.press('Meta+Shift+l');
-  await expect.poll(()=>nativeAccelerator(desk,'View','Toggle Chat Sidebar')).toBe('CommandOrControl+Shift+L');
+  await expect.poll(()=>nativeAccelerator(desk,'View','Open Chat')).toBe('CommandOrControl+Shift+L');
   await expect(settings.getByRole('button',{name:/reset|default/i})).toHaveCount(0);
   await settings.getByRole('button',{name:'Done'}).click();
-  await shortcut(desk,'L',true); await expect(side).toHaveCount(0);
-  await shortcut(desk,'L',true); await expect(side).toBeVisible();
+  await closeChat(desk);
+  await shortcut(desk,'L',true);
+  await expect(page.locator('.pane-placement')).toBeVisible();
+  await placeCurrentToolOnMainRight(desk);
+  await expect(pane).toBeVisible();
+  await closeChat(desk);
   expect(await readFile(file,'utf8')).toBe(before);
+  await expect(pane).toHaveCount(0);
   await shortcut(desk,'N');
   await expect(desk.boxes).toHaveCount(0);
   await expect(page.getByText(/Previous: What is on the board/)).toHaveCount(0);

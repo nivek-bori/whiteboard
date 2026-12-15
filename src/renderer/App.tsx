@@ -5,20 +5,20 @@ import { splitPane } from '../shared/pane-layout';
 import type { FileAction, WindowState } from '../shared/ipc';
 import { initialPaneId } from '../shared/ipc';
 import type { WorkspaceToggle } from '../shared/workspace-shell';
-import { Documents, type Snapshot } from './documents';
+import { Documents, paneTitle, type Snapshot, type ToolKind } from './documents';
 import { WorkspaceHeader } from './components/WorkspaceShell';
 import { WorkspaceSettings } from './components/WorkspaceSettings';
 import { useCodexConnection } from './components/useCodexConnection';
 import { NamedVersionDialog } from './components/NamedVersionDialog';
-import { VersionPreview, type VersionHandle } from './components/VersionPreview';
+import type { VersionHandle } from './components/VersionPreview';
 import { ModelPicker } from './components/ModelPicker';
-import { CodexSidebar } from './components/CodexSidebar';
 import { AirNavigator, type AirItem } from './components/AirNavigator';
-import { DropHint, PaneWorkspace, targetAt, type Target } from './components/PaneWorkspace';
+import { PaneWorkspace } from './components/PaneWorkspace';
+import { DropHint, PanePlacement, targetAt, type Drag, type Target } from './components/PanePlacement';
 import './workspace.css';
 
 type View = 'switcher' | 'history';
-interface Drag { x:number; y:number; name:string; target:Target|null }
+interface Placement { kind:ToolKind; source:string; token:string }
 function message(error:unknown) {
   return String(error instanceof Error ? error.message : error).replace(/^Error invoking remote method .*?: Error: /,'');
 }
@@ -30,34 +30,50 @@ export default function App() {
   const [navigation, setNavigation] = useState<View|null>(null);
   const lastView = useRef<View>('switcher');
   const previousFocus = useRef<Element|null>(null);
-  const [chatOpen, setChatOpen] = useState(false);
+  const [placement,setPlacement] = useState<Placement|null>(null);
   const [naming,setNaming] = useState(false);
-  const [preview,setPreview] = useState<Snapshot|null>(null);
-  const previewRef = useRef<VersionHandle>(null);
-  const versions = useRef(new Map<string,VersionHandle>());
+  const views = useRef(new Map<string,VersionHandle>());
   const [modelPicker, setModelPicker] = useState(false);
   const [drag,setDrag] = useState<Drag|null>(null);
   const [error,setError] = useState('');
   const pending = useRef(false);
   const [busy,setBusy] = useState(false);
-  const doc = hub.live;
-  const state = doc?.state;
-  const selectedSnapshot = hub.bindings.get(hub.active)?.snapshot;
+  const binding = hub.bindings.get(hub.active);
+  const state = hub.live?.state;
   const layoutMode = state?.layoutMode ?? defaultTreeLayoutMode;
-  const blocked = !!(settings || navigation || modelPicker || naming || preview);
-  const connection = useCodexConnection(state?.token, chatOpen || settings);
+  const blocked = !!(settings || navigation || modelPicker || naming || placement);
+  const connection = useCodexConnection(state?.token, settings || [...hub.bindings.values()].some(view=>view.tool==='chat'));
+  const reportError = (e:unknown)=>setError(message(e));
 
-  function focusView(id=hub.active) {
+  const focusView = useCallback((id=hub.active)=>{
     requestAnimationFrame(()=>{
-      // Navigation may finish one frame after the user has already begun
-      // typing or pressed another shortcut. Never steal the new edit's caret.
       if (id !== hub.active || document.activeElement?.closest('[data-canvas-editor], .air-navigator, dialog[open]')) return;
-      (hub.editor(id) ?? versions.current.get(id))?.focus();
+      const leaf = document.querySelector<HTMLElement>('[data-pane-id="'+id+'"]');
+      leaf?.scrollIntoView({block:'nearest',inline:'nearest'});
+      if (hub.bindings.get(id)?.tool==='chat') {
+        leaf?.querySelector('textarea')?.focus({preventScroll:true});
+      } else (hub.editor(id) ?? views.current.get(id))?.focus();
     });
-  }
-  function showChat() {
-    setChatOpen(true);
-    requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>('.workspace-chat-host:not([hidden]) textarea')?.focus({preventScroll:true}));
+  },[hub]);
+
+  const cancelPlacement = useCallback(()=>{
+    if (pending.current) return;
+    setPlacement(null);
+    focusView();
+  },[focusView]);
+  function beginPlacement(kind:ToolKind) {
+    const source=hub.active;
+    const view=hub.bindings.get(source);
+    if (!view || view.snapshot || blocked || pending.current) return;
+    if (hub.editor(source) && !hub.editor(source)?.finish()) return;
+    const existing=hub.toolId(view.token,kind);
+    if (existing) {
+      if (kind==='graph') hub.select(source,view.selection ?? []);
+      hub.focus(existing);
+      focusView(existing);
+      return;
+    }
+    setPlacement({kind,source,token:view.token});
   }
   function dismissNavigation() {
     setDrag(null);
@@ -75,11 +91,12 @@ export default function App() {
       if (document.activeElement?.closest('[data-canvas-editor]')) return;
       if (old instanceof HTMLElement && old.isConnected && !old.closest('[inert],[hidden]')) {
         old.focus({preventScroll:true});
-      } else if (!navigation && !preview) focusView();
+      } else if (!navigation) focusView();
     });
   }
   function closeSettings() { setSettings(false); restoreFocus(); }
-  function closePreview() { setPreview(null);focusView(); }
+  function returnToBoard(id:string) { hub.showBoard(id);focusView(id); }
+
   function toggle(target:WorkspaceToggle, nativeEdit?:'cut'|'copy'|'paste') {
     const focused = document.activeElement;
     if (focused?.closest('[data-workspace-shortcut-recording]')) return;
@@ -94,15 +111,25 @@ export default function App() {
       return;
     }
     if (pending.current) return;
+    if (target==='close-pane') {
+      if (settings) closeSettings();
+      else if (placement) cancelPlacement();
+      else if (navigation) dismissNavigation();
+      else if (modelPicker) setModelPicker(false);
+      else if (naming) setNaming(false);
+      else closePane(hub.active);
+      return;
+    }
+    if (placement) return;
     if (target==='settings') {
       if (settings) closeSettings();
-      else if (!drag && (navigation || preview || modelPicker || naming || !hub.editor() || hub.editor()?.finish())) {
+      else if (!drag && (navigation || modelPicker || naming || !hub.editor() || hub.editor()?.finish())) {
         previousFocus.current = document.activeElement; setSettings(true);
       }
       return;
     }
     if (settings || naming) return;
-    if (target==='model-picker' && !navigation && !preview && !selectedSnapshot) {
+    if (target==='model-picker' && !navigation && !binding?.snapshot) {
       setModelPicker(!modelPicker); return;
     }
     if (modelPicker) return;
@@ -110,37 +137,24 @@ export default function App() {
       if (drag) return;
       if (navigation && (target==='sidebar' || target===navigation)) { dismissNavigation();return; }
       if (!navigation && hub.editor() && !hub.editor()?.finish()) return;
-      if (selectedSnapshot && hub.lastLive !== hub.liveId) {
-        hub.lastLive = hub.liveId;
-        window.boards.focusPane(hub.lastLive);
-        window.boards.focusPane(null);
-      }
-      setPreview(null);
       showView(target==='sidebar'?lastView.current:target);
       return;
     }
     if (navigation) return;
     if (target==='zoom-in' || target==='zoom-out') {
-      const view = preview ? previewRef.current : hub.editor() ?? versions.current.get(hub.active);
+      const view = hub.editor() ?? views.current.get(hub.active);
       view?.zoomStep(target==='zoom-in'?'in':'out');
       return;
     }
-    if (preview) return;
-    if (target==='chat') {
-      if (chatOpen) {setChatOpen(false);focusView();}
-      else if (!selectedSnapshot && hub.editor()?.finish()) showChat();
-      return;
-    }
+    if (target==='chat') {beginPlacement('chat');return;}
     if (target==='name-version') {
-      if (state && !selectedSnapshot && hub.editor()?.finish()) {
+      if (state && hub.editor()?.finish()) {
         previousFocus.current=document.activeElement; setNaming(true);
       }
       return;
     }
-    if (target==='local-graph' && (!focused?.closest('[data-workspace-controls]') || focused.closest('.local-graph'))) {
-      hub.editor()?.toggleLocalGraph();
-    }
-    if(target==='tree' && !editable && !focused?.closest('[data-workspace-controls]')) hub.editor()?.toggleTree();
+    if (target==='local-graph' && !editable) hub.editor()?.toggleLocalGraph();
+    if (target==='tree' && !editable && !focused?.closest('[data-workspace-controls]')) hub.editor()?.toggleTree();
   }
 
   useEffect(()=>window.workspaceShell.onToggle(toggle));
@@ -152,27 +166,22 @@ export default function App() {
     } else if (!blocked && id && id===hub.active) hub.editor(id)?.editHistory(action);
   }),[blocked,hub]);
   useEffect(()=>{
-    if (!preview) return;
-    window.boards.focusPane(null);
-    if (!settings) previewRef.current?.focus();
+    if (!binding?.snapshot || blocked) return;
     const key = (e:KeyboardEvent)=>{
-      if (e.key==='Escape' && !settings && !pending.current) {
-        e.preventDefault();setPreview(null);showView('history');
+      if (e.key==='Escape' && !pending.current) {
+        e.preventDefault();showView('history');
       }
     };
     window.addEventListener('keydown',key);
-    return ()=>{
-      window.removeEventListener('keydown',key);
-      window.boards.focusPane(hub.bindings.get(hub.active)?.snapshot ? null : hub.active);
-    };
-  },[preview,settings]);
+    return ()=>window.removeEventListener('keydown',key);
+  },[binding,blocked]);
   useEffect(()=>{
     let mounted=true;
     const offState=window.boards.onState(next=>hub.receive(next));
     const offReplace=window.boards.onPaneReplace(({paneId,state})=>{
       hub.bind(paneId,state);
       hub.focus(paneId,true);
-      setPreview(null);setModelPicker(false);setNaming(false);
+      setPlacement(null);setModelPicker(false);setNaming(false);
       setNavigation(null);setDrag(null);setError('');
       focusView(paneId);
     });
@@ -181,7 +190,7 @@ export default function App() {
       if(mounted && !hub.bindings.has(initialPaneId)) hub.bind(initialPaneId,first);
     }).catch(e=>{if(mounted)setError(message(e));});
     return ()=>{mounted=false;offState();offEditor();offReplace();};
-  },[hub]);
+  },[hub,focusView]);
 
   async function guard<T>(work:()=>Promise<T>):Promise<T|undefined>{
     if (pending.current) return;
@@ -192,119 +201,112 @@ export default function App() {
 
   async function loadVersion(item:Extract<AirItem,{kind:'version'}>):Promise<Snapshot> {
     const {token,entry}=item;
-    const origin = hub.docs.get(token);
-    if (!origin) throw new Error('The source board is no longer open.');
+    if (!hub.docs.has(token)) throw new Error('The source board is no longer open.');
     const board=await window.boardHistory.preview(token,entry.id);
     if (!hub.docs.has(token)) throw new Error('The source board changed while loading.');
-    return {token,id:entry.id,name:entry.name,filename:origin.state.filename ?? 'Untitled',board};
+    return {token,id:entry.id,name:entry.name,frame:entry.frame,board};
   }
 
   async function activate(item:AirItem) {
     return await guard(async()=>{
-      if(item.kind==='version') {
-        const value = await loadVersion(item);
-        setPreview(value);
+      const id=hub.active;
+      if (item.kind==='version') {
+        const snapshot=await loadVersion(item);
+        if (hub.bindings.get(id)?.token!==snapshot.token) return false;
+        hub.bindings.set(id,{token:item.token,snapshot});
+        hub.focus(id,true);
       } else if (!item.entry.current) {
-        const origin = hub.liveId;
-        if (hub.active!==origin) hub.focus(origin);
         if (!await window.boardLibrary.open(item.entry.path)) return false;
-      } else if(hub.active!==hub.liveId) hub.focus(hub.liveId);
+      } else if (binding?.snapshot || binding?.tool) hub.showBoard(id);
       setNavigation(null);
-      if (item.kind==='file') focusView();
+      focusView(id);
       return true;
     }) ?? false;
   }
 
-  async function drop(item:AirItem,x:number,y:number) {
-    const target=targetAt(hub,x,y);
-    setDrag(null);
-    if (!target?.legal) return false;
+  async function addPane(item:AirItem|Placement,target:Target) {
+    if (!target.legal) return false;
     return await guard(async()=>{
       const id=crypto.randomUUID();
       const next=splitPane(hub.root,target.id,id,target.side);
       if (!next) return false;
-      if (item.kind==='version') {
-        const snapshot=await loadVersion(item);
-        hub.bindings.set(id,{token:item.token,snapshot});
-      } else {
-        const added = item.entry.current
-          ? await window.boards.duplicatePane(hub.liveId,id)
-          : await window.boardLibrary.attach(item.entry.path,id);
-        hub.bind(id,added);
+      const source='source' in item ? item.source : hub.active;
+      const origin=hub.bindings.get(source);
+      if (!origin || ('token' in item && item.token!==origin.token)) return false;
+      const snapshot=item.kind==='version' ? await loadVersion(item) : undefined;
+      const added=item.kind==='file' && !item.entry.current
+        ? await window.boardLibrary.attach(item.entry.path,id)
+        : await window.boards.duplicatePane(source,id);
+      hub.bind(id,added);
+      if (snapshot) hub.bindings.set(id,{token:added.token,snapshot});
+      if ('source' in item) {
+        hub.bindings.set(id,{token:added.token,tool:item.kind,source,selection:origin.selection});
       }
       hub.root=next;
       hub.focus(id,true);
-      setNavigation(null);
-      requestAnimationFrame(()=>{
-        document.querySelector('[data-pane-id="'+id+'"]')?.scrollIntoView({block:'nearest',inline:'nearest'});
-        focusView(id);
-      });
+      setPlacement(null);setNavigation(null);
+      focusView(id);
       return true;
     }) ?? false;
+  }
+  async function drop(item:AirItem,x:number,y:number) {
+    const target=targetAt(hub,x,y);
+    setDrag(null);
+    return target ? addPane(item,target) : false;
   }
 
   function closePane(id:string) {
     if (blocked) return;
     void guard(async()=>{
-      const binding = hub.bindings.get(id);
-      if (!binding || (!binding.snapshot && !await window.boards.closePane(id))) return;
-      hub.remove(id);
-      focusView();
-    }).catch(e=>setError(message(e)));
+      const view = hub.bindings.get(id);
+      if (!view) return;
+      if (hub.root.kind==='leaf') {
+        await window.boards.action('close',view.token);
+      } else if (await window.boards.closePane(id)) {
+        hub.remove(id);
+        focusView();
+      }
+    }).catch(reportError);
   }
 
-  function restore(snapshot:Snapshot) {
-    if (!hub.docs.has(snapshot.token)) return;
+  function restore(id:string) {
+    const snapshot=hub.bindings.get(id)?.snapshot;
+    if (!snapshot) return;
     void guard(async()=>{
-      const source = hub.ids(snapshot.token)[0];
-      if (!source) return;
       if (!await window.boardHistory.restore(snapshot.token,snapshot.id)) throw new Error('Finish the current edit before restoring.');
-      hub.focus(source,true);setPreview(null);focusView(source);
-    }).catch(e=>setError(message(e)));
+      const source=hub.ids(snapshot.token)[0];
+      if (source) {hub.focus(source,true);focusView(source);}
+      else returnToBoard(id);
+    }).catch(reportError);
   }
 
   function action(id:string,operation:FileAction) {
     const owner=hub.forPane(id);
     if(!owner || hub.editor(id)?.isPointerActive())return;
-    void guard(async()=>{await window.boards.action(operation,owner.state.token);}).catch(e=>setError(message(e)));
+    void guard(async()=>{await window.boards.action(operation,owner.state.token);}).catch(reportError);
   }
 
-  const dialogOwner = (modelPicker || naming) && document.querySelector<HTMLElement>('[data-pane-id="'+hub.liveId+'"] .canvas-column');
-  const isOpen = useCallback((token:string)=>hub.docs.has(token),[hub]);
+  const dialogOwner = (modelPicker || naming) && document.querySelector<HTMLElement>('[data-pane-id="'+hub.active+'"] .pane-body');
+  const title = state && binding && hub.root.kind==='leaf' ? paneTitle(binding,state) : '';
   return <main className="workspace-root">
-    <div className="workspace-header-layer" data-workspace-controls inert={blocked}>
-      <WorkspaceHeader filename={selectedSnapshot?.name ?? state?.filename ?? 'Untitled'}
-        chatOpen={chatOpen && !selectedSnapshot} navigationOpen={navigation!==null} onChat={()=>toggle('chat')}
-        onSwitcher={()=>toggle('switcher')} onSettings={()=>toggle('settings')}/>
+    <div className="workspace-header-layer" data-workspace-controls inert={(blocked && !navigation) || settings || !!drag}
+      onKeyDown={e=>{if(navigation && e.key==='Escape'){e.preventDefault();dismissNavigation();}}}>
+      <WorkspaceHeader filename={title} chatDisabled={!binding || !!binding.snapshot}
+        chatOpen={!!state && !!hub.toolId(state.token,'chat')} navigationOpen={navigation!==null} onChat={()=>toggle('chat')}
+        onSwitcher={()=>navigation?dismissNavigation():toggle('switcher')} onSettings={()=>toggle('settings')}/>
     </div>
-    <div className="workspace-content" inert={!!(navigation || settings || preview)}>
-      <PaneWorkspace modal={modelPicker || naming} hub={hub} layoutMode={layoutMode} blocked={blocked} busy={busy}
-        chatOpen={chatOpen} close={closePane} action={action} showChat={showChat}
-        versions={versions.current} restore={id=>{const snap=hub.bindings.get(id)?.snapshot;if(snap)restore(snap);}}/>
-      {[...hub.docs].map(([token,record])=>{
-        const visible=chatOpen && state?.token===token && !selectedSnapshot;
-        return <div key={token} className="workspace-chat-host" data-workspace-controls inert={blocked} hidden={!visible}>
-          <CodexSidebar token={token} visible={visible && !blocked}
-            boardTitle={record.state.filename?.replace(/\.whiteboard$/i,'') || 'Untitled'}
-            onUndo={()=>void window.boardHistory.step(token,'undo').catch(e=>setError(message(e)))} canUndo={record.state.canUndo}
-            draft={record.draft} draftVisible={!!record.draft && !record.hidden}
-            onToggleLayer={()=>{record.hidden=!record.hidden;render();}} isCurrentDocument={isOpen}
-            onDraftChange={(source,draft)=>{if(hub.docs.get(source)===record){record.draft=draft;record.hidden=false;render();}}}
-            onClose={()=>{setChatOpen(false);focusView();}} connection={connection}
-            onApplied={()=>{if(hub.live===record)focusView();}}
-            onViewDraft={composer=>{record.hidden=false;render();hub.editor()?.fitDraft(composer);}}/>
-        </div>;
-      })}
+    <div className="workspace-content" inert={!!(navigation || settings || placement)}>
+      <PaneWorkspace connection={connection} modal={modelPicker || naming} hub={hub} layoutMode={layoutMode} blocked={blocked} busy={busy}
+        action={action} showChat={()=>beginPlacement('chat')} showGraph={()=>beginPlacement('graph')}
+        viewHandles={views.current} restore={restore} returnToBoard={returnToBoard} reportError={reportError}/>
     </div>
-    {preview && <div className="quick-preview" data-workspace-controls inert={settings}>
-      <VersionPreview ref={previewRef} board={preview.board} layoutMode={layoutMode} busy={busy} onExit={closePreview} onRestore={()=>restore(preview)}/>
-      <div className="preview-name">{preview.name} · {preview.filename} · Read only</div>
-    </div>}
     {navigation && state && <AirNavigator view={navigation} token={state.token} sequence={state.sequence}
-      inactive={settings} onSelect={showView} onDismiss={dismissNavigation} onSettings={()=>toggle('settings')}
+      inactive={settings} onSelect={showView} onDismiss={dismissNavigation}
       onActivate={activate} onCancelDrag={()=>setDrag(null)} onDrop={drop}
       onDrag={(item,x,y)=>setDrag({x,y,name:item.kind==='file'?item.entry.filename:item.entry.name,target:targetAt(hub,x,y)})}/>}
     {drag && <DropHint drag={drag}/>}
+    {placement && <PanePlacement hub={hub} tool={placement.kind} cancel={cancelPlacement}
+      place={target=>void addPane(placement,target).catch(e=>{setPlacement(null);reportError(e);})}/>}
     {modelPicker && dialogOwner && createPortal(<ModelPicker onDismiss={()=>setModelPicker(false)}/>,dialogOwner)}
     {naming && state && dialogOwner && createPortal(<NamedVersionDialog token={state.token} onDismiss={()=>{setNaming(false);restoreFocus();}}/>,dialogOwner)}
     {error && <div className="pane-error" role="alert">{error}<button onClick={()=>setError('')} aria-label="Dismiss error">×</button></div>}

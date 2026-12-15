@@ -41,18 +41,12 @@
   app-region: no-drag;
   -webkit-app-region: no-drag;
   padding: 2px;
-  border-radius: 9px;
-  background: var(--wb-surface);
-  box-shadow: var(--wb-floating-shadow);
 }
 
 .wb-workspace-actions button {
   appearance: none;
   color: var(--wb-ink);
   cursor: pointer;
-}
-
-.wb-workspace-actions button {
   display: grid;
   place-items: center;
   width: 30px;
@@ -63,9 +57,14 @@
   background: transparent;
 }
 
-.wb-workspace-actions button:hover,
-.wb-workspace-actions button[aria-expanded='true'] {
+.wb-workspace-actions button:enabled:hover,
+.wb-workspace-actions button:enabled[aria-expanded='true'] {
   background: var(--wb-hover);
+}
+
+.wb-workspace-actions button:disabled {
+  cursor: default;
+  opacity: .42;
 }
 
 .wb-workspace-actions button:focus-visible {

@@ -51,9 +51,12 @@ const filters = [{ name: 'Whiteboard', extensions: ['whiteboard'] }];
 
 const profile = app.commandLine.getSwitchValue('user-data-dir');
 if (profile) app.setPath('userData', resolve(profile));
+// Keep automated desktop checks in their isolated profile, off the user's desktop.
+const backgroundTest = !!profile && process.env.WHITEBOARD_E2E_BACKGROUND === '1';
+if (backgroundTest && process.platform === 'darwin') app.setActivationPolicy('prohibited');
 
 function state(source: BoardFile): WindowState {
-  return { ...source.snapshot(), sequence, layoutMode, canUndo: source.history?.canUndo ?? false };
+  return { ...source.snapshot(), sequence, layoutMode, historyFrame: source.history?.frame, canUndo: source.history?.canUndo ?? false };
 }
 
 function updateWindowTitle() {
@@ -459,7 +462,7 @@ function installMenu() {
         { label: 'Save', accelerator: 'CommandOrControl+S', click: menuAction('save') },
         { label: 'Save As…', accelerator: 'CommandOrControl+Shift+S', click: menuAction('save-as') },
         { type: 'separator' },
-        { label: 'Close', accelerator: 'CommandOrControl+W', click: menuAction('close') },
+        workspaceShell.closePaneItem(),
       ],
     },
     {
@@ -521,7 +524,10 @@ function createWindow() {
 
   target.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   target.webContents.on('will-navigate', (event) => event.preventDefault());
-  target.once('ready-to-show', () => target.show());
+  if (backgroundTest) {
+    target.setFocusable(false);
+    target.webContents.setBackgroundThrottling(false);
+  } else target.once('ready-to-show', () => target.show());
   target.on('page-title-updated', (event) => event.preventDefault());
   target.webContents.on('render-process-gone', () => {
     rendererReady = false;

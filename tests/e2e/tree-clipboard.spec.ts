@@ -56,6 +56,13 @@ async function worldAt(desk:Desktop,x:number,y:number) {
   },{x,y});
 }
 
+async function useRankedLayout(desk: Desktop) {
+  const settings = await openSettings(desk);
+  await settings.getByRole('combobox',{name:'Layout engine'}).selectOption('ranked');
+  await expect(settings.getByRole('group',{name:'Tree layout'})).toHaveAttribute('aria-busy','false');
+  await settings.getByRole('button',{name:'Done'}).click();
+}
+
 async function rankCount(desk: Desktop, ids?: readonly string[]) {
   return desk.boxes.evaluateAll((elements, wanted) => {
     const nodes = elements.filter(el => !wanted || wanted.includes(el.getAttribute('data-box-id')!));
@@ -64,6 +71,7 @@ async function rankCount(desk: Desktop, ids?: readonly string[]) {
 }
 
 test('Tree groups selected nodes; edges set depths, selection stays individual and one drag moves the group',async({desk},info)=>{
+  await useRankedLayout(desk);
   const {page}=desk;const file=await loadExample(desk);
   const ids=['parent','middle','child'];
   await chooseNodes(desk,ids);
@@ -154,6 +162,7 @@ test('right-click and configured keys share structured, plain, cut and cursor-pa
 });
 
 test('multi-parent levels, line-free branching and a full tree copied across boards',async({desk},info)=>{
+  await useRankedLayout(desk);
   await nativeTestClipboard(desk);
   const {page}=desk, file=path.join(desk.dir,'Research tree.whiteboard');
   await copyFile(path.resolve('examples/research-tree.whiteboard'),file);await desk.open(file);

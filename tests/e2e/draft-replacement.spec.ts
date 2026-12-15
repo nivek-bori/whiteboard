@@ -2,6 +2,7 @@ import { copyFile,readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test, expect } from './desktop';
 import { configureFixtureCodex } from './settings-helpers';
+import { openChat } from './tool-helpers';
 
 test('moving a whole tree in a draft paints exactly one instance of each label and connector',async({desk})=>{
   const {page}=desk, file=path.join(desk.dir,'Research.whiteboard');
@@ -10,8 +11,7 @@ test('moving a whole tree in a draft paints exactly one instance of each label a
   await desk.open(file);
   await expect(desk.boxes).toHaveCount(Object.keys(data.boxes).length);
   await configureFixtureCodex(desk);
-  await page.getByRole('button',{name:'Show Chat Sidebar'}).click();
-  const chat=page.getByRole('complementary',{name:'Chat'});
+  const chat=await openChat(desk);
   await chat.getByRole('textbox',{name:'Message'}).fill('Move the evidence tree to the right');
   await chat.getByRole('button',{name:'Send'}).click();
   await expect(chat.getByRole('button',{name:'Apply to board',exact:true})).toBeVisible();
