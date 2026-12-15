@@ -9,13 +9,13 @@ export const workspaceShellChannels = {
 
 export const shortcutNames = {
   new: 'New',
+  sidebar: 'Toggle Sidebar',
   switcher: 'Switch Whiteboard',
   chat: 'Toggle Chat Sidebar',
   history: 'Version History',
   'name-version': 'Name Version',
   tree: 'Tree / Untree',
   'local-graph': 'Local Graph',
-  'region-chat': 'Ask About Selection',
   'model-picker': 'Choose Model',
   'zoom-in': 'Zoom In',
   'zoom-out': 'Zoom Out',
@@ -36,13 +36,13 @@ export type NativeEditAction = Exclude<ClipboardAction, 'plain-copy'>;
 export const shortcutActions = Object.keys(shortcutNames) as ShortcutAction[];
 export const defaultShortcuts: Readonly<WorkspaceShortcuts> = {
   new: 'CommandOrControl+N',
+  sidebar: 'Control+S',
   switcher: 'CommandOrControl+K',
   chat: 'CommandOrControl+Shift+J',
   history: 'CommandOrControl+Shift+H',
   'name-version': 'CommandOrControl+Alt+N',
   tree: 'CommandOrControl+T',
   'local-graph': 'CommandOrControl+L',
-  'region-chat': 'CommandOrControl+I',
   'model-picker': 'CommandOrControl+/',
   'zoom-in': 'CommandOrControl+=',
   'zoom-out': 'CommandOrControl+-',
@@ -51,6 +51,9 @@ export const defaultShortcuts: Readonly<WorkspaceShortcuts> = {
   cut: 'CommandOrControl+X',
   paste: 'CommandOrControl+V',
 };
+export function defaultWorkspaceShortcuts(isMac: boolean): Readonly<WorkspaceShortcuts> {
+  return isMac ? defaultShortcuts : { ...defaultShortcuts, sidebar: 'CommandOrControl+Alt+S' };
+}
 export const settingsShortcut = 'CommandOrControl+,';
 
 export interface WorkspaceShellBridge {

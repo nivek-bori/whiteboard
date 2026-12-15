@@ -93,10 +93,10 @@ test('styles mixed canvas selections in one undo and renders saved styles in bot
   });
 
   await page.getByRole('button', { name: 'Switch Whiteboard', exact: true }).click();
-  const card = page.getByRole('button', { name: 'Styled graph.whiteboard', exact: true });
-  await expect(card).toHaveAttribute('aria-current', 'page');
+  const card = page.getByRole('option', { name: /^Styled graph\.whiteboard,/ });
+  await expect(card).toHaveAttribute('aria-selected', 'true');
   await card.click();
-  await expect(page.getByRole('region', { name: 'Whiteboards', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Whiteboards', exact: true })).toHaveCount(0);
   await expect(source).toHaveAttribute('data-board-color', 'yellow');
 });
 

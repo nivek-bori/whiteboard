@@ -3,7 +3,7 @@ import path from 'node:path';
 import { test, expect } from './desktop';
 import { nativeKey } from './settings-helpers';
 
-test('resizes the graph and keeps controls and popups inside the remaining board', async({desk})=>{
+test('resizes the graph, centers the picker on the board, and covers the workspace with Settings', async({desk})=>{
   const {page}=desk, file=path.join(desk.dir,'Panel layout.whiteboard');
   await copyFile(path.resolve('examples/research-tree.whiteboard'),file);
   await desk.open(file);
@@ -30,8 +30,31 @@ test('resizes the graph and keeps controls and popups inside the remaining board
   const modal=(await picker.boundingBox())!;
   expect(modal.x+modal.width/2).toBeCloseTo(board.x+board.width/2,0);
   await page.keyboard.press('Escape'); await chat.getByRole('button',{name:'Close Chat'}).click();
+  await page.getByRole('button',{name:'Show Chat Sidebar'}).click();
+  await nativeKey(desk,'K');
+  const air=page.getByRole('dialog',{name:'Whiteboards',exact:true});
+  const search=air.getByRole('combobox',{name:'Search whiteboards'});
+  await search.fill('Panel layout');
   await nativeKey(desk,'H',true);
-  const hist=page.getByRole('complementary',{name:'Version History'});
-  const restore=(await hist.getByRole('button',{name:'Restore Version'}).boundingBox())!;
-  expect(restore.y+restore.height).toBeGreaterThan((await hist.boundingBox())!.height-30);
+  await expect(page.getByRole('dialog',{name:'Version History',exact:true})).toBeVisible();
+  await nativeKey(desk,'K');
+  await expect(air).toBeVisible();
+  await expect(search).toHaveValue('Panel layout');
+  await air.getByRole('button',{name:'Settings'}).click();
+  const settings=page.getByRole('dialog',{name:'Settings',exact:true});
+  await expect(settings).toBeVisible();
+  const viewport=await page.evaluate(()=>({w:innerWidth,h:innerHeight}));
+  const settingsBounds=(await settings.boundingBox())!;
+  expect(Math.abs(settingsBounds.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(settingsBounds.y)).toBeLessThanOrEqual(1);
+  expect(Math.abs(settingsBounds.width-viewport.w)).toBeLessThanOrEqual(1);
+  expect(Math.abs(settingsBounds.height-viewport.h)).toBeLessThanOrEqual(1);
+  await expect(page.locator('.workspace-chat-host:not([hidden])')).toHaveCount(1);
+  await expect(page.locator('.local-graph')).toHaveCount(1);
+  expect(await page.evaluate(()=>!!document.elementFromPoint(innerWidth-12,innerHeight/2)?.closest('dialog.wb-settings'))).toBe(true);
+  await settings.getByRole('button',{name:'Done'}).click();
+  await expect(air).toBeVisible();
+  await expect(search).toHaveValue('Panel layout');
+  await page.keyboard.press('Escape');
+  await expect(air).toHaveCount(0);
 });

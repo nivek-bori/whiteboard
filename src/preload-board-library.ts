@@ -15,6 +15,7 @@ const bridge: BoardLibraryBridge = {
     return () => { ipcRenderer.removeListener(boardLibraryIpc.refresh, listener); };
   },
   open: (path) => ipcRenderer.invoke(boardLibraryIpc.open, path),
+  attach: (path, paneId) => ipcRenderer.invoke(boardLibraryIpc.attach, path, paneId),
 };
 
 contextBridge.exposeInMainWorld('boardLibrary', bridge);

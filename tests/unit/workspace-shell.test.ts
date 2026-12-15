@@ -7,7 +7,7 @@ import type { BrowserWindow, IpcMainInvokeEvent } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initWorkspaceShell, workspaceWindowOptions } from '../../src/main/workspace-shell';
 import {
-  defaultShortcuts, formatWorkspaceShortcut, settingsShortcut, shortcutActions, shortcutFromKey, validateShortcut,
+  defaultShortcuts, defaultWorkspaceShortcuts, formatWorkspaceShortcut, settingsShortcut, shortcutActions, shortcutFromKey, validateShortcut,
   workspaceShellChannels as channels,
 } from '../../src/shared/workspace-shell';
 import type { ShortcutAction, WorkspaceShortcuts } from '../../src/shared/workspace-shell';
@@ -16,12 +16,12 @@ vi.mock('electron', () => ({ ipcMain: { handle: vi.fn() } }));
 
 const customShortcuts: WorkspaceShortcuts = {
   new: 'CommandOrControl+Shift+L',
+  sidebar: 'Alt+Shift+S',
   switcher: 'Alt+Shift+K',
   chat: 'CommandOrControl+Shift+G',
   history: 'Alt+Y', 'name-version': 'Alt+N',
   tree: 'CommandOrControl+Shift+T',
   'local-graph': 'Alt+L',
-  'region-chat': 'Alt+R',
   'model-picker': 'Alt+/',
   'zoom-in': 'CommandOrControl+Alt+Plus',
   'zoom-out': 'CommandOrControl+Alt+-',
@@ -98,6 +98,9 @@ describe('workspace shortcut chords', () => {
     expect(formatWorkspaceShortcut(defaultShortcuts.chat, false)).toBe('Ctrl+Shift+J');
     expect(formatWorkspaceShortcut('CommandOrControl+Plus', true)).toBe('⌘+');
     expect(formatWorkspaceShortcut('CommandOrControl+Plus', true, true)).toBe('Meta+plus');
+    expect(defaultShortcuts.sidebar).toBe('Control+S');
+    expect(shortcutFromKey({ ...event, ctrlKey: true, key: 's', code: 'KeyS' }, true)).toBe('Control+S');
+    expect(shortcutFromKey({ ...event, metaKey: true, key: 's', code: 'KeyS' }, true)).toBe('CommandOrControl+S');
   });
 });
 
@@ -161,8 +164,8 @@ describe('workspace shell IPC and menu', () => {
     expect(invoke(channels.getShortcuts)).toEqual(defaultShortcuts);
     const items = [menu.newItem(newBoard), menu.switcherItem(), ...menu.viewItems(), ...menu.clipboardItems(), menu.treeItem(), menu.settingsItem()];
     expect(items.map(({ accelerator }) => accelerator)).toEqual([
-      defaultShortcuts.new, defaultShortcuts.switcher, defaultShortcuts.chat,
-      defaultShortcuts['local-graph'], defaultShortcuts['region-chat'], defaultShortcuts['model-picker'], defaultShortcuts.history, defaultShortcuts['name-version'],
+      defaultShortcuts.new, defaultShortcuts.switcher, defaultShortcuts.sidebar, defaultShortcuts.chat,
+      defaultShortcuts['local-graph'], defaultShortcuts['model-picker'], defaultShortcuts.history, defaultShortcuts['name-version'],
       defaultShortcuts['zoom-in'], defaultShortcuts['zoom-out'], defaultShortcuts.copy,
       defaultShortcuts['plain-copy'], defaultShortcuts.cut, defaultShortcuts.paste,
       defaultShortcuts.tree, settingsShortcut,
@@ -171,7 +174,7 @@ describe('workspace shell IPC and menu', () => {
     expect(newBoard).toHaveBeenCalledTimes(1);
     expect(webContents.send.mock.calls).toEqual(
       [
-        [channels.toggle, 'switcher'], [channels.toggle, 'chat'], [channels.toggle, 'local-graph'], [channels.toggle, 'region-chat'],
+        [channels.toggle, 'switcher'], [channels.toggle, 'sidebar'], [channels.toggle, 'chat'], [channels.toggle, 'local-graph'],
         [channels.toggle, 'model-picker'], [channels.toggle, 'history'], [channels.toggle, 'name-version'], [channels.toggle, 'zoom-in'],
         [channels.toggle, 'zoom-out'], [channels.toggle, 'copy', 'copy'], [channels.toggle, 'plain-copy'],
         [channels.toggle, 'cut', 'cut'], [channels.toggle, 'paste', 'paste'], [channels.toggle, 'tree'], [channels.toggle, 'settings'],
@@ -189,7 +192,7 @@ describe('workspace shell IPC and menu', () => {
     expect(menu.switcherItem().accelerator).toBe(customShortcuts.switcher);
     expect(menu.treeItem().accelerator).toBe(customShortcuts.tree);
     expect(menu.viewItems().map(({ accelerator }) => accelerator)).toEqual([
-      customShortcuts.chat, customShortcuts['local-graph'], customShortcuts['region-chat'], customShortcuts['model-picker'], customShortcuts.history, customShortcuts['name-version'], customShortcuts['zoom-in'], customShortcuts['zoom-out'],
+      customShortcuts.sidebar, customShortcuts.chat, customShortcuts['local-graph'], customShortcuts['model-picker'], customShortcuts.history, customShortcuts['name-version'], customShortcuts['zoom-in'], customShortcuts['zoom-out'],
     ]);
     expect(menu.clipboardItems().map(({ accelerator }) => accelerator)).toEqual([
       customShortcuts.copy, customShortcuts['plain-copy'], customShortcuts.cut, customShortcuts.paste,
@@ -240,19 +243,46 @@ describe('workspace shell IPC and menu', () => {
     );
   });
 
+  it.skipIf(!isMac)('routes native macOS Control-S to the Air navigator and leaves Command-S for Save', () => {
+    setup().attachShortcuts(target, newBoard);
+    webContents.send.mockClear();
+    const controlS = keyDown('s', 'KeyS', { meta: false, control: true });
+    expect(controlS).toHaveBeenCalledTimes(1);
+    expect(webContents.send).toHaveBeenCalledWith(channels.toggle, 'sidebar');
+    webContents.send.mockClear();
+    const commandS = keyDown('s', 'KeyS', { meta: true, control: false });
+    expect(commandS).not.toHaveBeenCalled();
+    expect(webContents.send).not.toHaveBeenCalled();
+  });
+
   it('migrates the legacy chat binding on startup', () => {
     writeFileSync(join(profile, 'workspace-shell.json'), JSON.stringify({ chatShortcut: customShortcuts.chat }));
     const menu = setup();
-    expect(menu.viewItems()[0].accelerator).toBe(customShortcuts.chat);
+    expect(menu.viewItems()[1].accelerator).toBe(customShortcuts.chat);
     expect(invoke(channels.getShortcuts)).toEqual({ ...defaultShortcuts, chat: customShortcuts.chat });
     expect(readSettings()).toEqual({ shortcuts: { ...defaultShortcuts, chat: customShortcuts.chat } });
   });
 
+  it('migrates away the selection-chat binding and installs the Air sidebar shortcut', () => {
+    const { sidebar: _sidebar, ...priorBindings } = defaultShortcuts;
+    writeFileSync(join(profile, 'workspace-shell.json'), JSON.stringify({ shortcuts: {
+      ...priorBindings,
+      'region-chat': 'CommandOrControl+I',
+    } }));
+    const expected = { ...defaultWorkspaceShortcuts(isMac) };
+    const menu = setup();
+    expect(invoke(channels.getShortcuts)).toEqual(expected);
+    expect(menu.viewItems().some(({ id }) => id === 'region-chat')).toBe(false);
+    expect(menu.viewItems().find(({ id }) => id === 'sidebar')?.accelerator).toBe(expected.sidebar);
+    expect(readSettings().shortcuts.sidebar).toBe(expected.sidebar);
+    expect(readSettings().shortcuts).not.toHaveProperty('region-chat');
+  });
+
   it('keeps an existing assignment to Command-T when upgrading a 1.4 profile', () => {
-    const {tree: _newAction, ...old} = defaultShortcuts;
+    const {tree: _newAction, sidebar: _sidebar, ...old} = defaultShortcuts;
     writeFileSync(join(profile, 'workspace-shell.json'), JSON.stringify({shortcuts:{...old,chat:defaultShortcuts.tree}}));
     const menu = setup();
-    expect(menu.viewItems()[0].accelerator).toBe(defaultShortcuts.tree);
+    expect(menu.viewItems()[1].accelerator).toBe(defaultShortcuts.tree);
     expect(menu.treeItem().accelerator).not.toBe(defaultShortcuts.tree);
     const migrated = invoke(channels.getShortcuts) as WorkspaceShortcuts;
     expect(migrated.chat).toBe(defaultShortcuts.tree);
@@ -314,7 +344,7 @@ describe('workspace shell IPC and menu', () => {
     mkdirSync(settings);
     expect(change('chat', customShortcuts.chat)).toMatchObject({ ok: false });
     expect(refreshMenu).not.toHaveBeenCalled();
-    expect(menu.viewItems()[0].accelerator).toBe(defaultShortcuts.chat);
+    expect(menu.viewItems()[1].accelerator).toBe(defaultShortcuts.chat);
     expect(readdirSync(profile)).toEqual(['workspace-shell.json']);
   });
 

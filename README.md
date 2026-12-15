@@ -29,7 +29,7 @@ The Apple Silicon bundle is **out/Whiteboard-darwin-arm64/Whiteboard.app**. Open
 - With the Select pointer, scroll with two fingers to pan. Click and drag from empty space to select any label or arrow the rectangle touches. Shift-drag adds to the selection. Escape cancels. Pinch zooms around the pointer. Click the lower-left percentage for Zoom In, Zoom Out, and Fit.
 - **⌘ S** chooses the first save location. Subsequent committed edits autosave. During conflicting edits, **Save My Copy** preserves the local draft separately, and **Use Disk Version** loads the external version.
 
-While editing a label, select characters and use **B**, **I**, or **U** in the formatting toolbar. Styles combine within a word or across lines. **⌘B** and **⌘U** also toggle bold and underline. **⌘I** opens a conversation about the selected passage.
+While editing a label, select characters and use **B**, **I**, or **U** in the formatting toolbar. Styles combine within a word or across lines. **⌘B**, **⌘I** and **⌘U** also toggle bold, italic and underline while editing text.
 
 New text uses Times New Roman. Flexible labels grow with their text. Right-click a text box to switch between fixed and flexible width. Fixing its width keeps the current size and wraps further typing. Selecting Text or Arrow immediately opens the style picker on the upper-right of the canvas.
 
@@ -37,7 +37,7 @@ New text uses Times New Roman. Flexible labels grow with their text. Right-click
 
 **⌘Z** and **⌘⇧Z** traverse committed board edits. The local history journal has no edit-count or age cutoff and reopens with a saved board on this Mac. History begins when this version first opens the board. Save As carries existing versions into the new board and then tracks it independently.
 
-**View → Name Version** saves a searchable checkpoint. **View → Version History** opens the left sidebar. The folder and history icons above search switch between whiteboards and versions of the current board. Select an entry to preview it, then use **Restore Version** to make it current. Restore is undoable. Automatic versions are created after 200 committed changes or when 24 hours have elapsed with changes since the last checkpoint.
+**View → Name Version** saves a searchable checkpoint. **View → Version History** opens the Air navigator over the workspace. Choose a version and press Return to preview it. Click **Restore Version** only when you want to replace the live contents. Restore is undoable. Automatic versions are created after 200 committed changes or when 24 hours have elapsed with changes since the last checkpoint.
 
 ## Trees and clipboard
 
@@ -62,35 +62,38 @@ The [field study example](examples/field-study.whiteboard) shows four branches a
 | Action | Shortcut | Behavior |
 | --- | --- | --- |
 | New whiteboard | **⌘N** | Starts an untitled document. A modified board goes through the usual Save, Discard, or Cancel prompt. |
-| Switch whiteboard | **⌘K** | Opens the Whiteboards view of the left sidebar with filename search focused. Arrow keys move between results. Return opens and Escape returns. |
+| Toggle sidebar | **⌃S** (Control-S) | Opens the most recently used navigator view, or dismisses it if already open. |
+| Switch whiteboard | **⌘K** | Opens Whiteboards from another view, or closes the navigator from Whiteboards. |
 | Toggle Chat | **⌘⇧J** | Shows or hides the chat sidebar. The current board keeps its draft and conversation while hidden. |
 | Tree / Untree | **⌘T** | Groups the selected shapes, or releases the selected members of one tree. |
 | Name Version | **⌘⌥N** | Saves a named checkpoint. |
-| Version History | **⌘⇧H** | Opens the searchable version list. |
+| Version History | **⌘⇧H** | Opens the active board’s versions, or closes the navigator from History. |
 | Local graph | **⌘L** | Opens or closes a resizable right pane. It stays empty when there is no tree selection. Click a node in the pane to explore its direct connections. |
-| Ask About Selection | **⌘I** | Pins the selected objects or highlighted passage in Board chat. |
 | Choose model | **⌘/** | Arrow keys choose a model. Enter advances to thinking level. Enter again saves the pair for Board chat. Escape cancels. |
 | Zoom in / out | **⌘+** or **⌘=** / **⌘−** | Zooms the local graph when it has focus. Otherwise zooms the board. Both use 1.25× steps. |
 | Copy / Plain Copy | **⌘C** / **⌘⇧C** | Copies the selection as a Whiteboard fragment or as text. |
 | Cut / Paste | **⌘X** / **⌘V** | Cuts selected objects or pastes at the canvas cursor. |
-| Open Settings | **⌘,** | Shows shortcuts, tree layout, and the Codex connection. |
+| Open Settings | **⌘,** | Opens Settings over all boards, chat and navigation. Close Settings to return to the previous view. |
 | Send a chat message | **⌘Return** | Sends your question, the current committed board graph and recent conversation to Codex. Return alone inserts a line break. |
 
 Open **Whiteboard → Settings** or click the gear. Select a shortcut to record a new binding for a workspace, tree, zoom, or canvas clipboard command. Escape cancels recording. Duplicate or reserved shortcuts are identified inline.
 
 The other top-right controls open the switcher and chat. The filename floats at the center of the window; the native traffic lights and transparent drag area sit above the canvas.
 
-### Find existing boards
+### Air navigation and panes
 
-The folder above search lists recent and folder-added whiteboards by filename, with the path underneath. Paths inside your home folder begin with `~`. Search by filename, choose a row with the arrow keys and press Return to open it. Escape closes the sidebar. **File → Add Folder…** lists boards directly inside a chosen folder. **File → Open…** opens a board anywhere. The catalog is local to this app profile.
+Press **⌃S** to open the last navigator view. Use the two tabs or **⌘K** and **⌘⇧H** to switch views. Search by filename or by version name and date. Whiteboards shows recent files and boards directly inside folders chosen through **File → Add Folder**. Home paths start with `~`. For any other file use **File → Open**.
+
+- Scroll to move along the arc. It coasts and snaps to the nearest result. Reduce Motion disables the animation. Arrow keys select a result immediately. Click a row to select it, click the selected row again or press Return to open it. Escape dismisses Air.
+- **Drag a filename or version** in one continuous motion. The menu fades and the proposed half of the destination pane lights up. Drop at the left, right, top or bottom of any visible pane. Escape before release cancels. Repeat on a new pane to nest splits, up to four levels, four across and four down.
+- Drag dividers to resize. Focus a divider and use the arrow keys for smaller changes or Shift and an arrow for larger ones. In small windows, scroll to reach panes beyond the visible area. Close a pane with its ×. At least one live board remains in the workspace.
+- **Live panes** edit the file. Drag the current board to see it at another zoom. Views of the same board share edits, autosave, undo, history and chat. Each has its own camera and selection. Different files have independent histories. New, Open and Save target the active live pane. When viewing a snapshot, New and Open use the last live pane and Save is disabled.
+- **Version panes** keep a read-only snapshot alongside your work. Pan and zoom to compare it. Dropping or closing a version never restores it. Restore Version applies to its original open document and can be undone. If the source is closed, the comparison stays visible without a restore action.
+- Pane arrangements last for the current window session. File contents and named history retain their existing persistence. Window layouts never go into the whiteboard JSON.
 
 ### Board chat
 
-**⌘⇧J** opens the transcript. **Branch from here** starts another conversation through that reply. Switch branches above the transcript. All branches share the same live board. Resolve a pending draft before branching. Closing the sidebar preserves the conversation until you switch boards or quit.
-
-Use **⌘I** to pin selected boxes, connectors or a highlighted text range to the composer. You can also choose **Selection** from the scope menu for selected objects. Clicking elsewhere leaves the scope pinned. Use **⌘I** again to replace it, or choose **Whole board** to clear it. The model receives the board for context. The app checks proposed changes against the pinned scope both before preview and at Apply.
-
-Deleting a selected box also removes its incident arrows. Deleting a selected connector preserves both boxes. A text range can be removed while its box still contains visible text. Select the box itself to remove the whole label. If an edit invalidates the selection, choose a new scope before sending.
+**⌘⇧J** opens the transcript. Chat works on the whole active board. Ordinary selections do not change its scope. **Branch from here** starts another conversation through that reply. All branches share the same live document. Resolve a pending draft before branching. Closing the chat sidebar preserves the conversation until the last live view of its board closes or the app quits.
 
 ### Connect Codex
 

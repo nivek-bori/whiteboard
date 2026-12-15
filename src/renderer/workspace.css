@@ -39,53 +39,6 @@
 .canvas-and-graph { width:100%; height:100%; display:flex; overflow:hidden; }
 .canvas-column { flex:1; position:relative; min-width:0; height:100%; overflow:hidden; }
 .canvas-column .wb-canvas-shell { position:absolute; inset:0; }
-.workspace-navigation {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  flex: none;
-  width: clamp(244px, 34vw, 520px);
-  max-width: 42%;
-  min-height: 0;
-  padding-top: 44px;
-  border-inline-end: 1px solid var(--wb-panel-border);
-  background: var(--wb-canvas);
-  color: var(--wb-ink);
-}
-.workspace-navigation-actions {
-  display: flex;
-  flex: none;
-  gap: 4px;
-  padding: 0 14px 5px;
-}
-.workspace-navigation-actions button {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-.workspace-navigation-actions button[aria-pressed] {
-  color: color-mix(in srgb, var(--wb-ink) 69%, var(--wb-canvas));
-}
-.workspace-navigation-actions button[aria-pressed]:hover { color: var(--wb-ink); }
-.workspace-navigation-actions button[aria-pressed="true"],
-.workspace-navigation-actions button[aria-pressed]:active { color: var(--wb-selection); }
-.workspace-navigation-actions .workspace-navigation-close:hover { background: var(--wb-hover); }
-.workspace-navigation-actions .workspace-navigation-close:active {
-  background: color-mix(in srgb, var(--wb-hover) 88%, var(--wb-ink));
-}
-.workspace-navigation-actions button:focus-visible {
-  outline: 2px solid var(--wb-selection);
-  outline-offset: 2px;
-}
-.workspace-navigation-close { margin-inline-start: auto; }
-.workspace-navigation-content { flex: 1; min-height: 0; }
 .workspace-content .workspace-chat-host {
   position:relative; inset:auto; bottom:auto; left:auto; right:auto; width:clamp(300px,30.5vw,460px);
   max-width:40%; min-width:0; height:100%; box-sizing:border-box; overflow:hidden; flex:none;
@@ -111,3 +64,13 @@
   .workspace-root .wb-model-panel { background:var(--wb-canvas); }
   .wb-toolbar, .workspace-root .wb-name-version { background:var(--wb-canvas); }
 }
+.quick-preview {position:absolute;inset:0;z-index:25;background:var(--wb-canvas)}
+.preview-name {position:absolute;top:10px;left:50%;transform:translateX(-50%);font:500 13px system-ui; color:var(--wb-ink);max-width:calc(100% - 200px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:8}
+.version-preview {outline:none;}
+.pane-error {position:absolute;left:50%;top:48px;transform:translateX(-50%);padding:9px 14px;border-radius:9px;box-shadow:var(--wb-floating-shadow);z-index:1001;display:flex;align-items:center;gap:13px;background:var(--wb-warning-surface);color:var(--wb-warning-ink);font-size:13px}
+.pane-error button {cursor:pointer;color:inherit;border:0;background:none;font-size:17px}
+.workspace-root:has(.air-navigator) .workspace-header-layer {visibility:hidden;}
+.workspace-root:has(.quick-preview) .workspace-header-layer {visibility:hidden;}
+.pane-body .wb-model-panel { max-height:calc(100% - 12px); overflow:auto; }
+.pane-body .wb-version-backdrop {overflow:auto;}
+.pane-body .wb-context-menu {max-height:calc(100% - 8px);overflow:auto;}

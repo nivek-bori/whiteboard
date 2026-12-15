@@ -12,6 +12,10 @@ export const ipc = {
   editorResult: 'boards:editor-result',
   edit: 'boards:edit',
   nativeEdit: 'boards:native-edit',
+  duplicatePane: 'boards:duplicate-pane',
+  focusPane: 'boards:focus-pane',
+  closePane: 'boards:close-pane',
+  paneReplace: 'boards:pane-replace',
 } as const;
 
 export const fileActions = ['new', 'open', 'save', 'save-as', 'close', 'copy', 'retry', 'use-disk'] as const;
@@ -35,6 +39,22 @@ export interface WindowState extends DocumentState {
   sequence: number;
   canUndo: boolean;
   layoutMode: TreeLayoutMode;
+}
+
+export const initialPaneId = 'main';
+
+export function isPaneId(value: unknown): value is string {
+  return typeof value === 'string' && /^[\w-]{1,128}$/.test(value);
+}
+
+export interface PaneReplacement {
+  paneId: string;
+  state: WindowState;
+}
+
+export interface NativeEdit {
+  action: 'undo' | 'redo';
+  paneId: string | null;
 }
 
 export interface EditorUpdate {
@@ -70,7 +90,11 @@ export interface BoardBridge {
   acknowledgeReload(response: ReloadResponse): void;
   editorResult(result: EditorResult): void;
   nativeEdit(action: 'undo' | 'redo'): void;
+  duplicatePane(sourcePaneId: string, paneId: string): Promise<WindowState>;
+  focusPane(paneId: string | null): void;
+  closePane(paneId: string): Promise<boolean>;
   onState(callback: (state: WindowState) => void): () => void;
+  onPaneReplace(callback: (replacement: PaneReplacement) => void): () => void;
   onEditorRequest(callback: (request: EditorRequest) => void): () => void;
-  onEdit(callback: (action: 'undo' | 'redo') => void): () => void;
+  onEdit(callback: (action: NativeEdit['action'], paneId: NativeEdit['paneId']) => void): () => void;
 }

@@ -7,7 +7,7 @@ import './preload-codex-chat';
 import { contextBridge, ipcRenderer } from 'electron';
 import type { IpcRendererEvent } from 'electron';
 import { ipc } from './shared/ipc';
-import type { BoardBridge } from './shared/ipc';
+import type { BoardBridge, NativeEdit } from './shared/ipc';
 
 function subscribe<T>(channel: string, callback: (value: T) => void) {
   const listener = (_event: IpcRendererEvent, value: T) => callback(value);
@@ -23,9 +23,13 @@ const bridge: BoardBridge = {
   acknowledgeReload: (response) => { ipcRenderer.send(ipc.reload, response); },
   editorResult: (result) => { ipcRenderer.send(ipc.editorResult, result); },
   nativeEdit: (action) => { ipcRenderer.send(ipc.nativeEdit, action); },
+  duplicatePane: (sourcePaneId, paneId) => ipcRenderer.invoke(ipc.duplicatePane, sourcePaneId, paneId),
+  focusPane: (paneId) => { ipcRenderer.sendSync(ipc.focusPane, paneId); },
+  closePane: (paneId) => ipcRenderer.invoke(ipc.closePane, paneId),
   onState: (callback) => subscribe(ipc.state, callback),
+  onPaneReplace: (callback) => subscribe(ipc.paneReplace, callback),
   onEditorRequest: (callback) => subscribe(ipc.editor, callback),
-  onEdit: (callback) => subscribe(ipc.edit, callback),
+  onEdit: (callback) => subscribe<NativeEdit>(ipc.edit, ({ action, paneId }) => callback(action, paneId)),
 };
 
 contextBridge.exposeInMainWorld('boards', bridge);

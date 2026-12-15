@@ -4,10 +4,11 @@ import { createModelPreferences } from './model-choice';
 import { modelIpc } from '../shared/model-choice';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from 'electron';
 import type { IpcMainEvent, IpcMainInvokeEvent, MenuItemConstructorOptions } from 'electron';
-import { stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve } from 'node:path';
-import { fileActions, ipc } from '../shared/ipc';
-import type { EditorCommand, EditorRequest, EditorResult, EditorUpdate, FileAction, ReloadResponse, WindowState } from '../shared/ipc';
+import { fileActions, initialPaneId, ipc, isPaneId } from '../shared/ipc';
+import type { EditorCommand, EditorRequest, EditorResult, EditorUpdate, FileAction, NativeEdit, ReloadResponse, WindowState } from '../shared/ipc';
 import { readLayoutMode, saveLayoutMode } from './layout-preference';
 import { defaultTreeLayoutMode, type TreeLayoutMode } from '../shared/tree-layout-mode';
 import { readAppearance, writeAppearance } from './appearance';
@@ -17,12 +18,12 @@ import { initBoardClipboard } from './board-clipboard';
 import { initBoardLibrary } from './board-library';
 import { initCodexChat } from './codex-chat';
 import { BoardFile, errorMessage, readBoardFile } from './board-file';
+import { canonicalDestination, isSameFile, PaneDocuments } from './pane-documents';
 
 declare const MAIN_WINDOW_WEBPACK_ENTRY: string;
 declare const MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY: string;
 
 let window: BrowserWindow | null = null;
-let document: BoardFile | null = null;
 let rendererReady = false;
 let sequence = 0;
 let layoutMode: TreeLayoutMode = defaultTreeLayoutMode;
@@ -36,7 +37,13 @@ let appearance: Appearance = 'system';
 let workspaceShell: ReturnType<typeof initWorkspaceShell>;
 let library: ReturnType<typeof initBoardLibrary>;
 let chat: ReturnType<typeof initCodexChat>;
-let cataloguedPath: string | null = null;
+const cataloguedPaths = new Map<string, string>();
+const documents = new PaneDocuments(releaseDocument);
+
+interface LivePane {
+  id: string;
+  source: BoardFile;
+}
 
 const pendingOpens: string[] = [];
 const editorRequests = new Map<number, { token: string; resolve: (allowed: boolean) => void }>();
@@ -49,30 +56,55 @@ function state(source: BoardFile): WindowState {
   return { ...source.snapshot(), sequence, layoutMode, canUndo: source.history?.canUndo ?? false };
 }
 
-function publish(source: BoardFile) {
+function updateWindowTitle() {
   const target = window;
-  if (!target || target.isDestroyed() || source !== document) return;
-  if (source.currentPath && source.currentPath !== cataloguedPath) {
-    cataloguedPath = source.currentPath;
+  if (!target || target.isDestroyed()) return;
+  const view = documents.active()?.snapshot();
+  target.setTitle(view ? `${view.filename ?? 'Untitled'}${view.dirty ? ' — Edited' : ''}` : 'Whiteboard');
+  if (process.platform === 'darwin') target.setDocumentEdited(view?.dirty ?? false);
+}
+
+function publish(source: BoardFile, replacedPane?: string): WindowState {
+  const target = window;
+  if (!target || target.isDestroyed() || documents.document(source.token) !== source) return state(source);
+  if (source.currentPath && source.currentPath !== cataloguedPaths.get(source.token)) {
+    cataloguedPaths.set(source.token, source.currentPath);
     library.remember(source.currentPath);
     library.refresh();
   }
   sequence += 1;
   const view = state(source);
-  target.setTitle(`${view.filename ?? 'Untitled'}${view.dirty ? ' — Edited' : ''}`);
-  if (process.platform === 'darwin') target.setDocumentEdited(view.dirty);
-  if (rendererReady) target.webContents.send(ipc.state, view);
+  if (documents.active() === source) updateWindowTitle();
+  if (rendererReady) {
+    if (replacedPane) target.webContents.send(ipc.paneReplace, { paneId: replacedPane, state: view });
+    target.webContents.send(ipc.state, view);
+  }
+  return view;
 }
 
-function setDocument(next: BoardFile) {
-  chat.reset();
-  cataloguedPath = null;
-  document?.close();
-  document = next;
-  next.history = new HistorySession(join(app.getPath('userData'), 'history'), next.currentPath, next.snapshot().board);
-  try { next.history.flush(); } catch { /* snapshot exposes the error; Retry reopens the journal. */ }
-  next.startWatching();
-  publish(next);
+function bindDocument(paneId: string, source: BoardFile, replace = false): WindowState {
+  if (!documents.document(source.token)) {
+    const history = new HistorySession(join(app.getPath('userData'), 'history'), source.currentPath, source.snapshot().board);
+    source.history = history;
+    try { history.flush(); } catch { /* Snapshot exposes the error; Retry reopens the journal. */ }
+    source.startWatching();
+  }
+  documents.bind(paneId, source);
+  return publish(source, replace ? paneId : undefined);
+}
+
+function releaseDocument(source: BoardFile) {
+  chat.reset(source.token);
+  cataloguedPaths.delete(source.token);
+  releaseEditorRequests(source.token);
+  try { source.close(); }
+  catch (error) { dialog.showErrorBox('Couldn’t close board history', errorMessage(error)); }
+}
+
+function replacementPane(): LivePane | undefined {
+  const id = documents.replacementPaneId;
+  const source = id && documents.pane(id);
+  return source ? { id, source } : undefined;
 }
 
 function trusted(event: IpcMainEvent | IpcMainInvokeEvent) {
@@ -82,7 +114,7 @@ function trusted(event: IpcMainEvent | IpcMainInvokeEvent) {
 
 function requestEditor(source: BoardFile, command: EditorCommand | 'finish' | 'allow-use-disk'): Promise<boolean> {
   const target = window;
-  if (!target || target.isDestroyed() || !rendererReady || source !== document) return Promise.resolve(false);
+  if (!target || target.isDestroyed() || !rendererReady || documents.document(source.token) !== source) return Promise.resolve(false);
   const timeoutMs = 5000;
   const request: EditorRequest = {
     ...(typeof command === 'string' ? { action: command } : command),
@@ -104,20 +136,22 @@ function requestEditor(source: BoardFile, command: EditorCommand | 'finish' | 'a
   });
 }
 
-function releaseEditorRequests() {
-  for (const request of editorRequests.values()) request.resolve(false);
-  editorRequests.clear();
+function releaseEditorRequests(token?: string) {
+  for (const [id, request] of editorRequests) {
+    if (token !== undefined && request.token !== token) continue;
+    editorRequests.delete(id);
+    request.resolve(false);
+  }
 }
 
 function enqueue<T>(operation: () => Promise<T>): Promise<T | undefined> {
-  const current = actionQueue.then(operation);
-  actionQueue = current.then(() => {}, (error: unknown) => {
+  return queueFileAction(operation).catch((error: unknown) => {
     const target = window;
     if (target && !target.isDestroyed()) {
       dialog.showErrorBox('Whiteboard', errorMessage(error));
     }
+    return undefined;
   });
-  return current.catch(() => undefined);
 }
 
 function drainOpenEvents() {
@@ -127,14 +161,10 @@ function drainOpenEvents() {
   }
 }
 
-async function isSameFile(left: string, right: string) {
-  if (resolve(left) === resolve(right)) return true;
-  try {
-    const [first, second] = await Promise.all([stat(left), stat(right)]);
-    return first.dev === second.dev && first.ino === second.ino;
-  } catch {
-    return false;
-  }
+async function isOpenDestination(source: BoardFile, path: string) {
+  if (!await documents.findPath(path, source)) return false;
+  source.reportSaveError('Choose a different path. This whiteboard is already open in another pane.');
+  return true;
 }
 
 async function chooseDestination(source: BoardFile, copy: boolean): Promise<boolean> {
@@ -144,20 +174,23 @@ async function chooseDestination(source: BoardFile, copy: boolean): Promise<bool
   const originalName = current ? basename(current, extname(current)) : 'Untitled';
   const defaultName = `${originalName}${copy ? ' Copy' : ''}.whiteboard`;
 
-  while (source === document && !target.isDestroyed()) {
+  while (documents.document(source.token) === source && !target.isDestroyed()) {
     const choice = await dialog.showSaveDialog(target, {
       title: copy ? 'Save a Copy' : 'Save Whiteboard',
       defaultPath: current ? join(dirname(current), defaultName) : defaultName,
       filters,
     });
     if (choice.canceled || !choice.filePath) return false;
-    const path = resolve(choice.filePath);
-    if (copy && current && await isSameFile(path, current)) {
-      source.reportSaveError('Choose a different path to preserve the original whiteboard.');
-      continue;
-    }
-
     try {
+      let path = await canonicalDestination(choice.filePath);
+      if (current && await isSameFile(path, current)) {
+        if (copy) {
+          source.reportSaveError('Choose a different path to preserve the original whiteboard.');
+          continue;
+        }
+        path = current;
+      }
+      if (await isOpenDestination(source, path)) continue;
       const destination = await source.prepareDestination(path);
       // A second confirmation ties permission to the exact existing bytes.
       // The native Save dialog may already have asked for general permission.
@@ -173,6 +206,7 @@ async function chooseDestination(source: BoardFile, copy: boolean): Promise<bool
         });
         if (overwrite.response !== 0) continue;
       }
+      if (await isOpenDestination(source, path)) continue;
       const result = await source.saveTo(destination);
       if (result === 'destination-changed') continue;
       return result === 'saved';
@@ -222,34 +256,43 @@ async function prepareLeave(source: BoardFile): Promise<boolean> {
   return !source.dirty || prepareLeave(source);
 }
 
-async function openPath(path: string): Promise<boolean> {
-  const source = document;
-  if (!source) return false;
-  const absolute = resolve(path);
-  if (source.currentPath && await isSameFile(source.currentPath, absolute)) {
-    await source.observe();
-    return true;
-  }
+async function openablePath(path: string, catalog: boolean) {
+  const canonical = await realpath(path);
+  if (catalog && canonical !== path) throw new Error('This catalog entry has moved.');
+  if (!(await stat(canonical)).isFile()) throw new Error('Choose a whiteboard file.');
+  await access(canonical, constants.R_OK);
+  return canonical;
+}
 
-  const resumeAutosave = source.pauseAutosave();
+async function openPath(path: string, pane = replacementPane(), catalog = false): Promise<boolean> {
+  if (!pane || documents.pane(pane.id) !== pane.source) return false;
+  const { id, source } = pane;
   try {
-    try {
-      await readBoardFile(absolute);
-    } catch (error) {
-      await showOpenError(absolute, error);
-      return false;
-    }
-    if (!await prepareLeave(source)) return false;
-    try {
-      setDocument(new BoardFile(await readBoardFile(absolute), publish));
+    const absolute = await openablePath(path, catalog);
+    const existing = await documents.findPath(absolute);
+    if (existing === source) {
+      await source.observe();
       return true;
-    } catch (error) {
-      await showOpenError(absolute, error);
-      return false;
     }
-  } finally {
-    resumeAutosave();
+
+    if (!existing) await readBoardFile(absolute);
+    return await leavePane(pane, async () => {
+      const destination = await openablePath(path, catalog);
+      const next = await documents.findPath(destination) ?? new BoardFile(await readBoardFile(destination), publish);
+      if (next !== source) bindDocument(id, next, true);
+      return true;
+    });
+  } catch (error) {
+    await showOpenError(path, error);
+    return false;
   }
+}
+
+async function attachPath(path: string, paneId: string): Promise<WindowState> {
+  if (!rendererReady || documents.pane(paneId) || documents.size === 0) throw new Error('This pane is unavailable.');
+  const absolute = await openablePath(path, true);
+  const source = await documents.findPath(absolute) ?? new BoardFile(await readBoardFile(absolute), publish);
+  return bindDocument(paneId, source);
 }
 
 async function showOpenError(path: string, error: unknown) {
@@ -281,24 +324,24 @@ async function useDisk(source: BoardFile) {
   }
 }
 
-async function perform(action: FileAction, token?: string) {
-  const source = document;
+async function perform(action: FileAction, source: BoardFile | undefined, pane: LivePane | undefined) {
   const target = window;
-  if (!source || !target || target.isDestroyed() || (token && source.token !== token)) return;
+  if (!target || target.isDestroyed() || (source && documents.document(source.token) !== source)) return;
+  if (action === 'close') return closeWindow(target);
+  if (!source) return;
   switch (action) {
     case 'new':
-      await leave(source, () => setDocument(new BoardFile(null, publish)));
-      break;
-    case 'open': {
-      const choice = await dialog.showOpenDialog(target, { filters, properties: ['openFile'] });
-      return !choice.canceled && Boolean(choice.filePaths[0]) && await openPath(choice.filePaths[0]);
-    }
-    case 'close':
-      await leave(source, () => {
-        closingWindow = true;
-        target.close();
+      if (!pane || pane.source !== source) return;
+      await leavePane(pane, async () => {
+        bindDocument(pane.id, new BoardFile(null, publish), true);
+        return true;
       });
       break;
+    case 'open': {
+      if (!pane || pane.source !== source || documents.pane(pane.id) !== source) return false;
+      const choice = await dialog.showOpenDialog(target, { filters, properties: ['openFile'] });
+      return !choice.canceled && Boolean(choice.filePaths[0]) && await openPath(choice.filePaths[0], pane);
+    }
     case 'use-disk':
       await useDisk(source);
       break;
@@ -309,7 +352,9 @@ async function perform(action: FileAction, token?: string) {
       if (!await requestEditor(source, 'finish')) break;
       if (action === 'retry') {
         if (source.retryDestination) {
-          if (await source.retry() === 'destination-changed') await chooseDestination(source, source.hasConflict);
+          if (await isOpenDestination(source, source.retryDestination.path) || await source.retry() === 'destination-changed') {
+            await chooseDestination(source, source.hasConflict);
+          }
         } else if (source.currentPath) {
           await source.retry();
         } else {
@@ -324,21 +369,60 @@ async function perform(action: FileAction, token?: string) {
   }
 }
 
-async function leave(source: BoardFile, onLeave: () => void) {
-  const resumeAutosave = source.pauseAutosave();
+async function leavePane({ id, source }: LivePane, onLeave: () => Promise<boolean>): Promise<boolean> {
+  if (documents.pane(id) !== source) return false;
+  if (!documents.isLastView(source)) return await requestEditor(source, 'finish') && onLeave();
+  return leaveDocuments([source], onLeave);
+}
+
+async function leaveDocuments(sources: BoardFile[], onLeave: () => boolean | Promise<boolean>): Promise<boolean> {
+  const resumeAutosave = sources.map(source => source.pauseAutosave());
   try {
-    if (await prepareLeave(source)) onLeave();
+    for (const source of sources) {
+      if (!await prepareLeave(source)) return false;
+    }
+    return await onLeave();
   } finally {
-    resumeAutosave();
+    for (const resume of resumeAutosave) resume();
   }
 }
 
-function menuAction(action: FileAction) {
-  return () => { void enqueue(() => perform(action)); };
+async function closeWindow(target: BrowserWindow) {
+  if (target !== window || target.isDestroyed() || closingWindow) return false;
+  return leaveDocuments(documents.all(), () => {
+    closingWindow = true;
+    target.close();
+    return true;
+  });
 }
 
-function sendEdit(action: 'undo' | 'redo') {
-  if (rendererReady && window && !window.isDestroyed()) window.webContents.send(ipc.edit, action);
+function menuAction(action: FileAction) {
+  return () => {
+    const target = window;
+    if (!target) return;
+    if (action === 'close') {
+      void enqueue(() => closeWindow(target));
+      return;
+    }
+    const pane = replacementPane();
+    const source = documents.active();
+    // Queue New/Open against the captured pane. Its previous file may
+    // already have been replaced by an earlier command in this queue.
+    void enqueue(async () => {
+      if (target !== window) return;
+      if (pane && (action === 'open' || action === 'new')) {
+        const current = documents.pane(pane.id);
+        if (current) await perform(action, current, {id:pane.id, source:current});
+      } else await perform(action, source, pane);
+    });
+  };
+}
+
+function sendEdit(action: NativeEdit['action']) {
+  if (rendererReady && window && !window.isDestroyed()) {
+    const edit: NativeEdit = { action, paneId: documents.focusedPaneId };
+    window.webContents.send(ipc.edit, edit);
+  }
 }
 
 const appearanceLabels: Record<Appearance, string> = { system: 'System', light: 'Light', dark: 'Dark' };
@@ -433,7 +517,7 @@ function createWindow() {
   });
   window = target;
   workspaceShell.attachShortcuts(target, menuAction('new'));
-  setDocument(new BoardFile(null, publish));
+  bindDocument(initialPaneId, new BoardFile(null, publish));
 
   target.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   target.webContents.on('will-navigate', (event) => event.preventDefault());
@@ -443,18 +527,18 @@ function createWindow() {
     rendererReady = false;
     releaseEditorRequests();
   });
-  target.on('focus', () => { void document?.observe(); });
+  target.on('focus', () => {
+    for (const source of documents.all()) void source.observe();
+  });
   target.on('close', (event) => {
     if (closingWindow || quitting) return;
     event.preventDefault();
-    void enqueue(() => perform('close'));
+    void enqueue(() => closeWindow(target));
   });
   target.on('closed', () => {
-    chat.reset();
     releaseEditorRequests();
     rendererReady = false;
-    document?.close();
-    document = null;
+    documents.clear();
     window = null;
   });
   void target.loadURL(MAIN_WINDOW_WEBPACK_ENTRY);
@@ -464,11 +548,12 @@ ipcMain.handle(ipc.setTreeLayout, (event, mode: unknown) => {
   if (!trusted(event)) throw new Error('Whiteboard renderer unavailable.');
   if (mode === layoutMode) return;
   layoutMode = saveLayoutMode(app.getPath('userData'), mode);
-  if (document) publish(document);
+  for (const source of documents.all()) publish(source);
 });
 function historyDocument(event: IpcMainInvokeEvent, token: unknown) {
-  if (!trusted(event) || !document || document.token !== token || !document.history) throw new Error('This board is no longer open.');
-  return document as BoardFile & { history: HistorySession };
+  const source = trusted(event) && documents.document(token);
+  if (!source || !source.history) throw new Error('This board is no longer open.');
+  return source as BoardFile & { history: HistorySession };
 }
 
 ipcMain.handle(historyIpc.list, (event, token: unknown) => historyDocument(event, token).history.flush().list());
@@ -476,17 +561,19 @@ ipcMain.handle(historyIpc.preview, (event, token: unknown, id: number) => {
   if (!Number.isSafeInteger(id)) throw new Error('Invalid version.');
   return historyDocument(event, token).history.flush().preview(id);
 });
-ipcMain.handle(historyIpc.name, async (event, token: unknown, name: string) => {
+ipcMain.handle(historyIpc.name, (event, token: unknown, name: string) => {
   const source = historyDocument(event, token);
-  if (!await requestEditor(source, 'finish') || source !== document) throw new Error('Finish the current board action first.');
-  source.history.flush().named(name);
-  publish(source);
+  return queueFileAction(async () => {
+    if (!await requestEditor(source, 'finish')) throw new Error('Finish the current board action first.');
+    source.history.flush().named(name);
+    publish(source);
+  });
 });
 
 async function applyHistory(source: BoardFile & { history: HistorySession }, action: HistoryStep | 'restore', id?: number) {
-  if (!await requestEditor(source, 'finish') || source !== document) return false;
+  if (!await requestEditor(source, 'finish')) return false;
   await source.observe();
-  if (source !== document || source.blocksCodexEdits) throw new Error('Finish the current action or resolve the file conflict first.');
+  if (source.blocksCodexEdits) throw new Error('Finish the current action or resolve the file conflict first.');
   const { generation, revision } = source.snapshot();
   const target = action === 'restore' ? source.history.flush().preview(id!) : source.history.prepare(action);
   if (!target) return false;
@@ -499,7 +586,7 @@ async function applyHistory(source: BoardFile & { history: HistorySession }, act
 }
 
 // Serialize rapid keyboard repeats with file-open/close actions but return errors to the initiating surface.
-function queueHistory<T>(operation: () => Promise<T>) {
+function queueFileAction<T>(operation: () => Promise<T>) {
   const result = actionQueue.then(operation);
   actionQueue = result.then(() => {}, () => {});
   return result;
@@ -507,37 +594,79 @@ function queueHistory<T>(operation: () => Promise<T>) {
 ipcMain.handle(historyIpc.step, (event, token: unknown, direction: HistoryStep) => {
   const source = historyDocument(event, token);
   if (direction !== 'undo' && direction !== 'redo') throw new Error('Unknown history action.');
-  return queueHistory(() => applyHistory(source, direction));
+  return queueFileAction(() => applyHistory(source, direction));
 });
 ipcMain.handle(historyIpc.restore, (event, token: unknown, id: number) => {
   const source = historyDocument(event, token);
   if (!Number.isSafeInteger(id)) throw new Error('Invalid version.');
-  return queueHistory(() => applyHistory(source, 'restore', id));
+  return queueFileAction(() => applyHistory(source, 'restore', id));
 });
 ipcMain.handle(ipc.start, (event) => {
-  if (!trusted(event) || !document) throw new Error('Whiteboard renderer unavailable.');
+  const source = trusted(event) && documents.pane(initialPaneId);
+  if (!source) throw new Error('Whiteboard renderer unavailable.');
   rendererReady = true;
   setImmediate(drainOpenEvents);
-  return state(document);
+  return state(source);
 });
 ipcMain.handle(ipc.action, (event, action: FileAction, token: string) => {
-  if (!trusted(event) || !fileActions.includes(action) || typeof token !== 'string') return;
-  return enqueue(() => perform(action, token));
+  if (!trusted(event) || !fileActions.includes(action)) return;
+  const source = documents.document(token);
+  if (!source || ((action === 'save' || action === 'save-as') && documents.focusedPaneId === null)) return;
+  const pane = replacementPane();
+  return enqueue(() => perform(action, source, pane));
+});
+ipcMain.on(ipc.focusPane, (event, paneId: unknown) => {
+  event.returnValue = null;
+  if (!trusted(event) || !rendererReady || (paneId !== null && !isPaneId(paneId))) return;
+  const previous = documents.active();
+  if (documents.focus(paneId) && documents.active() !== previous) {
+    updateWindowTitle();
+    library.refresh();
+    void documents.active()?.observe();
+  }
+});
+ipcMain.handle(ipc.duplicatePane, (event, sourcePaneId: unknown, paneId: unknown) => {
+  if (!trusted(event) || !rendererReady || !isPaneId(sourcePaneId) || !isPaneId(paneId)) throw new Error('This pane is unavailable.');
+  const source = documents.pane(sourcePaneId);
+  return queueFileAction(async () => {
+    if (!source || documents.pane(sourcePaneId) !== source || documents.pane(paneId)) {
+      throw new Error('This pane is unavailable.');
+    }
+    return bindDocument(paneId, source);
+  });
+});
+ipcMain.handle(ipc.closePane, async (event, paneId: unknown) => {
+  if (!trusted(event) || !rendererReady || !isPaneId(paneId)) return false;
+  const source = documents.pane(paneId);
+  if (!source) return false;
+  return await enqueue(async () => {
+    if (documents.size <= 1) return false;
+    return leavePane({ id: paneId, source }, async () => {
+      if (!documents.close(paneId)) return false;
+      updateWindowTitle();
+      library.refresh();
+      return true;
+    });
+  }) === true;
 });
 ipcMain.on(ipc.update, (event, message: EditorUpdate) => {
-  if (!trusted(event) || !message) return;
+  if (!trusted(event) || !message || !Number.isSafeInteger(message.revision) || message.revision < 0) return;
+  const source = documents.document(message.token);
   try {
-    document?.applyEditorUpdate(message);
+    source?.applyEditorUpdate(message);
   } catch (error) {
-    document?.reportSaveError(error);
+    source?.reportSaveError(error);
   }
 });
 ipcMain.on(ipc.reload, (event, response: ReloadResponse) => {
-  if (!trusted(event) || !response) return;
+  if (!trusted(event) || !response || typeof response.accepted !== 'boolean' ||
+      typeof response.active !== 'boolean' || !Number.isSafeInteger(response.activityVersion) || response.activityVersion < 0 ||
+      !Number.isSafeInteger(response.generation) || response.generation < 0) return;
+  const source = documents.document(response.token);
   try {
-    document?.acknowledgeReload(response);
+    source?.acknowledgeReload(response);
   } catch (error) {
-    document?.reportSaveError(error);
+    source?.reportSaveError(error);
   }
 });
 ipcMain.on(ipc.editorResult, (event, result: EditorResult) => {
@@ -574,26 +703,37 @@ app.whenReady().then(() => {
   initBoardClipboard({ trusted });
   workspaceShell = initWorkspaceShell({ ...host, refreshMenu: installMenu });
   library = initBoardLibrary({
-    ...host, open: async path => (await enqueue(() => openPath(path))) === true,
-    current: () => document ? { token: document.token, path: document.currentPath } : null,
+    ...host,
+    open: (path, origin) => {
+      const id = origin?.paneId;
+      const source = id && documents.pane(id);
+      if (!id || !source || source.token !== origin.token) return Promise.resolve(false);
+      return queueFileAction(() => openPath(path, { id, source }, true));
+    },
+    attach: (path, paneId) => queueFileAction(() => attachPath(path, paneId)),
+    current: () => {
+      const pane = replacementPane();
+      return pane ? { token: pane.source.token, path: pane.source.currentPath, paneId: pane.id } : null;
+    },
   });
   chat = initCodexChat({
     modelChoice: models.current,
     ...host,
-    document: () => {
-      if (!document) return null;
-      const { token, board, generation, revision } = document.snapshot();
-      return { token, board, generation, revision, blocked: document.blocksCodexEdits, path: document.currentPath };
+    document: (token?: string) => {
+      const source = token === undefined ? documents.active() : documents.document(token);
+      if (!source) return null;
+      const { board, generation, revision } = source.snapshot();
+      return { token: source.token, board, generation, revision, blocked: source.blocksCodexEdits, path: source.currentPath };
     },
-    applyEdit: async (base, board, signal) => {
-      const source = document;
-      if (!source || source.token !== base.token || signal.aborted) return false;
+    applyEdit: (base, board, signal) => queueFileAction(async () => {
+      const source = documents.document(base.token);
+      if (!source || signal.aborted) return false;
       await source.observe();
       const { revision, generation } = source.snapshot();
-      if (signal.aborted || source !== document || source.blocksCodexEdits ||
+      if (signal.aborted || source.blocksCodexEdits ||
           revision !== base.revision || generation !== base.generation) return false;
       return requestEditor(source, { action: 'apply-codex', revision, generation, board });
-    },
+    }),
   });
   appearance = readAppearance(host.userData);
   nativeTheme.themeSource = appearance;
@@ -602,8 +742,8 @@ app.whenReady().then(() => {
   });
   installMenu();
   const checkpointTimer = setInterval(() => {
-    const source = document;
-    if (source?.history && !source.history.error) {
+    for (const source of documents.all()) {
+      if (!source.history || source.history.error) continue;
       try { if (source.history.flush().checkpointIfDue()) publish(source); }
       catch (error) { source.reportSaveError(error); }
     }
@@ -624,18 +764,22 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 app.on('before-quit', (event) => {
-  if (quitting || !window || !document) return;
+  if (quitting) return;
+  if (!window) {
+    chat?.reset();
+    return;
+  }
   event.preventDefault();
   if (quitRequested) return;
   quitRequested = true;
   void enqueue(async () => {
     try {
-      const quit = () => {
+      await leaveDocuments(documents.all(), () => {
         quitting = true;
+        chat.reset();
         app.quit();
-      };
-      if (document) await leave(document, quit);
-      else quit();
+        return true;
+      });
     } finally {
       quitRequested = false;
     }

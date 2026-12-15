@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { ipcMain } from 'electron';
 import type { BrowserWindow, BrowserWindowConstructorOptions, IpcMainInvokeEvent, MenuItemConstructorOptions, WebContents } from 'electron';
 import {
-  clipboardActions, defaultShortcuts, isClipboardAction, isNativeEditAction, matchesShortcut, nativeEditForChord,
+  clipboardActions, defaultWorkspaceShortcuts, isClipboardAction, isNativeEditAction, matchesShortcut, nativeEditForChord,
   settingsShortcut, shortcutActions, shortcutFromKey, shortcutNames, validateShortcut, workspaceShellChannels,
 } from '../shared/workspace-shell';
 import type { ChatShortcutResult, NativeEditAction, ShortcutAction, WorkspaceShortcuts, WorkspaceToggle } from '../shared/workspace-shell';
@@ -21,7 +21,7 @@ export const workspaceWindowOptions: BrowserWindowConstructorOptions = isMac ? {
 } : {};
 
 function readShortcuts(userData: string): WorkspaceShortcuts {
-  const defaults = { ...defaultShortcuts };
+  const defaults = { ...defaultWorkspaceShortcuts(isMac) };
   try {
     const settings = JSON.parse(readFileSync(join(userData, settingsFilename), 'utf8')) as {
       chatShortcut?: unknown;
@@ -38,12 +38,12 @@ function readShortcuts(userData: string): WorkspaceShortcuts {
       candidate[action] = value;
     }
     // Only these defaults were introduced after the original workspace bindings.
-    const addedActions = [...clipboardActions, 'tree', 'local-graph', 'region-chat', 'model-picker', 'history', 'name-version'] as const;
+    const addedActions = [...clipboardActions, 'tree', 'local-graph', 'model-picker', 'history', 'name-version', 'sidebar'] as const;
     const missingActions = addedActions.filter((action) => !Object.hasOwn(stored, action));
     for (const action of missingActions) {
       if (validateShortcut(action, candidate[action], candidate, isMac).ok) continue;
       // Preserve older bindings when they already use a newly added shortcut default.
-      const fallbackKeys = [defaultShortcuts[action].slice(-1), ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+      const fallbackKeys = [defaults[action].slice(-1), ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
       const fallback = fallbackKeys.map((key) => `CommandOrControl+Alt+Shift+${key}`)
         .find((value) => validateShortcut(action, value, candidate, isMac).ok);
       if (fallback) candidate[action] = fallback;
@@ -181,7 +181,7 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
       accelerator: shortcuts[action],
       click: () => toggle(action, isNativeEditAction(action) ? action : undefined),
     })),
-    viewItems: (): MenuItemConstructorOptions[] => (['chat', 'local-graph', 'region-chat', 'model-picker', 'history', 'name-version', 'zoom-in', 'zoom-out'] as const).map((action) => ({
+    viewItems: (): MenuItemConstructorOptions[] => (['sidebar', 'chat', 'local-graph', 'model-picker', 'history', 'name-version', 'zoom-in', 'zoom-out'] as const).map((action) => ({
       id: action === 'chat' ? 'toggle-codex-sidebar' : action,
       label: shortcutNames[action],
       accelerator: shortcuts[action],

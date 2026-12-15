@@ -1,5 +1,15 @@
 # Whiteboard acceptance report
 
+## Whiteboard 1.15.0
+
+- Air replaces the old file and history list. The window-wide Settings surface covered Air, the graph and chat, then returned to the same search. Control-S, Command-K and Command-Shift-H toggled their intended views. Checked momentum, snapped selection, keyboard search, duplicate paths, removal of missing files, and Reduce Motion.
+- Dropped catalog items and multiple named versions on all four edges. Verified nested splits, keyboard resizing, cancellation, a guarded unsaved-pane close, shared live edits and independent history. An external replacement changed only the live board. Read-only snapshots kept their labels and independent cameras. Restore followed by Undo restored the live document.
+- Removed Ask About Selection from the menu, Settings, chat controls, prompt and request pipeline. Verified whole-board branches, drafts, undo, document isolation and conflicts with a synthetic CLI.
+- TypeScript and 125 focused unit and filesystem checks passed. Across focused packaged runs 33 distinct desktop cases passed. Repeated the three timing-sensitive flows three times each after fixing initial wheel handling, pointer capture and caret restoration. Tested with temporary profiles. The active user document was not used.
+- The pane arrangement is session-local. The active window keeps at least one editable board. Native Save is disabled on a historical view. A graph or chat still belongs to its board.
+
+[Air and panes implementation plan](AIR_PANES_PLAN.md)
+
 ## Whiteboard 1.14.0
 
 - Switched an open tree to Physics, checked local graph rendering, changed both sliders and relaunched in an isolated profile. Measured placements after reopening matched the adjusted view. The saved board remained byte-for-byte unchanged.

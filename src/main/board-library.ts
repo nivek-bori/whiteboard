@@ -4,6 +4,7 @@ import { lstat, mkdir, readdir, readFile, realpath, rename, stat, unlink, writeF
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { dialog, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import { boardLibraryIpc, type BoardCatalog, type BoardCatalogEntry } from '../shared/board-library';
+import { isPaneId, type WindowState } from '../shared/ipc';
 const maxRecent = 100;
 
 interface CatalogProfile {
@@ -11,12 +12,19 @@ interface CatalogProfile {
   folders: string[];
 }
 
+interface CurrentBoard {
+  path: string | null;
+  token: string;
+  paneId?: string;
+}
+
 interface BoardLibraryOptions {
   userData: string;
   window(): BrowserWindow | null;
   trusted(event: IpcMainInvokeEvent): boolean;
-  open(path: string): Promise<boolean>;
-  current?(): { path: string | null; token: string } | null;
+  open(path: string, origin?: CurrentBoard): Promise<boolean>;
+  attach(path: string, paneId: string): Promise<WindowState>;
+  current?(): CurrentBoard | null;
 }
 
 export function boardDisplayPath(path: string, home = homedir()) {
@@ -73,7 +81,7 @@ async function isMissingBoard(path: string): Promise<boolean> {
   }
 }
 
-export function initBoardLibrary({ userData, window, trusted, open: openDocument, current }: BoardLibraryOptions) {
+export function initBoardLibrary({ userData, window, trusted, open: openDocument, attach, current }: BoardLibraryOptions) {
   const profilePath = join(userData, 'board-library.json');
   const profile = readProfile(profilePath);
   const filenameOrder = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
@@ -152,6 +160,7 @@ export function initBoardLibrary({ userData, window, trusted, open: openDocument
     const currentPath = doc?.path ? await realpath(doc.path).catch(() => doc.path) : null;
     const entries = paths.filter(path => path !== currentPath).map(catalogEntry);
     if (doc) {
+      if (currentPath) permitted.add(currentPath);
       const active = currentPath ? catalogEntry(currentPath)
         : { filename: 'Untitled', path: 'current:' + doc.token, folder: '', displayPath: 'Untitled' };
       entries.unshift({ ...active, current: true });
@@ -186,15 +195,34 @@ export function initBoardLibrary({ userData, window, trusted, open: openDocument
     });
   }
 
-  ipcMain.handle(boardLibraryIpc.open, async (event, path: unknown) => {
-    if (!trusted(event) || typeof path !== 'string' || !permitted.has(path)) return false;
+  async function isAvailable(path: string) {
+    if (!permitted.has(path)) return false;
     if (!await isCanonical(path) || !(await stat(path).catch(() => null))?.isFile()) {
       await pruneIfMissing(path);
       return false;
     }
-    const opened = await openDocument(path);
+    return true;
+  }
+
+  ipcMain.handle(boardLibraryIpc.open, async (event, path: unknown) => {
+    if (!trusted(event) || typeof path !== 'string') return false;
+    const origin = current?.();
+    if (!await isAvailable(path)) return false;
+    const opened = await (origin ? openDocument(path, origin) : openDocument(path));
     if (!opened) await pruneIfMissing(path);
     return opened;
+  });
+
+  ipcMain.handle(boardLibraryIpc.attach, async (event, path: unknown, paneId: unknown) => {
+    if (!trusted(event) || !isPaneId(paneId) || typeof path !== 'string' || !await isAvailable(path)) {
+      throw new Error('This whiteboard is unavailable.');
+    }
+    try {
+      return await attach(path, paneId);
+    } catch (error) {
+      await pruneIfMissing(path);
+      throw error;
+    }
   });
 
   return { remember, addFolder, refresh };

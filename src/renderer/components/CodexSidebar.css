@@ -249,8 +249,7 @@
   justify-content: space-between;
 }
 
-.codex-sidebar-status,
-.codex-sidebar-scope-detail {
+.codex-sidebar-status {
   margin: 0;
   color: var(--chat-muted);
   font-size: 11px;
@@ -269,12 +268,6 @@
 
 .codex-sidebar-status.is-error {
   color: var(--wb-warning-ink);
-}
-
-.codex-sidebar-scope-detail {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .codex-sidebar-branch {

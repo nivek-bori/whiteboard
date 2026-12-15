@@ -1,8 +1,7 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { hasOwn, type Board } from '../../shared/board';
+import { hasOwn } from '../../shared/board';
 import { maxCodexMessageLength, type CodexDraft } from '../../shared/codex-chat';
-import { existingRegion, sameRegion, type RegionAnchor } from '../../shared/region-chat';
 import type { CodexConnectionControls } from './useCodexConnection';
 import './CodexSidebar.css';
 
@@ -18,10 +17,7 @@ interface CodexSidebarProps {
   onApplied(): void;
   onClose(): void;
   connection: CodexConnectionControls;
-  selection: RegionAnchor | null;
-  selectionRequest: { anchor: RegionAnchor; serial: number } | null;
   boardTitle: string;
-  board: Board;
   canUndo: boolean;
   onUndo(): void;
 }
@@ -40,7 +36,6 @@ interface DraftResolution {
 interface DraftOrigin {
   draftId: string;
   exchangeId: number;
-  selection: RegionAnchor | null;
 }
 
 function chatError(detail: string) {
@@ -50,20 +45,6 @@ function chatError(detail: string) {
   }
   return detail.replace(/\bCodex (?=connection|reply|edit|plan)/g, '')
     .replace(/\b(?:the )?Codex\b/gi, (_, offset: number) => offset === 0 ? 'The assistant' : 'the assistant');
-}
-
-function describeSelection(board: Board, anchor: RegionAnchor) {
-  if (anchor.kind === 'text') return `Selected text · “${anchor.quote}”`;
-  const boxName = (id: string) => board.boxes[id]?.text.trim().split(/\r?\n/, 1)[0] || 'Untitled box';
-  const names = anchor.ids.map((id) => {
-    if (hasOwn(board.boxes, id)) return boxName(id);
-    if (hasOwn(board.arrows, id)) {
-      const { from, to } = board.arrows[id];
-      return `${boxName(from)} → ${boxName(to)}`;
-    }
-    return 'Unavailable object';
-  });
-  return names.join(', ');
 }
 
 function describeDraft({ base, candidate }: CodexDraft) {
@@ -97,12 +78,11 @@ function describeDraft({ base, candidate }: CodexDraft) {
 
 export function CodexSidebar({
   token, visible, draft, draftVisible, onToggleLayer, isCurrentDocument, onDraftChange, onViewDraft, onApplied, onClose,
-  connection, selection, selectionRequest, boardTitle, board, canUndo, onUndo,
+  connection, boardTitle, canUndo, onUndo,
 }: CodexSidebarProps) {
   const [message, setMessage] = useState('');
   const [branches, setBranches] = useState<Exchange[][]>([[]]);
   const [branch, setBranch] = useState(0);
-  const [scopedSelection, setScopedSelection] = useState<RegionAnchor | null>(null);
   const [incomingQuestion, setIncomingQuestion] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const [decision, setDecision] = useState<'applyDraft' | 'discardDraft' | null>(null);
@@ -114,25 +94,17 @@ export function CodexSidebar({
   const pending = useRef(false);
   const stopPending = useRef<symbol | null>(null);
   const deciding = useRef(false);
-  const previousRequest = useRef<number | null>(null);
   const nextExchangeId = useRef(0);
   const panel = useRef<HTMLElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
-  const selectionDetailsId = useId();
   const { status, checking } = connection;
   const ready = status?.state === 'ready';
   const exchanges = branches[branch];
   const waiting = incomingQuestion !== null;
   const branchLocked = Boolean(waiting || draft || decision);
   const currentDraft = draftOrigin?.draftId === draft?.id ? draftOrigin : null;
-  const draftScope = currentDraft?.selection ?? null;
-  const scopeMatchesDraft = !currentDraft || (draftScope && scopedSelection
-    ? sameRegion(draftScope, scopedSelection)
-    : draftScope === scopedSelection);
   const draftSummary = useMemo(() => draft ? describeDraft(draft) : [], [draft]);
-  const staleScope = !!scopedSelection && !existingRegion(board, scopedSelection);
-  const selectionDetail = scopedSelection && !staleScope && describeSelection(board, scopedSelection);
   const draftTitle = useMemo(() => {
     if (!draft) return '';
     const changed = Object.entries(draft.candidate.boxes).find(([id, box]) =>
@@ -146,17 +118,12 @@ export function CodexSidebar({
     return () => { mounted.current = false; };
   }, []);
 
-  useLayoutEffect(() => {
-    if (selectionRequest && previousRequest.current !== selectionRequest.serial) {
-      previousRequest.current = selectionRequest.serial;
-      setScopedSelection(selectionRequest.anchor);
-      setNotice(null);
-      if (visible) composer.current?.focus({ preventScroll: true });
-    }
-  }, [selectionRequest, visible]);
-
   useEffect(() => {
-    if (visible) composer.current?.focus({ preventScroll: true });
+    // A click in another live pane changes which transcript is visible.
+    // Keep keyboard focus on the board the user just clicked.
+    if (visible && !document.activeElement?.closest('[data-pane-id]')) {
+      composer.current?.focus({ preventScroll: true });
+    }
   }, [visible]);
 
   useEffect(() => {
@@ -171,7 +138,7 @@ export function CodexSidebar({
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const question = message.trim();
-    if (!question || pending.current || deciding.current || checking || !ready || !scopeMatchesDraft || staleScope || !current()) return;
+    if (!question || pending.current || deciding.current || checking || !ready || !current()) return;
     pending.current = true;
     setIncomingQuestion(question);
     setNotice(null);
@@ -179,7 +146,6 @@ export function CodexSidebar({
     composer.current?.focus({ preventScroll: true });
 
     const reply = await connection.send(question, {
-      selection: scopedSelection ?? undefined,
       history: exchanges.map(({ question, answer }) => ({ question, answer })),
     });
     if (!current()) return;
@@ -187,7 +153,7 @@ export function CodexSidebar({
       const exchange = { id: ++nextExchangeId.current, question, answer: reply.text };
       setBranches((prior) => prior.map((turns, index) => index === branch ? [...turns, exchange] : turns));
       if (reply.draft) {
-        setDraftOrigin({ draftId: reply.draft.id, exchangeId: exchange.id, selection: scopedSelection });
+        setDraftOrigin({ draftId: reply.draft.id, exchangeId: exchange.id });
         setViewedDraftId(null);
         onDraftChange(token, reply.draft);
       } else if (!exchange.answer.trim()) {
@@ -270,12 +236,11 @@ export function CodexSidebar({
 
   const connectionFailed = !checking && status !== null && !ready;
   const statusText = notice?.text ?? (connectionFailed ? 'Error: no Codex connection'
-    : staleScope ? 'Selection changed. Choose Whole board or select again with ⌘I.'
     : checking ? 'Checking connection…'
       : waiting ? (stopping ? 'Stopping…' : 'Waiting for a reply…')
         : decision === 'applyDraft' ? 'Applying draft…'
           : decision === 'discardDraft' ? 'Discarding draft…'
-            : !scopeMatchesDraft ? 'Apply or discard the draft before sending with a different scope.' : '');
+          : '');
   const draftCard = draft && (
     <section className="codex-sidebar-draft" aria-label="Proposed changes">
       <div className="codex-draft-heading"><strong title={draftTitle}>{draftTitle}</strong><span>Draft</span></div>
@@ -391,29 +356,15 @@ export function CodexSidebar({
           />
         </label>
         <div className="codex-sidebar-composer-actions">
-          <select aria-label="Scope" aria-describedby={selectionDetail ? selectionDetailsId : undefined}
-            value={scopedSelection ? 'selection' : 'board'} disabled={waiting || decision !== null}
-            onChange={(event) => {
-              setScopedSelection(event.currentTarget.value === 'selection' ? selection : null);
-              setNotice(null);
-            }}>
-            <option value="board">Whole board</option>
-            <option value="selection" disabled={!selection && !scopedSelection}>Selection</option>
-          </select>
           {waiting ? (
             <button type="button" disabled={stopping} onClick={() => { void stop(); }}>Stop</button>
           ) : (
             <button type="submit" aria-label="Send" title="Send (⌘↵)" className="codex-sidebar-primary"
-              disabled={!ready || checking || decision !== null || !scopeMatchesDraft || staleScope || !message.trim()}>
+              disabled={!ready || checking || decision !== null || !message.trim()}>
               Send <span aria-hidden="true">↑</span>
             </button>
           )}
         </div>
-        {selectionDetail && (
-          <p className="codex-sidebar-scope-detail" id={selectionDetailsId} title={selectionDetail}>
-            {selectionDetail}
-          </p>
-        )}
       </form>
     </aside>
   );

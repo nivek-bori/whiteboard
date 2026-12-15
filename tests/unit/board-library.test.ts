@@ -5,6 +5,7 @@ import type { BrowserWindow, IpcMainInvokeEvent } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { boardDisplayPath, initBoardLibrary } from '../../src/main/board-library';
 import { boardLibraryIpc, searchBoardCatalog } from '../../src/shared/board-library';
+import type { WindowState } from '../../src/shared/ipc';
 const electron = vi.hoisted(() => ({
   handlers: new Map<string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown>(),
   showOpenDialog: vi.fn(),
@@ -30,8 +31,9 @@ describe('board library', () => {
   let root: string;
   let userData: string;
   const open = vi.fn<(path: string) => Promise<boolean>>();
+  const attach = vi.fn<(path: string, paneId: string) => Promise<WindowState>>();
   const init = () =>
-    initBoardLibrary({ userData, open, trusted: (event) => event === mainFrame, window: () => window });
+    initBoardLibrary({ userData, open, attach, trusted: (event) => event === mainFrame, window: () => window });
   const invoke = <T,>(command: keyof typeof boardLibraryIpc, event = mainFrame, ...args: unknown[]) =>
     Promise.resolve(electron.handlers.get(boardLibraryIpc[command])!(event, ...args)) as Promise<T>;
   const list = () => invoke<Awaited<ReturnType<Window['boardLibrary']['list']>>>('list');
@@ -48,6 +50,7 @@ describe('board library', () => {
     electron.showOpenDialog.mockReset();
     electron.send.mockClear();
     open.mockReset().mockResolvedValue(true);
+    attach.mockReset();
   });
 
   afterEach(async () => {
@@ -81,7 +84,7 @@ describe('board library', () => {
   });
 
   it('shows the active unsaved board without persisting a recent path', async () => {
-    initBoardLibrary({ userData, open, window: () => window, trusted: () => true,
+    initBoardLibrary({ userData, open, attach, window: () => window, trusted: () => true,
       current: () => ({ path: null, token: 'doc' }) });
     const { entries } = await list();
     expect(entries).toHaveLength(1);
@@ -168,6 +171,26 @@ describe('board library', () => {
     await rm(path);
     await symlink(target, path);
     expect(await invoke('open', mainFrame, path)).toBe(false);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('attaches only available catalog paths from a trusted frame with a valid pane ID', async () => {
+    const path = join(root, 'Known.whiteboard');
+    const unknown = join(root, 'Unknown.whiteboard');
+    await Promise.all([writeFile(path, blank), writeFile(unknown, blank)]);
+    init().remember(path);
+    await list();
+    const state = { token: 'saved-board' } as WindowState;
+    attach.mockResolvedValue(state);
+
+    await expect(invoke('attach', otherFrame, path, 'pane-1')).rejects.toThrow('unavailable');
+    await expect(invoke('attach', mainFrame, path, 'pane\0')).rejects.toThrow('unavailable');
+    await expect(invoke('attach', mainFrame, unknown, 'pane-1')).rejects.toThrow('unavailable');
+    expect(await invoke('attach', mainFrame, path, 'pane-1')).toBe(state);
+    await rm(path);
+    await symlink(unknown, path);
+    await expect(invoke('attach', mainFrame, path, 'pane-2')).rejects.toThrow('unavailable');
+    expect(attach).toHaveBeenCalledExactlyOnceWith(path, 'pane-1');
     expect(open).not.toHaveBeenCalled();
   });
 

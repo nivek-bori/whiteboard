@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initCodexChat } from '../../src/main/codex-chat';
-import type { RegionAnchor } from '../../src/shared/region-chat';
 import { makeCodexPrompt } from '../../src/main/codex-chat-provider';
 import type { Board } from '../../src/shared/board';
 import { codexChatIpc, type CodexDraft, type CodexReply } from '../../src/shared/codex-chat';
@@ -93,11 +92,10 @@ describe('Codex chat', () => {
     expect(applyEdit).not.toHaveBeenCalled();
   });
 
-  it('uses only the supplied branch history and isolates pending drafts by branch and selection', async () => {
+  it('uses only the supplied branch history and isolates pending drafts by branch', async () => {
     await call(codexChatIpc.connect, 'first');
-    const selection = { kind: 'objects', ids: ['a'] };
     const history = [{ question: 'Root question', answer: 'Root answer' }];
-    const ownerOptions = { selection, history };
+    const ownerOptions = { history };
     const initial = await call(codexChatIpc.send, 'first', addPrompt, ownerOptions) as CodexReply;
     if (initial.kind !== 'answer' || !initial.draft) throw new Error('Expected a selected draft');
     const ownerHistory = [...history, { question: addPrompt, answer: initial.text }];
@@ -107,11 +105,8 @@ describe('Codex chat', () => {
     expect(await call(codexChatIpc.send, 'first', addPrompt, ownerOptions)).toMatchObject({
       kind: 'error', detail: expect.stringContaining('original conversation'),
     });
-    expect(await call(codexChatIpc.send, 'first', addPrompt, { history: ownerHistory })).toMatchObject({
-      kind: 'error', detail: expect.stringContaining('original conversation'),
-    });
     const revision = await call(codexChatIpc.send, 'first', 'Rename the draft box to Revised', {
-      selection, history: ownerHistory,
+      history: ownerHistory,
     }) as CodexReply;
     if (revision.kind !== 'answer' || !revision.draft) throw new Error('Expected a selected draft revision');
     expect(revision.draft.candidate.boxes['codex-added'].text).toBe('Revised');
@@ -120,10 +115,10 @@ describe('Codex chat', () => {
     expect(applyEdit).toHaveBeenCalledOnce();
   });
 
-  it('validates selection and branch history instead of falling back to the full board', async () => {
+  it('rejects obsolete selection requests and malformed branch history', async () => {
     await call(codexChatIpc.connect, 'first');
     for (const options of [
-      null, { selection: null }, { selection: { kind: 'objects', ids: ['a', 'a'] } },
+      null, { selection: null }, { selection: { kind:'objects', ids:['a'] } }, { selection: { kind: 'objects', ids: ['a', 'a'] } },
       { selection: { kind: 'objects', ids: ['missing'] } },
       { selection: { kind: 'text', boxId: 'a', start: 0, end: 5, quote: 'stale' } },
       { history: null }, { history: [{}] }, { history: [{ question: 'Hello', answer: null }] },
@@ -137,23 +132,9 @@ describe('Codex chat', () => {
     });
   });
 
-  it('enforces and removes a selected substring while preserving its suffix', async () => {
-    await call(codexChatIpc.connect, 'first');
-    const selection: RegionAnchor = { kind: 'text', boxId: 'a', start: 0, end: 6, quote: 'First ' };
-    expect(await call(codexChatIpc.send, 'first', 'Rename the first box to Draft title', { selection })).toMatchObject({
-      kind: 'error', detail: expect.stringContaining('outside the chat selection'),
-    });
-    const reply = await call(codexChatIpc.send, 'first', 'Delete my selection', { selection }) as CodexReply;
-    if (reply.kind !== 'answer' || !reply.draft) throw new Error('Expected a selected-range draft');
-    expect(reply.draft.candidate.boxes.a.text).toBe('fake box');
-    expect(await call(codexChatIpc.applyDraft, 'first', reply.draft.id)).toEqual({ ok: true });
-    expect(applyEdit).toHaveBeenCalledOnce();
-  });
-
   it.each(['new connector', 'changed box', 'changed connector'])('conflicts when removing a box after a concurrent %s', async (change) => {
     await call(codexChatIpc.connect, 'first');
-    const selection = { kind: 'objects', ids: ['a'] };
-    const reply = await call(codexChatIpc.send, 'first', 'Delete my selection', { selection, history: [] }) as CodexReply;
+    const reply = await call(codexChatIpc.send, 'first', 'Remove box a', { history: [] }) as CodexReply;
     if (reply.kind !== 'answer' || !reply.draft) throw new Error('Expected a selected deletion draft');
     expect(reply.draft.candidate.boxes).toEqual({ b: document.board.boxes.b });
     expect(reply.draft.candidate.arrows).toEqual({});
@@ -168,12 +149,16 @@ describe('Codex chat', () => {
     expect(applyEdit).not.toHaveBeenCalled();
   });
 
-  it('uses the regional selection as quoted context and permits conversational replies', () => {
-    const anchor = {kind:'objects' as const, ids:['a']};
-    const prompt = makeCodexPrompt(syntheticBoard(), [], 'Hello', undefined, anchor);
-    expect(prompt).toContain('Converse naturally');
-    expect(prompt).toContain('"selection":{"kind":"objects","ids":["a"]}');
-    expect(prompt).not.toContain('Set answer to an empty string unless');
+  it('keeps conversations and pending board changes isolated by token', async () => {
+    await call(codexChatIpc.connect, 'first');
+    const first = await sendDraft();
+    document = { ...document, token:'second' };
+    const second = await call(codexChatIpc.send, 'second', 'What changed?') as CodexReply;
+    expect(second).toMatchObject({ text: expect.stringMatching(/Previous: $/) });
+    expect(await call(codexChatIpc.applyDraft, 'second', first.id)).toMatchObject({ok:false});
+    document = { ...document, token:'first' };
+    expect(await call(codexChatIpc.applyDraft, 'first', first.id)).toEqual({ok:true});
+    expect(applyEdit).toHaveBeenCalledOnce();
   });
 
   it('stages a draft, then applies one complete edit against the latest board', async () => {

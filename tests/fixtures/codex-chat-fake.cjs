@@ -73,36 +73,8 @@ if (question === 'Make it better') {
   return;
 }
 
-if (question === 'Delete my selection') {
-  const selection = thread.selection;
-  if (!selection) {
-    complete({ answer: 'Select objects or text to delete.', editRequest: null, operations: [] });
-    return;
-  }
-  let operations;
-  if (selection.kind === 'text') {
-    const { text } = board.boxes[selection.boxId];
-    const remaining = text.slice(0, selection.start) + text.slice(selection.end);
-    if (!remaining.trim()) {
-      complete({ answer: 'Select the box itself to remove it.', editRequest: null, operations: [] });
-      return;
-    }
-    operations = [{
-      kind: 'replace-range', id: selection.boxId, start: selection.start, end: selection.end, text: '',
-    }];
-  } else {
-    const selectedBoxes = new Set(selection.ids.filter(id => Object.hasOwn(board.boxes, id)));
-    const independentArrows = selection.ids.filter(id => {
-      const arrow = Object.hasOwn(board.arrows, id) ? board.arrows[id] : undefined;
-      return arrow && !selectedBoxes.has(arrow.from) && !selectedBoxes.has(arrow.to);
-    });
-    operations = [
-      ...Array.from(selectedBoxes, id => ({ kind: 'remove-box', id })),
-      ...independentArrows.map(id => ({ kind: 'remove-arrow', id })),
-    ];
-  }
-  complete(operations.length ? { answer: '', editRequest: question, operations }
-    : { answer: 'The selection is already absent from the preview.', editRequest: null, operations: [] });
+if (question === 'Remove box a') {
+  complete({ answer: '', editRequest: question, operations: [{ kind: 'remove-box', id: 'a' }] });
   return;
 }
 

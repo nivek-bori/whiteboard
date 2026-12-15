@@ -199,10 +199,10 @@ export class BoardFile {
   }
 
   close() {
-    this.history?.close();
     this.closed = true;
     clearTimeout(this.saveTimer);
     this.stopWatching();
+    this.history?.close();
   }
 
   async prepareDestination(path: string) {

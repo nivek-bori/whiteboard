@@ -31,7 +31,6 @@ import { CanvasContextMenu, type CanvasMenuAction, type ClipboardAction, type Te
 import { DraftOverlay, type DraftOverlayHandle } from './DraftOverlay';
 import { LocalGraph, type LocalGraphHandle } from './LocalGraph';
 import { localGraph } from '../../shared/local-graph';
-import type { RegionAnchor } from '../../shared/region-chat';
 import { SelectionInspector } from './SelectionInspector';
 import { RichLabel } from './RichLabel';
 import { InlineToolbar } from './InlineToolbar';
@@ -43,7 +42,8 @@ export type CanvasProps = {
   layoutMode: TreeLayoutMode;
   codexDraft: CodexDraft | null;
   draftVisible: boolean;
-  onSelection(selection: RegionAnchor | null): void;
+  paneId: string;
+  isActive(): boolean;
   children?: React.ReactNode;
   blocked?: boolean;
   onHistoryStep(direction:'undo'|'redo'): Promise<unknown>;
@@ -62,7 +62,7 @@ export type CanvasHandle = {
   clipboard(action: ClipboardAction): void;
   toggleTree(): void;
   toggleLocalGraph(): void;
-  regionAnchor(): RegionAnchor | null;
+  editHistory(action: 'undo' | 'redo'): void;
 };
 
 const emptyBoard: Board = { schemaVersion: 1, boxes: {}, arrows: {} };
@@ -106,7 +106,7 @@ function ScreenOutline({ rect, camera, className = 'wb-outline', marquee }: {
     width={Math.max(minimum, rect.w * camera.scale)} height={Math.max(minimum, rect.h * camera.scale)} />;
 }
 
-export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ layoutMode, codexDraft, draftVisible, onSelection, children, blocked: interactionBlocked, onHistoryStep, onCommit, onActivity }, ref) {
+export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ layoutMode, codexDraft, draftVisible, paneId, isActive, children, blocked: interactionBlocked, onHistoryStep, onCommit, onActivity }, ref) {
   const rootRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
@@ -129,6 +129,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
   const suppressDoubleClickRef = useRef(false);
   const lastBoxClick = useRef<{id:string;time:number;x:number;y:number}|null>(null);
   const fitPending = useRef(false);
+  const fittedCamera = useRef<Camera | null>(null);
   const cache = useRef<BoxLayoutCache>(new Map());
   const layoutRef = useRef<PositionedBox[]>([]);
   const zoomOpenRef = useRef(false);
@@ -177,7 +178,20 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
-    const observer = new ResizeObserver(() => setViewportWidth(viewport.clientWidth));
+    const area = viewport.closest<HTMLElement>('.pane-body') ?? viewport;
+    let w = area.clientWidth, h = area.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const nw = area.clientWidth, nh = area.clientHeight;
+      setViewportWidth(viewport.clientWidth);
+      if (w && h && nw && nh && !gestureRef.current && (nw !== w || nh !== h)) {
+        const current = cameraRef.current;
+        if (fittedCamera.current === current && area.closest('[data-split=true]')) fit();
+        else changeCamera({...current, x:current.x+(nw-w)/2, y:current.y+(nh-h)/2});
+      }
+      w = nw;
+      h = nh;
+    });
+    observer.observe(area);
     observer.observe(viewport);
     return () => observer.disconnect();
   }, []);
@@ -241,7 +255,6 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
     if (ids.length === previous.length && ids.every((id, index) => previous[index] === id)) return;
     clipboardVersion.current += 1;
     selectionRef.current = ids;
-    onSelection(ids.length ? { kind: 'objects', ids: [...ids] } : null);
     setSelection(ids);
   }
 
@@ -452,7 +465,10 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
   function fit(view = layoutRef.current) {
     const viewport = viewportRef.current;
     if (viewport) {
-      changeCamera(fitCamera(view.map(({ rect }) => rect), { w: viewport.clientWidth, h: viewport.clientHeight }));
+      const max = viewport.closest('[data-split=true]') ? 1.5 : 4;
+      const camera = fitCamera(view.map(({ rect }) => rect), { w: viewport.clientWidth, h: viewport.clientHeight }, max);
+      fittedCamera.current = camera;
+      changeCamera(camera);
     }
   }
 
@@ -544,7 +560,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
   function clipboardBlocked() {
     const root = rootRef.current;
     const focused = document.activeElement;
-    return !root || root.closest('[inert]') || gestureRef.current || draftRef.current || composingRef.current
+    return !isActive() || !root || root.closest('[inert]') || gestureRef.current || draftRef.current || composingRef.current
       || (focused instanceof HTMLElement && (focused.isContentEditable
         || focused.closest('textarea, input, select, [data-workspace-controls]')));
   }
@@ -734,26 +750,17 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
 
   useImperativeHandle(ref, () => ({
     load,
-    focus: focusViewport,
+    focus() {
+      const editing = richEditor.current ?? editorRef.current;
+      if (editing) editing.focus({preventScroll:true});
+      else focusViewport();
+    },
     zoomStep(direction) {
       if (!graphRef.current?.zoomIfFocused(direction)) zoomStep(direction);
     },
     fitDraft,
     toggleLocalGraph: toggleGraph,
-    regionAnchor() {
-      lastBoxClick.current = null;
-      if (gestureRef.current || composingRef.current) return null;
-      const draft = draftRef.current;
-      if (draft) {
-        const range = readEditorRange();
-        if (!range || range.end <= range.start) return null;
-        const quote = draft.box.text.slice(range.start,range.end);
-        if (!finishDraft(true) || !Object.hasOwn(boardRef.current.boxes,draft.id)) return null;
-        return {kind:'text',boxId:draft.id,...range,quote};
-      }
-      const ids = selectionRef.current.filter(id => hasEntity(boardRef.current,id));
-      return ids.length ? {kind:'objects',ids} : null;
-    },
+    editHistory,
     toggleTree() {
       if (clipboardBlocked() || zoomOpenRef.current) return;
       const members = menuRef.current?.ids ?? selectionRef.current;
@@ -986,6 +993,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
   }
 
   function keyDown(event: KeyboardEvent) {
+    if (!isActive() || interactionBlocked) return;
     lastBoxClick.current = null;
     if (rootRef.current?.closest('[inert]') || (event.target instanceof Element && event.target.closest('[data-workspace-controls]'))) return;
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || composingRef.current) return;
@@ -1002,9 +1010,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
         openMenu(point ? toScreen(point, cameraRef.current) : viewportCenter(), [editing.id], editing);
         return;
       }
-      if (command && !event.altKey && !event.shiftKey && (key === 'b' || key === 'u')) {
+      if (command && !event.altKey && !event.shiftKey && (key === 'b' || key === 'i' || key === 'u')) {
         event.preventDefault();
-        toggleMark(key === 'b' ? 'bold' : 'underline');
+        toggleMark(key === 'b' ? 'bold' : key === 'i' ? 'italic' : 'underline');
         return;
       }
       if (key === 'escape' || (command && key === 'enter')) {
@@ -1087,6 +1095,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
   }
 
   function editHistory(action: 'undo' | 'redo') {
+    if (!isActive() || interactionBlocked) return;
     if (gestureRef.current || composingRef.current) return;
     const focused = document.activeElement;
     if (focused?.closest('[data-workspace-shortcut-recording]')) return;
@@ -1121,10 +1130,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
     if (!event.isPrimary || !(event.target instanceof Element)) return;
     const target = event.target;
     if (!viewportRef.current?.contains(target) || event.button !== 0 || event.shiftKey) lastBoxClick.current = null;
-    if (target.closest('[data-canvas-context-menu]')) return;
+    const samePane = target.closest('[data-pane-id]')?.getAttribute('data-pane-id') === paneId;
+    if (samePane && target.closest('[data-canvas-context-menu]')) return;
     dismissMenu(false);
     if (event.button !== 0) return;
-    if (target.closest('[data-file-status], [data-selection-inspector]') || (target.closest('[data-canvas-editor]') && rootRef.current?.contains(target))) {
+    if ((samePane && target.closest('[data-file-status], [data-selection-inspector]')) || (target.closest('[data-canvas-editor]') && rootRef.current?.contains(target))) {
       return;
     }
     if (draftRef.current) {
@@ -1183,7 +1193,6 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
     window.addEventListener('blur', listeners.blur);
     document.addEventListener('pointerdown', outside, true);
     viewport?.addEventListener('wheel', onWheel, { passive: false });
-    const unsubscribeEdit = window.boards?.onEdit((action) => inputHandlers.current.editHistory(action));
     return () => {
       window.removeEventListener('keydown', listeners.keydown);
       window.removeEventListener('keyup', listeners.keyup);
@@ -1193,7 +1202,6 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ la
       window.removeEventListener('blur', listeners.blur);
       document.removeEventListener('pointerdown', outside, true);
       viewport?.removeEventListener('wheel', onWheel);
-      unsubscribeEdit?.();
     };
   }, []);
 

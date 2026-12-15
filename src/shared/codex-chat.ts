@@ -1,7 +1,5 @@
 import type { Board } from './board';
 
-import type { RegionAnchor } from './region-chat';
-
 export const codexChatIpc = {
   connect: 'codex-chat:connect',
   chooseBinary: 'codex-chat:choose-binary',
@@ -40,7 +38,6 @@ export interface CodexExchange {
 }
 
 export interface CodexSendOptions {
-  selection?: RegionAnchor;
   history?: CodexExchange[];
 }
 
