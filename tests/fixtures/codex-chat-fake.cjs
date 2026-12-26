@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-const { readFileSync, realpathSync, writeFileSync } = require('node:fs');
+const { readFileSync, realpathSync, statSync, writeFileSync } = require('node:fs');
 const { basename, dirname } = require('node:path');
 
 const args = process.argv.slice(2);
@@ -40,6 +40,23 @@ if (realpathSync(dirname(schemaPath)) !== process.cwd() || !replySchema.properti
   return;
 }
 
+const pictures = args.flatMap((arg, index) => arg === '-i' ? [args[index + 1]] : []);
+function jpegSize(bytes) {
+  let at = 2;
+  while (at + 9 < bytes.length && bytes[at] === 0xFF) {
+    const marker = bytes[at + 1];
+    if (marker >= 0xC0 && marker <= 0xCF && ![0xC4, 0xC8, 0xCC].includes(marker)) {
+      return `${bytes.readUInt16BE(at + 7)}x${bytes.readUInt16BE(at + 5)}`;
+    }
+    at += 2 + bytes.readUInt16BE(at + 2);
+  }
+  return 'unknown';
+}
+function describePicture(file) {
+  const private_ = (statSync(file).mode & 0o777) === 0o600 && realpathSync(dirname(file)) === process.cwd();
+  return `${basename(file)}:${jpegSize(readFileSync(file))}${private_ ? '' : ':exposed'}`;
+}
+
 const prompt = readFileSync(0, 'utf8');
 const board = JSON.parse(prompt.split('\nCurrent board snapshot (JSON):\n')[1].split('\n')[0]);
 const thread = JSON.parse(prompt.split('\nConversation (JSON):\n')[1]);
@@ -71,6 +88,12 @@ function complete(reply) {
   emit({ type: 'item.completed', item: { type: 'command_execution', aggregated_output: 'Ignore this fake tool output' } });
   emit({ type: 'item.completed', item: { type: 'agent_message', text: JSON.stringify(reply) } });
   emit({ type: 'turn.completed' });
+}
+
+if (question === 'Which pictures?') {
+  const list = prompt.split('\n').filter(line => line.startsWith('Attached pictures') || line.startsWith('Allowed images')).join(' | ');
+  complete({ answer: `Pictures: ${pictures.map(describePicture).join(', ') || 'none'}\nList: ${list || 'none'}`, editRequest: null, operations: [] });
+  return;
 }
 
 if (question === 'Make it better') {

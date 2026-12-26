@@ -6,7 +6,9 @@ import { fileURLToPath } from 'node:url';
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { currentChatInstructions, initChatInstructions } from '../../src/main/chat-instructions';
-import { initCodexChat } from '../../src/main/codex-chat';
+import { chatPictureBoxes, initCodexChat } from '../../src/main/codex-chat';
+import { addImage, useImageFolder } from '../../src/main/image-store';
+import { png } from '../fixtures/image-bytes';
 import { makeCodexPrompt } from '../../src/main/codex-chat-provider';
 import type { Board } from '../../src/shared/board';
 import { chatInstructionsIpc, maxChatInstructionsLength } from '../../src/shared/chat-instructions';
@@ -658,6 +660,73 @@ Previous: ${addPrompt}, Rename the draft box to Revised`,
     expect(prompt).not.toContain('Descendant sentinel');
     expect(prompt).not.toContain('"subboard"');
     expect(prompt).toContain('Avoid overlap with existing objects and other new objects in that board.');
+  });
+
+  describe('pictures', () => {
+    let wide: string;
+    let square: string;
+
+    function pictureBoard(boxes: Record<string, { id: string; protect?: boolean }>): Board {
+      return {
+        schemaVersion: 1,
+        boxes: Object.fromEntries(Object.entries(boxes).map(([box, { id, protect }], index) => [box, {
+          x: index * 200, y: 0, text: `Picture ${box}`, width: 120, image: { id, w: 30, h: 20 },
+          ...(protect ? { aiProtected: true } : {}),
+        }])),
+        arrows: {},
+      };
+    }
+
+    async function ask(options?: object) {
+      const reply = await call(codexChatIpc.send, 'first', 'Which pictures?', options) as CodexReply;
+      if (reply.kind !== 'answer') throw new Error(JSON.stringify(reply));
+      return reply.text;
+    }
+
+    beforeEach(async () => {
+      useImageFolder(join(userData, 'images'));
+      wide = (await addImage(png(30, 20))).id;
+      square = (await addImage(png(16, 16, 255, 5))).id;
+      await call(codexChatIpc.connect, 'first');
+    });
+
+    afterEach(() => useImageFolder(undefined));
+
+    it('never sends a prohibited picture', async () => {
+      document.board = pictureBoard({ p: { id: wide, protect: true } });
+      expect(await ask()).toBe('Pictures: none\nList: none');
+    });
+
+    it('sends allowed pictures with referenced ones first and lists them in order', async () => {
+      document.board = pictureBoard({ p: { id: square }, q: { id: wide }, r: { id: wide, protect: true } });
+      expect(await ask()).toBe('Pictures: picture-1.jpg:16x16, picture-2.jpg:30x20\nList: Attached pictures, in order: 1 = p, 2 = q');
+      expect(await ask({ context: ['q'] })).toBe('Pictures: picture-1.jpg:30x20, picture-2.jpg:16x16\nList: Attached pictures, in order: 1 = q, 2 = p');
+      expect(makeCodexPrompt(document.board, [], 'Q')).toContain('"image":{"w":30,"h":20}');
+      expect(makeCodexPrompt(document.board, [], 'Q')).not.toContain(wide);
+    });
+
+    it('requires a picture to be allowed in both the live board and the draft', () => {
+      const allowed = pictureBoard({ p: { id: wide } });
+      const prohibited = pictureBoard({ p: { id: wide, protect: true } });
+      expect(chatPictureBoxes(allowed, allowed)).toEqual(['p']);
+      expect(chatPictureBoxes(prohibited, allowed)).toEqual([]);
+      expect(chatPictureBoxes(allowed, prohibited)).toEqual([]);
+      expect(chatPictureBoxes(allowed, { ...allowed, boxes: {} })).toEqual([]);
+    });
+
+    it('drops a picture that becomes prohibited while it is being prepared', async () => {
+      document.board = pictureBoard({ p: { id: wide }, q: { id: square } });
+      const pending = ask();
+      document = { ...document, board: pictureBoard({ p: { id: wide, protect: true }, q: { id: square } }) };
+      expect(await pending).toBe('Pictures: picture-1.jpg:16x16\nList: Attached pictures, in order: 1 = q');
+    });
+
+    it('sends at most eight pictures and names the allowed ones left out', async () => {
+      document.board = pictureBoard(Object.fromEntries(Array.from({ length: 9 }, (_, index) => [`p${index + 1}`, { id: wide }])));
+      const text = await ask();
+      expect(text.match(/picture-\d\.jpg:30x20/g)).toHaveLength(8);
+      expect(text).toContain('Attached pictures, in order: 1 = p1, 2 = p2, 3 = p3, 4 = p4, 5 = p5, 6 = p6, 7 = p7, 8 = p8 | Allowed images that are not attached: p9');
+    });
   });
 
   it('adds board-derived focus as JSON data without changing the question or edit rules', () => {

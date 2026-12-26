@@ -13,6 +13,7 @@ import type { CodexConnection, CodexDraft, CodexDraftResult, CodexExchange, Code
   CodexWebProgress, CodexWebUpdate } from '../shared/codex-chat';
 import { assertDraftProtectionAfterTurn, mergeDraft } from '../shared/draft-merge';
 import { applyCodexProposal } from './codex-chat-edits';
+import { readImage, sips } from './image-store';
 import {
   isExecutable, makeCodexPrompt, probeCodex, runCodexTurn,
   type CodexDraftContext, type CodexProbe,
@@ -34,6 +35,17 @@ interface CodexChatOptions {
 }
 
 const draftFailure = (error: string): CodexDraftResult => ({ ok: false, error });
+const maxChatPictures = 8;
+const chatPictureSide = 2048;
+
+function allowedPicture(board: Board | undefined, id: string) {
+  return !!board && hasOwn(board.boxes, id) && !!board.boxes[id].image && !board.boxes[id].aiProtected;
+}
+
+export function chatPictureBoxes(base: Board, target: Board, context: readonly string[] = []): string[] {
+  const ids = [...context.filter(id => hasOwn(target.boxes, id)), ...Object.keys(target.boxes)];
+  return [...new Set(ids)].filter(id => allowedPicture(base, id) && allowedPicture(target, id));
+}
 const staleDraft = 'This Codex draft is no longer available on this board.';
 const draftBusy = 'Wait for the current Codex action to finish.';
 
@@ -240,11 +252,6 @@ export function initCodexChat(options: CodexChatOptions) {
     if (missing !== undefined) {
       return { kind: 'error', detail: `Chat context object “${missing}” is missing from the current board snapshot. Remove or replace its reference and try again.` };
     }
-    const prompt = makeCodexPrompt(target, priorTurns, question, draftContext, undefined, context,
-      context?.length ? editAuthorization : undefined);
-    if (!prompt) {
-      return { kind: 'error', detail: 'This board is too large to send to Codex. Try a smaller board.' };
-    }
     const controller = new AbortController();
     thread.active = controller;
     const frame = requestId ? event.senderFrame : null;
@@ -255,7 +262,26 @@ export function initCodexChat(options: CodexChatOptions) {
       frame.send(codexChatIpc.webProgress, progress);
     } : undefined;
     try {
-      const reply = await runCodexTurn(installation, prompt, controller.signal, options.modelChoice?.(), onWebProgress);
+      const pictures: { id: string; bytes: Buffer }[] = [];
+      const leftOut: string[] = [];
+      for (const id of chatPictureBoxes(base, target, context)) {
+        const bytes = pictures.length < maxChatPictures ? await readImage(target.boxes[id].image!.id).catch(() => undefined) : undefined;
+        const picture = bytes && await sips(bytes, chatPictureSide).catch(() => undefined);
+        if (picture) pictures.push({ id, bytes: picture });
+        else leftOut.push(id);
+        if (thread.active !== controller || controller.signal.aborted) return { kind: 'stopped' };
+      }
+      const latest = options.document(source.token);
+      const live = latest && stripSubboards(boardAtPath(latest.board, boardPath));
+      const sent = pictures.filter(({ id }) => allowedPicture(live ?? undefined, id));
+      const omitted = leftOut.filter(id => allowedPicture(live ?? undefined, id));
+      const prompt = makeCodexPrompt(target, priorTurns, question, draftContext, undefined, context,
+        context?.length ? editAuthorization : undefined, { attached: sent.map(({ id }) => id), leftOut: omitted });
+      if (!prompt) {
+        return { kind: 'error', detail: 'This board is too large to send to Codex. Try a smaller board.' };
+      }
+      const reply = await runCodexTurn(installation, prompt, controller.signal, options.modelChoice?.(), onWebProgress,
+        sent.map(({ bytes }) => bytes));
       const current = sourceFor(event, token);
       if (thread.active !== controller || controller.signal.aborted || !current) return { kind: 'stopped' };
       if (reply.kind !== 'proposal') return reply;

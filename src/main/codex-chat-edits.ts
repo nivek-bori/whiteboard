@@ -191,6 +191,11 @@ function editArrow(
 function applyOperation(board: Board, edit: Operation): Board {
   const { id } = edit;
   if (!entityIdPattern.test(id)) throw new Error('The operation uses an invalid ID.');
+  const restyles = edit.kind === 'style-box' || edit.kind === 'replace-range' || edit.kind === 'format-range' ||
+    (edit.kind === 'update-box' && edit.text !== null);
+  if (restyles && hasOwn(board.boxes, id) && board.boxes[id].image) {
+    throw new Error('This box is an image. Its label and text style can’t be changed.');
+  }
 
   switch (edit.kind) {
     case 'add-box':

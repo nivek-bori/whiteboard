@@ -178,3 +178,38 @@ describe('Codex operations and subwindows', () => {
     expect(makeCodexPrompt(original, [], 'Question')).not.toBeNull();
   });
 });
+
+describe('Codex edits on image boxes', () => {
+  const picture = (): Board => ({
+    schemaVersion: 1,
+    boxes: {
+      a: { x: 0, y: 0, text: 'A' },
+      p: { x: 100, y: 0, text: 'Photo', width: 120, image: { id: 'e'.repeat(64), w: 300, h: 200 } },
+    },
+    arrows: {},
+  });
+
+  it('moves, resizes, layers, connects and removes an allowed image', () => {
+    const updated = applyCodexProposal(picture(), request, proposal([
+      { kind: 'move-box', id: 'p', x: 40, y: 50 },
+      { kind: 'resize-box', id: 'p', width: 240 },
+      { kind: 'set-layer', id: 'p', z: 3 },
+      { kind: 'add-arrow', id: 'ap', from: 'a', to: 'p' },
+      { kind: 'update-box', id: 'p', text: null, width: 200 },
+    ]));
+    expect(updated.boxes.p).toEqual({ x: 40, y: 50, text: 'Photo', width: 200, z: 3, image: { id: 'e'.repeat(64), w: 300, h: 200 } });
+    expect(applyCodexProposal(picture(), request, proposal([{ kind: 'remove-box', id: 'p' }])).boxes.p).toBeUndefined();
+  });
+
+  it('rejects label and text style changes on an image', () => {
+    for (const operation of [
+      { kind: 'style-box', id: 'p', font: 'sans', color: null },
+      { kind: 'replace-range', id: 'p', start: 0, end: 5, text: 'Other' },
+      { kind: 'format-range', id: 'p', start: 0, end: 5, mark: 'bold', enabled: true },
+      { kind: 'update-box', id: 'p', text: 'Renamed', width: null },
+    ]) {
+      expect(() => applyCodexProposal(picture(), request, proposal([operation])))
+        .toThrow('This box is an image. Its label and text style can’t be changed.');
+    }
+  });
+});
