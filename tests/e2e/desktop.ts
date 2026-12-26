@@ -3,13 +3,13 @@ import { _electron as electron, type ElectronApplication, type Locator, type Pag
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { Board } from '../../src/shared/board';
+import { parseBoard, type Board } from '../../src/shared/board';
 
 export const appBundle = path.resolve('out', 'Whiteboard-darwin-' + process.arch, 'Whiteboard.app');
 export const binary = path.join(appBundle, 'Contents/MacOS/Whiteboard');
 export const templateFile = path.resolve('examples/two-boxes.whiteboard');
 export async function disk(file: string): Promise<Board> {
-  return JSON.parse(await readFile(file, 'utf8')) as Board;
+  return parseBoard(await readFile(file, 'utf8'));
 }
 export async function replaceFile(file: string, contents: string) {
   const tmp = file + '.' + crypto.randomUUID() + '.tmp';

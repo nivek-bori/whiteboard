@@ -3,13 +3,12 @@ import { defaultShortcuts, formatWorkspaceShortcut, type WorkspaceShortcuts } fr
 import type { Point } from '../../shared/geometry';
 import './canvas-context-menu.css';
 
-export type ClipboardAction = 'copy' | 'plain-copy' | 'cut' | 'paste';
+export type ClipboardAction = 'copy' | 'cut' | 'paste';
 export type TextWidthAction = 'fix-width' | 'flexible-width';
-export type CanvasMenuAction = ClipboardAction | TextWidthAction | 'tree' | 'untree';
+export type CanvasMenuAction = ClipboardAction | TextWidthAction | 'duplicate' | 'prohibit-ai' | 'allow-ai';
 
 const clipboardItems = [
   { action: 'copy', label: 'Copy' },
-  { action: 'plain-copy', label: 'Plain Copy' },
   { action: 'cut', label: 'Cut' },
   { action: 'paste', label: 'Paste' },
 ] as const;
@@ -17,15 +16,14 @@ const clipboardItems = [
 type ContextMenuProps = {
   position: Point;
   selectionCount: number;
-  hasText: boolean;
-  canTree: boolean;
-  canUntree: boolean;
   widthAction?: TextWidthAction;
+  aiAction?: 'prohibit-ai' | 'allow-ai';
+  canDuplicate?: boolean;
   onAction(action: CanvasMenuAction): void;
   onDismiss(restoreFocus: boolean): void;
 };
 
-export function CanvasContextMenu({ position, selectionCount, hasText, canTree, canUntree, widthAction, onAction, onDismiss }: ContextMenuProps) {
+export function CanvasContextMenu({ position, selectionCount, widthAction, aiAction, canDuplicate, onAction, onDismiss }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const items = useRef<HTMLButtonElement[]>([]);
 
@@ -45,7 +43,7 @@ export function CanvasContextMenu({ position, selectionCount, hasText, canTree, 
     menu.style.top = `${Math.max(inset, Math.min(position.y, shell.clientHeight - menu.offsetHeight - inset))}px`;
     items.current = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'));
     items.current[0]?.focus();
-  }, [position, selectionCount, hasText, canTree, canUntree, widthAction]);
+  }, [position, selectionCount, widthAction]);
 
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === 'Tab') {
@@ -77,22 +75,20 @@ export function CanvasContextMenu({ position, selectionCount, hasText, canTree, 
       {selectionCount > 1 && <div className="wb-context-count" role="presentation">{selectionCount} selected</div>}
       {clipboardItems.map(({ action, label }) => (
         <button key={action} type="button" role="menuitem" tabIndex={-1} aria-label={label}
-          disabled={(action !== 'paste' && !selectionCount) || (action === 'plain-copy' && !hasText)}
+          disabled={action !== 'paste' && !selectionCount}
           onClick={() => onAction(action)}>
           {label}<span className="wb-context-key" aria-hidden="true">{formatWorkspaceShortcut(keys[action], navigator.platform.startsWith('Mac'))}</span>
         </button>
       ))}
+      {canDuplicate && <button type="button" role="menuitem" tabIndex={-1} onClick={() => onAction('duplicate')}>
+        Duplicate<span className="wb-context-key" aria-hidden="true">{formatWorkspaceShortcut(keys.duplicate, navigator.platform.startsWith('Mac'))}</span>
+      </button>}
+      {aiAction && <button type="button" role="menuitem" tabIndex={-1} onClick={() => onAction(aiAction)}>
+        {aiAction === 'prohibit-ai' ? 'Prohibit AI' : 'Allow AI'}
+      </button>}
       {widthAction && (
         <button type="button" role="menuitem" tabIndex={-1} onClick={() => onAction(widthAction)}>
-          {widthAction === 'fix-width' ? 'Fix Width' : 'Use Flexible Width'}
-        </button>
-      )}
-      {(canTree || canUntree) && (
-        <button type="button" role="menuitem" tabIndex={-1} aria-label={canTree ? 'Tree' : 'Untree'}
-          onClick={() => onAction(canTree ? 'tree' : 'untree')}>
-          {canTree ? 'Tree' : 'Untree'}<span className="wb-context-key" aria-hidden="true">
-            {formatWorkspaceShortcut(keys.tree, navigator.platform.startsWith('Mac'))}
-          </span>
+          {widthAction === 'fix-width' ? 'Fixed Width' : 'Flexible Width'}
         </button>
       )}
     </div>

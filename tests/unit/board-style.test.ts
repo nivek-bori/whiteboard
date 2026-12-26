@@ -1,11 +1,12 @@
+import { existsSync, readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import schema from '../../schema/whiteboard-v1.schema.json';
 import { applyCodexProposal, parseCodexProposal } from '../../src/main/codex-chat-edits';
 import { copyFragment, encodeFragment, pasteFragment, readClipboardText } from '../../src/shared/board-clipboard';
-import { colors, fonts } from '../../src/shared/board-style';
+import { colors, defaultFont, fonts, selectableFont, selectableFonts } from '../../src/shared/board-style';
 import { emptyBoard, parseBoard, serializeBoard, type Board } from '../../src/shared/board';
 import { styleSelection, updateBox } from '../../src/shared/commands';
-import { estimateBoardLayout } from '../../src/shared/estimated-bounds';
+import { estimatedCharacterWidth, estimateBoardLayout } from '../../src/shared/estimated-bounds';
 
 function sample(): Board {
   return {
@@ -87,4 +88,38 @@ it('preserves explicit styles on Codex text edits, moves and redirects', () => {
   const changed = applyCodexProposal(board, 'Revise the board', proposal);
   expect(changed.boxes.a).toEqual({ x: 100, y: 200, text: 'Renamed', width: 100, color: 'blue', font: 'sans' });
   expect(changed.arrows.edge).toEqual({ from: 'a', to: 'c', color: 'blue' });
+});
+
+it('offers four selectable fonts and treats times, serif and no font as the same Serif', () => {
+  expect([...selectableFonts]).toEqual(['draw', 'sans', 'serif', 'mono']);
+  expect(selectableFonts.every((font) => font in fonts)).toBe(true);
+  expect(Object.keys(fonts)).toContain('times');
+  expect(defaultFont).toBe('times');
+  expect(selectableFont(undefined)).toBe('serif');
+  expect(selectableFont('times')).toBe('serif');
+  expect(selectableFont('serif')).toBe('serif');
+  for (const font of ['draw', 'sans', 'mono'] as const) expect(selectableFont(font)).toBe(font);
+  expect(estimatedCharacterWidth('times')).toBe(estimatedCharacterWidth('serif'));
+  expect(estimatedCharacterWidth()).toBe(estimatedCharacterWidth('serif'));
+});
+
+it('declares the bundled serif faces and maps every serif alias to them', () => {
+  const base = readFileSync('src/renderer/base.css', 'utf8');
+  const faces = [...base.matchAll(/@font-face\s*{[^}]*font-family: 'Whiteboard Serif';[^}]*}/g)].map(([face]) => ({
+    file: /assets\/(IBMPlexSerif-[A-Za-z]+\.woff2)/.exec(face)![1],
+    weight: /font-weight: (\d+)/.exec(face)![1],
+    style: /font-style: (\w+)/.exec(face)![1],
+    display: /font-display: (\w+)/.exec(face)![1],
+  }));
+  expect(faces).toEqual([
+    { file: 'IBMPlexSerif-Medium.woff2', weight: '400', style: 'normal', display: 'block' },
+    { file: 'IBMPlexSerif-Bold.woff2', weight: '700', style: 'normal', display: 'block' },
+    { file: 'IBMPlexSerif-MediumItalic.woff2', weight: '400', style: 'italic', display: 'block' },
+    { file: 'IBMPlexSerif-BoldItalic.woff2', weight: '700', style: 'italic', display: 'block' },
+  ]);
+  for (const { file } of faces) expect(existsSync('src/renderer/assets/' + file)).toBe(true);
+  const styles = readFileSync('src/renderer/board-styles.css', 'utf8');
+  expect(styles).toMatch(/\[data-board-font="serif"\],\s*\[data-board-font="times"\] {\s*--wb-object-font: 'Whiteboard Serif', serif;/);
+  expect(styles).not.toMatch(/Georgia|Times New Roman/);
+  expect(readFileSync('src/renderer/components/canvas.css', 'utf8')).toMatch(/var\(--wb-object-font, 'Whiteboard Serif', serif\)/);
 });

@@ -29,13 +29,6 @@
   pointer-events: none;
 }
 
-.wb-label.wb-tree-member {
-  background-color: var(--wb-canvas);
-  box-shadow: 0 0 0 4px var(--wb-canvas);
-}
-.wb-viewport[data-has-trees] .wb-screen-svg { z-index: 1; }
-.wb-viewport[data-has-trees] .wb-resize-handle { z-index: 1; }
-
 .wb-arrow-layer,
 .wb-screen-svg {
   position: absolute;
@@ -107,7 +100,7 @@
   margin: 0;
   background: transparent;
   color: var(--wb-object-color, var(--wb-ink));
-  font-family: var(--wb-object-font, 'Times New Roman', Times, serif);
+  font-family: var(--wb-object-font, 'Whiteboard Serif', serif);
   font-size: 24px;
   font-style: normal;
   font-weight: 400;
@@ -125,6 +118,8 @@
   overflow-wrap: anywhere;
 }
 
+.wb-snap-guide { stroke: var(--wb-bright-red); stroke-width: 1px; pointer-events: none; }
+
 .wb-measure {
   visibility: hidden;
   position: absolute;
@@ -135,6 +130,30 @@
 .wb-label {
   position: absolute;
   pointer-events: auto;
+}
+
+.wb-subwindow-owner::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: -6px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--wb-ink);
+  opacity: .55;
+  pointer-events: none;
+}
+
+.wb-subwindow-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  padding: 16px;
+  text-align: center;
+  color: var(--wb-ink);
+  font: 13px/1.4 system-ui, sans-serif;
 }
 
 .wb-editor {
@@ -164,7 +183,6 @@
 .wb-zoom-control,
 .wb-text-warning {
   position: absolute;
-  bottom: 14px;
   z-index: 1;
   font: 13px system-ui, sans-serif;
 }
@@ -172,11 +190,12 @@
 .wb-tool-tray {
   display: flex;
   gap: 2px;
+  bottom: var(--wb-control-gap);
   left: 50%;
   transform: translateX(-50%);
-  padding: 4px;
-  border-radius: 11px;
-  background: var(--wb-surface);
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--wb-panel-surface);
   box-shadow: var(--wb-floating-shadow);
 }
 
@@ -202,8 +221,9 @@
 }
 
 .wb-tool-tray button {
-  width: 40px;
-  height: 40px;
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
 }
 
 .wb-tool-tray button[aria-pressed="true"] {
@@ -212,7 +232,23 @@
 }
 
 .wb-zoom-control {
-  left: 14px;
+  /* Keep the inset tied to the window in split panes, bounded to 6–18px. */
+  --wb-zoom-inset: clamp(6px, 1.25vmin, 18px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  left: var(--wb-zoom-inset);
+  bottom: var(--wb-zoom-inset);
+}
+
+.wb-save-dot {
+  flex: none;
+  align-self: flex-end;
+  width: 4px;
+  height: 4px;
+  border: 1px solid var(--wb-black);
+  border-radius: 50%;
+  background: white;
 }
 
 .wb-zoom-actions {
@@ -222,16 +258,21 @@
 
 .wb-zoom-control > button,
 .wb-zoom-control > button:hover {
-  background: transparent;
   border: 0;
-  box-shadow: none;
+  box-shadow: var(--wb-floating-shadow);
   font-variant-numeric: tabular-nums;
 }
 
 .wb-zoom-control > button {
-  min-width: 54px;
-  min-height: 34px;
-  padding: 4px 10px;
+  min-width: 46px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: var(--wb-chip-surface);
+  backdrop-filter: blur(10px);
+}
+
+.wb-zoom-control > button:hover {
+  background: color-mix(in srgb, var(--wb-hover) 80%, transparent);
 }
 
 .wb-zoom-actions {
@@ -240,14 +281,22 @@
   left: 0;
   display: grid;
   gap: 2px;
-  min-width: 76px;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 112px;
+  max-width: calc(100cqw - 28px);
+  max-height: calc(100cqh - var(--wb-zoom-inset) - 47px);
+  overflow: auto;
   border-radius: 9px;
   padding: 4px;
 }
 
 .wb-zoom-actions button {
   justify-content: flex-start;
-  padding: 7px 9px;
+  min-height: 32px;
+  padding: 6px 10px;
+  text-align: start;
+  white-space: nowrap;
 }
 
 .wb-text-warning {
@@ -273,32 +322,4 @@
   background: var(--wb-warning-button-surface);
   color: var(--wb-warning-button-ink);
   box-shadow: var(--wb-warning-button-shadow);
-}
-
-.wb-inline-toolbar {
-  position: absolute;
-  z-index: 2;
-  top: 54px;
-  right: calc(var(--local-pane-width, 0px) + 14px);
-  display: flex;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 8px;
-  background: var(--wb-button-surface);
-  box-shadow: var(--wb-panel-shadow);
-}
-
-.wb-inline-toolbar button {
-  width: 32px;
-  height: 30px;
-  font: 16px system-ui, sans-serif;
-}
-
-.wb-inline-toolbar button[aria-pressed="true"] { background: var(--wb-hover); }
-.wb-inline-toolbar .wb-mark-bold { font-weight: 700; }
-.wb-inline-toolbar .wb-mark-italic { font: italic 18px Georgia, serif; }
-.wb-inline-toolbar .wb-mark-underline { text-decoration: underline; }
-
-.wb-canvas-shell:has(.wb-selection-inspector) .wb-inline-toolbar {
-  top: 215px;
 }

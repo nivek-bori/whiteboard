@@ -1,8 +1,8 @@
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { configureFixtureCodex, openSettings, nativeKey as shortcut } from './settings-helpers';
-import { test, expect, disk, templateFile, type Desktop } from './desktop';
-import { nativeAppearance } from './appearance-helper';
+import { test, expect, disk, interior, templateFile, type Desktop } from './desktop';
+import { nativeAppearance, withRelaunchedProfile } from './appearance-helper';
 import { chatPane, closeChat, openChat, placeCurrentToolOnMainRight } from './tool-helpers';
 
 async function nativeAccelerator(desk: Desktop, parent: string, label: string) {
@@ -14,6 +14,23 @@ async function nativeAccelerator(desk: Desktop, parent: string, label: string) {
 
 async function switcherMenu(desk: Desktop) { await shortcut(desk,'K'); }
 
+async function zenMenuItem(desk: Desktop) {
+  return desk.app.evaluate(({ Menu }) => {
+    const view = Menu.getApplicationMenu()?.items.find(item => item.label === 'View');
+    const item = view?.submenu?.items.find(entry => entry.label === 'Zen Mode');
+    return item ? { type: item.type, checked: item.checked, accelerator: item.accelerator } : null;
+  });
+}
+
+async function clickZenMenuItem(desk: Desktop) {
+  await desk.app.evaluate(({ Menu, BrowserWindow }) => {
+    const view = Menu.getApplicationMenu()?.items.find(item => item.label === 'View');
+    const item = view?.submenu?.items.find(entry => entry.label === 'Zen Mode');
+    if (!item) throw new Error('Missing View > Zen Mode');
+    item.click(undefined, BrowserWindow.getAllWindows()[0], undefined);
+  });
+}
+
 test('floating title, empty focus, selection and native traffic lights',async({desk},info)=>{
   const canvas=desk.page.getByTestId('canvas');
   await canvas.focus();
@@ -22,8 +39,12 @@ test('floating title, empty focus, selection and native traffic lights',async({d
   await desk.create('An observation',180,160);
   await expect(desk.page.locator('.wb-outline')).toHaveCSS('fill', 'none');
   await expect(desk.box('An observation')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect.poll(() => desk.app.evaluate(({BrowserWindow})=>{
+    const win=BrowserWindow.getAllWindows()[0];
+    return [win.getTitle(),win.isDocumentEdited()];
+  })).toEqual(['Untitled',false]);
   const file=await desk.save('Workspace study.whiteboard');
-  const title=desk.page.getByText('Workspace study.whiteboard',{exact:true});
+  const title=desk.page.getByText('Workspace study',{exact:true});
   await expect(title).toBeVisible();
   const bounds=await title.boundingBox();
   const width=await desk.page.evaluate(()=>innerWidth);
@@ -34,6 +55,8 @@ test('floating title, empty focus, selection and native traffic lights',async({d
   });
   expect(native.slice(0,3)).toEqual([true,true,true]);
   expect(native[3]).toEqual(expect.objectContaining({x:expect.any(Number),y:expect.any(Number)}));
+  await expect.poll(() => desk.app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getTitle()))
+    .toBe('Workspace study');
   await desk.page.mouse.click(95,320);
   await expect(desk.page.locator('.wb-outline')).toHaveCount(0);
   await expect(canvas).toHaveCSS('outline-style','none');
@@ -66,11 +89,11 @@ test('switcher lists filenames and paths and supports guarded new and open',asyn
   await expect(research).toHaveAccessibleName(/research\.whiteboard, .*research\.whiteboard/);
   await expect(research).toHaveAttribute('title', /research\.whiteboard$/);
   await expect(diagram).toHaveAttribute('aria-selected', 'true');
-  await nativeAppearance(desk.app, 'dark');
+  await nativeAppearance(desk.app);
   await expect(research.locator('.air-navigator-name')).toBeVisible();
   const darkTextColor=await research.locator('.air-navigator-name').evaluate(el=>getComputedStyle(el).color);
-  await nativeAppearance(desk.app, 'light');
-  await expect.poll(()=>research.locator('.air-navigator-name').evaluate(el=>getComputedStyle(el).color)).not.toBe(darkTextColor);
+  await nativeAppearance(desk.app);
+  await expect.poll(()=>research.locator('.air-navigator-name').evaluate(el=>getComputedStyle(el).color)).toBe(darkTextColor);
   await expect(dialog.getByRole('option')).toHaveCount(2);
   await mkdir(info.outputDir,{recursive:true}); await page.screenshot({path:info.outputPath('workspace-switcher.png')});
   await research.focus();
@@ -218,7 +241,7 @@ test('chat transcript survives refocusing, closes with ⌘W, and uses the Open C
   await mkdir(info.outputDir,{recursive:true}); await page.screenshot({path:info.outputPath('workspace-chat.png')});
   await input.fill('Wait'); await send.click();
   await side.getByRole('button',{name:'Stop',exact:true}).click();
-  await expect(send).toBeVisible(); await expect(input).toHaveValue('Wait');
+  await expect(send).toBeVisible(); await expect(input).toHaveText('Wait');
   const settings=await openSettings(desk);
   await settings.getByRole('button',{name:'Change Open Chat shortcut'}).click();
   await expect(settings.getByText('Press a shortcut. Escape cancels.',{exact:true})).toBeVisible();
@@ -239,4 +262,117 @@ test('chat transcript survives refocusing, closes with ⌘W, and uses the Open C
   await shortcut(desk,'N');
   await expect(desk.boxes).toHaveCount(0);
   await expect(page.getByText(/Previous: What is on the board/)).toHaveCount(0);
+});
+
+test('Zen Mode toggles from its shortcut and the View menu, hides the inspector and the window title, and ignores a title double-click',async({desk})=>{
+  const {page}=desk;
+  const root=page.locator('.workspace-root');
+  const inspector=page.locator('[data-selection-inspector]');
+  const title=page.getByText('Zen study',{exact:true});
+  const renameField=page.locator('[data-board-title-input]');
+  await desk.create('Zen target',200,150);
+  await desk.save('Zen study.whiteboard');
+  await expect(title).toBeVisible();
+  const titleBounds=(await title.boundingBox())!;
+  const titleCenter={x:titleBounds.x+titleBounds.width/2,y:titleBounds.y+titleBounds.height/2};
+  expect(await zenMenuItem(desk)).toEqual({type:'checkbox',checked:false,accelerator:'CommandOrControl+.'});
+  expect(await nativeAccelerator(desk,'View','Zen Mode')).toBe('CommandOrControl+.');
+  await expect(root).not.toHaveAttribute('data-zen');
+  await desk.box('Zen target').click();
+  await expect(inspector).toBeVisible();
+
+  await shortcut(desk,'.');
+  await expect(root).toHaveAttribute('data-zen','');
+  await expect(inspector).toBeHidden();
+  await expect(title).toBeHidden();
+  await expect.poll(()=>zenMenuItem(desk)).toMatchObject({checked:true});
+  await expect(desk.box('Zen target')).toBeVisible();
+  await page.mouse.dblclick(titleCenter.x,titleCenter.y);
+  await expect(renameField).toHaveCount(0);
+  await desk.box('Zen target').click();
+  await expect(inspector).toBeHidden();
+
+  await shortcut(desk,'.');
+  await expect(root).not.toHaveAttribute('data-zen');
+  await expect(inspector).toBeVisible();
+  await expect(title).toBeVisible();
+  await expect.poll(()=>zenMenuItem(desk)).toMatchObject({checked:false});
+  await page.mouse.dblclick(titleCenter.x,titleCenter.y);
+  await expect(renameField).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(renameField).toHaveCount(0);
+
+  await clickZenMenuItem(desk);
+  await expect(root).toHaveAttribute('data-zen','');
+  await expect(inspector).toBeHidden();
+  await expect.poll(()=>zenMenuItem(desk)).toMatchObject({checked:true});
+  await clickZenMenuItem(desk);
+  await expect(root).not.toHaveAttribute('data-zen');
+  await expect(inspector).toBeVisible();
+  await expect.poll(()=>zenMenuItem(desk)).toMatchObject({checked:false});
+});
+
+test('Zen Mode removes split captions and restores their dragging when turned off',async({desk})=>{
+  const {page}=desk;
+  const root=page.locator('.workspace-root');
+  await desk.create('Zen split',200,150);
+  await desk.save('Zen split.whiteboard');
+  await configureFixtureCodex(desk);
+  await openChat(desk);
+  const board=page.locator('[data-pane-id="main"]');
+  const strip=page.locator('[data-kind="chat"][data-pane-id] .pane-caption');
+  const captionTitle=strip.locator('.wb-board-title-text');
+  const boardTitle=board.locator('.pane-caption .wb-board-title-text');
+  await expect(page.locator('.wb-workspace-filename')).toHaveCount(0);
+  await expect(captionTitle).toBeVisible();
+  await expect(boardTitle).toBeVisible();
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  const before=(await strip.boundingBox())!;
+
+  await shortcut(desk,'.');
+  await expect(root).toHaveAttribute('data-zen','');
+  await expect(captionTitle).toBeHidden();
+  await expect(boardTitle).toBeHidden();
+  await expect(strip).toBeHidden();
+  expect(await strip.boundingBox()).toBeNull();
+
+  await shortcut(desk,'.');
+  await expect(root).not.toHaveAttribute('data-zen');
+  await expect(captionTitle).toBeVisible();
+  await expect(boardTitle).toBeVisible();
+  expect(await strip.boundingBox()).toEqual(before);
+  await expect(strip).toHaveCSS('cursor','grab');
+
+  const start=await interior(strip);
+  const end=await interior(board,.5,.2);
+  await page.mouse.move(start.x,start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x,end.y,{steps:8});
+  await expect(page.locator('.pane-drop-half')).toHaveAttribute('data-drop-side','top');
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(page.locator('.pane-drop-half')).toHaveCount(0);
+  await expect(captionTitle).toBeVisible();
+});
+
+test('Zen Mode survives a relaunch and its menu item starts checked',async({desk})=>{
+  test.setTimeout(60_000);
+  await desk.create('Zen relaunch',200,150);
+  await desk.save('Zen relaunch.whiteboard');
+  await shortcut(desk,'.');
+  await expect(desk.page.locator('.workspace-root')).toHaveAttribute('data-zen','');
+  await expect.poll(()=>zenMenuItem(desk)).toMatchObject({checked:true});
+  await desk.app.close();
+  await withRelaunchedProfile(desk,async reopened=>{
+    const root=reopened.page.locator('.workspace-root');
+    await expect(root).toHaveAttribute('data-zen','');
+    await expect.poll(()=>zenMenuItem(reopened)).toMatchObject({checked:true});
+    await shortcut(reopened,'.');
+    await expect(root).not.toHaveAttribute('data-zen');
+    await expect.poll(()=>zenMenuItem(reopened)).toMatchObject({checked:false});
+  });
+  await withRelaunchedProfile(desk,async reopened=>{
+    await expect(reopened.page.locator('.workspace-root')).not.toHaveAttribute('data-zen');
+    expect(await zenMenuItem(reopened)).toMatchObject({checked:false});
+  });
 });

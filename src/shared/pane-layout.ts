@@ -1,9 +1,15 @@
 /** A split counts against the axis it divides. Leaves keep stable React keys. */
 export type Side = 'left' | 'right' | 'top' | 'bottom';
+export type IncomingPaneRatio = 0.25 | 0.5;
 export type Pane = { id: string; kind: 'leaf' };
 export type Split = { id: string; kind: 'split'; axis: 'x' | 'y'; ratio: number; a: Layout; b: Layout };
 export type Layout = Pane | Split;
 export interface Box { x: number; y: number; w: number; h: number }
+
+export function paneShortcutOrder(leaves: ReadonlyMap<string, Box>): string[] {
+  return [...leaves].sort(([, a], [, b]) => a.x - b.x || a.y - b.y).map(([id]) => id);
+}
+
 export type Divider = Box & Pick<Split, 'id' | 'axis' | 'ratio'> & {
   range: number; start: number; low: number; high: number; offset: number;
 };
@@ -27,15 +33,31 @@ function modify(tree: Layout, id: string, update: (node: Layout) => Layout): Lay
   return tree.a === a && tree.b === b ? tree : { ...tree, a, b };
 }
 
+export function leafIds(root: Layout): string[] {
+  return root.kind === 'leaf' ? [root.id] : [...leafIds(root.a), ...leafIds(root.b)];
+}
+
 function findNode(root: Layout, id: string): Layout | undefined {
   if (root.id === id) return root;
   if (root.kind === 'split') return findNode(root.a,id) ?? findNode(root.b,id);
 }
 
 /** Collapse the original parent before checking the proposed split against the limits. */
-export function movePane(root: Layout, source: string, target: string, side: Side): Layout | null {
+export function movePane(root: Layout, source: string, target: string, side: Side, incomingRatio: IncomingPaneRatio = 0.5): Layout | null {
   if (source === target || findNode(root,source)?.kind !== 'leaf') return null;
-  return splitPane(closeLeaf(root,source),target,source,side);
+  return splitPane(closeLeaf(root,source),target,source,side,incomingRatio);
+}
+
+/** The incoming pane takes the target's slot; its own old slot collapses like a closed pane. */
+export function replacePane(root: Layout, source: string, target: string): Layout | null {
+  if (source === target || findNode(root,source)?.kind !== 'leaf') return null;
+  return replaceLeaf(closeLeaf(root,source),target,source);
+}
+
+/** Swap a leaf for a brand-new pane without touching any ratio or sibling order. */
+export function replaceLeaf(root: Layout, target: string, id: string): Layout | null {
+  if (findNode(root,target)?.kind !== 'leaf' || findNode(root,id)) return null;
+  return modify(root,target,() => ({kind:'leaf', id}));
 }
 
 export function nextFocus(root: Layout, removed: string): string | undefined {
@@ -47,7 +69,7 @@ export function nextFocus(root: Layout, removed: string): string | undefined {
   return leaf.id;
 }
 
-export function splitPane(root: Layout, target: string, id: string, side: Side): Layout | null {
+export function splitPane(root: Layout, target: string, id: string, side: Side, incomingRatio: IncomingPaneRatio = 0.5): Layout | null {
   if (findNode(root,id)) return null;
   const incoming: Pane = {kind:'leaf', id};
   let dividerId = 'split-' + id;
@@ -55,7 +77,7 @@ export function splitPane(root: Layout, target: string, id: string, side: Side):
   const first = side === 'left' || side === 'top';
   const next = modify(root,target,old => old.kind !== 'leaf' ? old : ({
     kind:'split', id:dividerId, axis:side === 'left' || side === 'right' ? 'x' : 'y',
-    ratio:.5, a:first ? incoming : old, b:first ? old : incoming,
+    ratio:first ? incomingRatio : 1-incomingRatio, a:first ? incoming : old, b:first ? old : incoming,
   }));
   const {cols,rows,depth} = metrics(next);
   if (next === root || cols > 4 || rows > 4 || depth > 4) return null;
@@ -74,11 +96,18 @@ export function closeLeaf(tree: Layout, id: string): Layout {
   return {...tree,a:closeLeaf(tree.a,id),b:closeLeaf(tree.b,id)};
 }
 
-export function dropSide(x:number,y:number,w:number,h:number): Side | null {
-  if (w <= 0 || h <= 0 || x < 0 || y < 0 || x > w || y > h) return null;
-  const dx = x/w, dy = y/h;
-  if (Math.min(dx,1-dx) <= Math.min(dy,1-dy)) return dx < .5 ? 'left' : 'right';
-  return dy < .5 ? 'top' : 'bottom';
+export type PaneDrop = {mode:'replace'} | {mode:'split';side:Side;incomingRatio:IncomingPaneRatio};
+
+export function paneDrop(x:number,y:number,w:number,h:number): PaneDrop | null {
+  if (![x,y,w,h].every(Number.isFinite) || w <= 0 || h <= 0 || x < 0 || y < 0 || x > w || y > h) return null;
+  const horizontal = x/w, vertical = y/h;
+  if (vertical < 1/3) return {mode:'split',side:'top',incomingRatio:.5};
+  if (vertical >= 2/3) return {mode:'split',side:'bottom',incomingRatio:.5};
+  if (horizontal < .2) return {mode:'split',side:'left',incomingRatio:.25};
+  if (horizontal >= .8) return {mode:'split',side:'right',incomingRatio:.25};
+  if (horizontal < .4) return {mode:'split',side:'left',incomingRatio:.5};
+  if (horizontal >= .6) return {mode:'split',side:'right',incomingRatio:.5};
+  return {mode:'replace'};
 }
 
 const pixels = (count:number, min:number) => count * (min + 1) - 1;

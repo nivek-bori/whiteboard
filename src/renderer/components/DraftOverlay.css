@@ -1,6 +1,6 @@
 .wb-draft-overlay {
-  --draft-ink: #365c79;
-  --draft-removal: #9c5142;
+  --draft-ink: #a0bfda;
+  --draft-removal: #ef9a85;
   position: absolute;
   inset: 0;
   isolation: isolate;
@@ -50,6 +50,12 @@
   stroke-width: 1.5px;
 }
 
+.wb-draft-geometry [data-selected="true"] > :is(.wb-draft-outline, .wb-draft-connector) {
+  stroke: color-mix(in srgb, var(--draft-ink) 72%, var(--wb-ink));
+  stroke-width: 2px;
+  stroke-dasharray: none;
+}
+
 .wb-draft-mark {
   stroke: var(--draft-ink);
   stroke-width: 2px;
@@ -69,12 +75,6 @@
   color: color-mix(in srgb, var(--draft-ink) 78%, var(--wb-canvas));
 }
 
-@media (prefers-color-scheme: dark) {
-  .wb-draft-overlay {
-    --draft-ink: #a0bfda;
-    --draft-removal: #ef9a85;
-  }
-}
 
 .wb-draft-cover {
   position: absolute;

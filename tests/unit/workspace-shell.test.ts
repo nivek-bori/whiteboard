@@ -7,8 +7,8 @@ import type { BrowserWindow, IpcMainInvokeEvent } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initWorkspaceShell, workspaceWindowOptions } from '../../src/main/workspace-shell';
 import {
-  defaultShortcuts, defaultWorkspaceShortcuts, formatWorkspaceShortcut, settingsShortcut, shortcutActions, shortcutFromKey, validateShortcut,
-  workspaceShellChannels as channels,
+  defaultShortcuts, defaultWorkspaceShortcuts, formatWorkspaceShortcut, getTextWidthState, matchesSettingsQuery, settingsShortcut, shortcutActions,
+  shortcutFromKey, shortcutGroups, shortcutNames, validateShortcut, workspaceShellChannels as channels,
 } from '../../src/shared/workspace-shell';
 import type { ShortcutAction, WorkspaceShortcuts } from '../../src/shared/workspace-shell';
 
@@ -19,16 +19,17 @@ const customShortcuts: WorkspaceShortcuts = {
   sidebar: 'Alt+Shift+S',
   switcher: 'Alt+Shift+K',
   chat: 'CommandOrControl+Shift+G',
+  'add-chat-context': 'Alt+Shift+U',
   history: 'Alt+Y', 'name-version': 'Alt+N',
-  tree: 'CommandOrControl+Shift+T',
   'local-graph': 'Alt+L',
   'model-picker': 'Alt+/',
   'zoom-in': 'CommandOrControl+Alt+Plus',
   'zoom-out': 'CommandOrControl+Alt+-',
+  zen: 'Alt+Z',
   copy: 'CommandOrControl+Alt+C',
-  'plain-copy': 'CommandOrControl+Alt+Shift+C',
   cut: 'CommandOrControl+Alt+X',
   paste: 'CommandOrControl+Alt+V',
+  duplicate: 'CommandOrControl+Shift+D',
 };
 const isMac = process.platform === 'darwin';
 
@@ -38,7 +39,7 @@ describe('workspace shortcut chords', () => {
     ['CommandOrControl+Shift+S', 'Save As'],
     ['CommandOrControl+Z', 'Undo'],
     ['CommandOrControl+Shift+Z', 'Redo'],
-    ['Control+Z', 'Undo'],
+    ['Control+Z', 'Fit Selection'],
     ['CommandOrControl+Alt+H', 'Hide Others'],
     ['CommandOrControl+Control+F', 'Full Screen'],
     ['CommandOrControl+Shift+4', 'Screenshot'],
@@ -59,6 +60,18 @@ describe('workspace shortcut chords', () => {
       expect(validateShortcut('chat', accelerator, defaultShortcuts, true)).toEqual({ ok: true });
     },
   );
+
+  it('reserves Command-1 through Command-9 for panes on macOS only', () => {
+    for (const digit of '123456789') {
+      const accelerator = `CommandOrControl+${digit}`;
+      expect(validateShortcut('chat', accelerator, defaultShortcuts, true)).toEqual({
+        ok: false, error: 'That shortcut is reserved for Switch Pane.',
+      });
+      expect(validateShortcut('chat', accelerator, defaultWorkspaceShortcuts(false), false)).toEqual({ ok: true });
+    }
+    expect(validateShortcut('chat', 'CommandOrControl+0', defaultShortcuts, true)).toEqual({ ok: true });
+    expect(validateShortcut('chat', 'CommandOrControl+Alt+1', defaultShortcuts, true)).toEqual({ ok: true });
+  });
 
   it('checks current assignments and both sides of the default zoom alias', () => {
     expect(validateShortcut('chat', defaultShortcuts.new, defaultShortcuts, true)).toMatchObject({ ok: false });
@@ -84,8 +97,8 @@ describe('workspace shortcut chords', () => {
 
   it('records shifted numbers, punctuation and Option glyphs and distinguishes Control from Command', () => {
     const event = { key: 'j', code: 'KeyJ', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
-    expect(shortcutFromKey({ ...event, metaKey: true, shiftKey: true }, true)).toBe(defaultShortcuts.chat);
-    expect(shortcutFromKey({ ...event, ctrlKey: true, shiftKey: true }, false)).toBe(defaultShortcuts.chat);
+    expect(shortcutFromKey({ ...event, ctrlKey: true, key: 'c', code: 'KeyC' }, true)).toBe(defaultShortcuts.chat);
+    expect(shortcutFromKey({ ...event, ctrlKey: true, shiftKey: true }, false)).toBe(defaultWorkspaceShortcuts(false).chat);
     expect(shortcutFromKey({ ...event, ctrlKey: true, altKey: true, key: '∆' }, true)).toBe('Control+Alt+J');
     expect(shortcutFromKey({ ...event, shiftKey: true, altKey: true, key: '!', code: 'Digit1' }, true)).toBe('Alt+Shift+1');
     expect(shortcutFromKey({ ...event, metaKey: true, key: '=', code: 'Equal' }, true)).toBe(defaultShortcuts['zoom-in']);
@@ -93,14 +106,53 @@ describe('workspace shortcut chords', () => {
       .toBe('CommandOrControl+Plus');
     expect(shortcutFromKey({ ...event, metaKey: true, altKey: true, key: '–', code: 'Minus' }, true))
       .toBe('CommandOrControl+Alt+-');
-    expect(formatWorkspaceShortcut(defaultShortcuts.chat, true)).toBe('⌘⇧J');
-    expect(formatWorkspaceShortcut(defaultShortcuts.chat, true, true)).toBe('Meta+Shift+J');
-    expect(formatWorkspaceShortcut(defaultShortcuts.chat, false)).toBe('Ctrl+Shift+J');
+    expect(formatWorkspaceShortcut(defaultShortcuts.chat, true)).toBe('⌃C');
+    expect(formatWorkspaceShortcut(defaultShortcuts.chat, true, true)).toBe('Control+C');
+    expect(formatWorkspaceShortcut(defaultWorkspaceShortcuts(false).chat, false)).toBe('Ctrl+Shift+J');
     expect(formatWorkspaceShortcut('CommandOrControl+Plus', true)).toBe('⌘+');
     expect(formatWorkspaceShortcut('CommandOrControl+Plus', true, true)).toBe('Meta+plus');
     expect(defaultShortcuts.sidebar).toBe('Control+S');
     expect(shortcutFromKey({ ...event, ctrlKey: true, key: 's', code: 'KeyS' }, true)).toBe('Control+S');
     expect(shortcutFromKey({ ...event, metaKey: true, key: 's', code: 'KeyS' }, true)).toBe('CommandOrControl+S');
+  });
+});
+
+describe('settings groups and search', () => {
+  it('places every shortcut action in exactly one group, in the settings order', () => {
+    const grouped = shortcutGroups.flatMap(({ actions }) => actions);
+    expect([...grouped].sort()).toEqual([...shortcutActions].sort());
+    expect(new Set(grouped).size).toBe(grouped.length);
+    expect(shortcutGroups.map(({ title, actions }) => [title, actions.map((action) => shortcutNames[action])])).toEqual([
+      ['Workspace', ['New', 'Toggle Sidebar', 'Switch Whiteboard', 'Version History', 'Name Version']],
+      ['View', ['Zoom In', 'Zoom Out', 'Local Graph', 'Zen Mode']],
+      ['Edit', ['Copy', 'Cut', 'Paste', 'Duplicate']],
+      ['AI', ['Open Chat', 'Add to Chat Context', 'Choose Model']],
+    ]);
+  });
+
+  it('matches settings by every word of the query in the label or its keywords, ignoring case', () => {
+    expect(matchesSettingsQuery('zen', ['Zen Mode'])).toBe(true);
+    expect(matchesSettingsQuery('  MODE zen ', ['Zen Mode'])).toBe(true);
+    expect(matchesSettingsQuery('tree force', ['Tree position force'])).toBe(true);
+    expect(matchesSettingsQuery('engine', ['Tree layout', 'Layout engine'])).toBe(true);
+    expect(matchesSettingsQuery('zen copy', ['Zen Mode'])).toBe(false);
+    expect(matchesSettingsQuery('missing', ['Zen Mode'])).toBe(false);
+    expect(matchesSettingsQuery('', ['Zen Mode'])).toBe(true);
+  });
+
+  it('assigns Zen Mode to Command-period and records and validates the period key', () => {
+    expect(shortcutNames.zen).toBe('Zen Mode');
+    expect(defaultShortcuts.zen).toBe('CommandOrControl+.');
+    expect(validateShortcut('zen', defaultShortcuts.zen, defaultShortcuts, true)).toEqual({ ok: true });
+    expect(validateShortcut('zen', 'CommandOrControl+Shift+.', defaultShortcuts, true)).toEqual({ ok: true });
+    expect(validateShortcut('chat', defaultShortcuts.zen, defaultShortcuts, true)).toEqual({
+      ok: false, error: 'That shortcut is already assigned to Zen Mode.',
+    });
+    const event = { key: '.', code: 'Period', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false };
+    expect(shortcutFromKey(event, true)).toBe(defaultShortcuts.zen);
+    expect(shortcutFromKey({ ...event, shiftKey: true, key: '>' }, true)).toBe('CommandOrControl+Shift+.');
+    expect(shortcutFromKey({ ...event, altKey: true, key: '≥' }, true)).toBe('CommandOrControl+Alt+.');
+    expect(formatWorkspaceShortcut(defaultShortcuts.zen, true)).toBe('⌘.');
   });
 });
 
@@ -162,22 +214,22 @@ describe('workspace shell IPC and menu', () => {
     }
     const menu = setup();
     expect(invoke(channels.getShortcuts)).toEqual(defaultShortcuts);
-    const items = [menu.newItem(newBoard), menu.switcherItem(), ...menu.viewItems(), ...menu.clipboardItems(), menu.treeItem(), menu.settingsItem()];
+    const items = [menu.newItem(newBoard), menu.switcherItem(), ...menu.viewItems(), ...menu.clipboardItems(), menu.settingsItem()];
     expect(items.map(({ accelerator }) => accelerator)).toEqual([
       defaultShortcuts.new, defaultShortcuts.switcher, defaultShortcuts.sidebar, defaultShortcuts.chat,
       defaultShortcuts['local-graph'], defaultShortcuts['model-picker'], defaultShortcuts.history, defaultShortcuts['name-version'],
-      defaultShortcuts['zoom-in'], defaultShortcuts['zoom-out'], defaultShortcuts.copy,
-      defaultShortcuts['plain-copy'], defaultShortcuts.cut, defaultShortcuts.paste,
-      defaultShortcuts.tree, settingsShortcut,
+      defaultShortcuts['zoom-in'], defaultShortcuts['zoom-out'], undefined, defaultShortcuts.zen, defaultShortcuts.copy,
+      defaultShortcuts.cut, defaultShortcuts.paste,
+      settingsShortcut,
     ]);
     for (const item of items) Reflect.apply(item.click!, undefined, []);
     expect(newBoard).toHaveBeenCalledTimes(1);
-    expect(webContents.send.mock.calls).toEqual(
+    expect(webContents.send.mock.calls.filter(([channel]) => channel !== channels.shortcutConsumed)).toEqual(
       [
         [channels.toggle, 'switcher'], [channels.toggle, 'sidebar'], [channels.toggle, 'chat'], [channels.toggle, 'local-graph'],
         [channels.toggle, 'model-picker'], [channels.toggle, 'history'], [channels.toggle, 'name-version'], [channels.toggle, 'zoom-in'],
-        [channels.toggle, 'zoom-out'], [channels.toggle, 'copy', 'copy'], [channels.toggle, 'plain-copy'],
-        [channels.toggle, 'cut', 'cut'], [channels.toggle, 'paste', 'paste'], [channels.toggle, 'tree'], [channels.toggle, 'settings'],
+        [channels.toggle, 'zoom-out'], [channels.toggle, 'typewriter'], [channels.toggle, 'zen'], [channels.toggle, 'copy', 'copy'],
+        [channels.toggle, 'cut', 'cut'], [channels.toggle, 'paste', 'paste'], [channels.toggle, 'settings'],
       ],
     );
   });
@@ -190,12 +242,12 @@ describe('workspace shell IPC and menu', () => {
     expect(refreshMenu).toHaveBeenCalledTimes(shortcutActions.length);
     expect(menu.newItem(newBoard).accelerator).toBe(customShortcuts.new);
     expect(menu.switcherItem().accelerator).toBe(customShortcuts.switcher);
-    expect(menu.treeItem().accelerator).toBe(customShortcuts.tree);
+    expect(menu.objectItems().find(({ id }) => id === 'add-chat-context')?.accelerator).toBe(customShortcuts['add-chat-context']);
     expect(menu.viewItems().map(({ accelerator }) => accelerator)).toEqual([
-      customShortcuts.sidebar, customShortcuts.chat, customShortcuts['local-graph'], customShortcuts['model-picker'], customShortcuts.history, customShortcuts['name-version'], customShortcuts['zoom-in'], customShortcuts['zoom-out'],
+      customShortcuts.sidebar, customShortcuts.chat, customShortcuts['local-graph'], customShortcuts['model-picker'], customShortcuts.history, customShortcuts['name-version'], customShortcuts['zoom-in'], customShortcuts['zoom-out'], undefined, customShortcuts.zen,
     ]);
     expect(menu.clipboardItems().map(({ accelerator }) => accelerator)).toEqual([
-      customShortcuts.copy, customShortcuts['plain-copy'], customShortcuts.cut, customShortcuts.paste,
+      customShortcuts.copy, customShortcuts.cut, customShortcuts.paste,
     ]);
     expect(webContents.send).toHaveBeenLastCalledWith(channels.shortcutsChanged, customShortcuts);
     expect(readSettings()).toEqual({ shortcuts: customShortcuts });
@@ -209,7 +261,7 @@ describe('workspace shell IPC and menu', () => {
     expect(keyDown('+', 'Equal', { shift: true })).toHaveBeenCalledTimes(1);
     expect(keyDown('-', 'Minus')).toHaveBeenCalledTimes(1);
     expect(newBoard).not.toHaveBeenCalled();
-    expect(webContents.send).not.toHaveBeenCalled();
+    expect(webContents.send.mock.calls.filter(([channel]) => channel !== channels.shortcutConsumed)).toEqual([]);
 
     expect(keyDown('L', 'KeyL', { shift: true })).toHaveBeenCalledTimes(1);
     expect(keyDown('K', 'KeyK', { meta: false, control: false, alt: true, shift: true })).toHaveBeenCalledTimes(1);
@@ -217,7 +269,7 @@ describe('workspace shell IPC and menu', () => {
     expect(keyDown('+', 'Equal', { alt: true, shift: true })).toHaveBeenCalledTimes(1);
     expect(keyDown('-', 'Minus', { alt: true })).toHaveBeenCalledTimes(1);
     expect(newBoard).toHaveBeenCalledTimes(1);
-    expect(webContents.send.mock.calls).toEqual(
+    expect(webContents.send.mock.calls.filter(([channel]) => channel !== channels.shortcutConsumed)).toEqual(
       ['switcher', 'chat', 'zoom-in', 'zoom-out'].map((command) => [channels.toggle, command]),
     );
 
@@ -238,7 +290,7 @@ describe('workspace shell IPC and menu', () => {
     expect(keyDown('n', 'KeyN', { isComposing: true })).not.toHaveBeenCalled();
     expect(keyDown('n', 'KeyN', { type: 'keyUp' })).not.toHaveBeenCalled();
     expect(newBoard).toHaveBeenCalledTimes(1);
-    expect(webContents.send.mock.calls).toEqual(
+    expect(webContents.send.mock.calls.filter(([channel]) => channel !== channels.shortcutConsumed)).toEqual(
       ['zoom-in', 'zoom-in', 'zoom-in', 'zoom-out', 'settings'].map((command) => [channels.toggle, command]),
     );
   });
@@ -252,7 +304,148 @@ describe('workspace shell IPC and menu', () => {
     webContents.send.mockClear();
     const commandS = keyDown('s', 'KeyS', { meta: true, control: false });
     expect(commandS).not.toHaveBeenCalled();
+    expect(webContents.send.mock.calls.filter(([channel]) => channel !== channels.shortcutConsumed)).toEqual([]);
+  });
+
+  it.skipIf(!isMac)('lets pane number keys reach the renderer and dismisses hints for native shortcuts', () => {
+    setup().attachShortcuts(target, newBoard);
+    webContents.send.mockClear();
+    expect(keyDown('2', 'Digit2')).not.toHaveBeenCalled();
+    expect(webContents.send).toHaveBeenCalledWith(channels.shortcutConsumed);
+    expect(webContents.send.mock.calls.some(([channel]) => channel === channels.toggle)).toBe(false);
+    webContents.send.mockClear();
+    keyDown('Meta', 'MetaLeft');
     expect(webContents.send).not.toHaveBeenCalled();
+    keyDown('s', 'KeyS');
+    expect(webContents.send).toHaveBeenCalledWith(channels.shortcutConsumed);
+  });
+
+  it.skipIf(!isMac)('migrates a reserved pane-number binding without resetting unrelated custom shortcuts', () => {
+    const custom = { ...defaultShortcuts, chat: 'CommandOrControl+2', switcher: customShortcuts.switcher };
+    writeFileSync(join(profile, 'workspace-shell.json'), JSON.stringify({ shortcuts: custom }));
+    setup();
+    const migrated = invoke(channels.getShortcuts);
+    expect(migrated).toEqual({ ...custom, chat: defaultShortcuts.chat });
+    expect(readSettings().shortcuts).toEqual(migrated);
+  });
+
+  it('routes Zen Mode from its shortcut and a View checkbox that mirrors the renderer state', () => {
+    const menu = setup();
+    menu.attachShortcuts(target, newBoard);
+    expect(keyDown('.', 'Period')).toHaveBeenCalledTimes(1);
+    expect(webContents.send).toHaveBeenLastCalledWith(channels.toggle, 'zen');
+    const item = () => menu.viewItems().find(({ id }) => id === 'zen')!;
+    expect(menu.viewItems().at(-1)?.id).toBe('zen');
+    expect(item()).toMatchObject({ label: 'Zen Mode', type: 'checkbox', checked: false, accelerator: defaultShortcuts.zen });
+    Reflect.apply(item().click!, undefined, []);
+    expect(webContents.send).toHaveBeenLastCalledWith(channels.toggle, 'zen');
+
+    invoke(channels.setZen, true);
+    expect(refreshMenu).toHaveBeenCalledTimes(1);
+    expect(item().checked).toBe(true);
+    invoke(channels.setZen, true);
+    expect(refreshMenu).toHaveBeenCalledTimes(1);
+    invoke(channels.setZen, false);
+    expect(refreshMenu).toHaveBeenCalledTimes(2);
+    expect(item().checked).toBe(false);
+    expect(() => invoke(channels.setZen, 'yes')).toThrow();
+    expect(() => invokeFrom({} as IpcMainInvokeEvent, channels.setZen, true)).toThrow();
+    expect(refreshMenu).toHaveBeenCalledTimes(2);
+  });
+
+  it('projects the trusted renderer’s Typewriter preference into the View checkbox', () => {
+    const menu = setup();
+    menu.attachShortcuts(target, newBoard);
+    const item = () => menu.viewItems().find(({ id }) => id === 'typewriter')!;
+    expect(item()).toMatchObject({ label: 'Typewriter Mode', type: 'checkbox', checked: false });
+    expect(item().accelerator).toBeUndefined();
+    const clicked = { checked: true };
+    Reflect.apply(item().click!, undefined, [clicked]);
+    expect(webContents.send).toHaveBeenLastCalledWith(channels.toggle, 'typewriter');
+    expect(clicked.checked).toBe(false);
+    expect(item().checked).toBe(false);
+
+    invoke(channels.setTypewriter, true);
+    invoke(channels.setTypewriter, true);
+    expect(item().checked).toBe(true);
+    expect(refreshMenu).toHaveBeenCalledTimes(1);
+    expect(keyDown('z', 'KeyZ')).not.toHaveBeenCalled();
+    expect(keyDown('Z', 'KeyZ', { shift: true })).not.toHaveBeenCalled();
+    expect(keyDown('Backspace', 'Backspace', { meta: false, control: false })).not.toHaveBeenCalled();
+    expect(keyDown('Delete', 'Delete', { meta: false, control: false })).not.toHaveBeenCalled();
+    expect(() => invoke(channels.setTypewriter, 'false')).toThrow();
+    expect(() => invokeFrom({} as IpcMainInvokeEvent, channels.setTypewriter, false)).toThrow();
+    expect(item().checked).toBe(true);
+    invoke(channels.setTypewriter, false);
+    expect(item().checked).toBe(false);
+    expect(refreshMenu).toHaveBeenCalledTimes(2);
+  });
+
+  it('projects the live width state into the Edit radio group and routes both commands', () => {
+    const menu = setup();
+    const item = (id: string) => menu.objectItems().find((entry) => entry.id === id)!;
+    function expectWidths(enabled: boolean, flexible: boolean, fixed: boolean) {
+      expect(item('flexible-width')).toMatchObject({ label: 'Flexible Width', type: 'radio', enabled, checked: flexible });
+      expect(item('fixed-width')).toMatchObject({ label: 'Fixed Width', type: 'radio', enabled, checked: fixed });
+      expect(item('no-uniform-text-width')).toMatchObject({ label: 'Mixed Width', type: 'radio', visible: false, checked: !flexible && !fixed });
+    }
+    expectWidths(false, false, false);
+    Reflect.apply(item('fixed-width').click!, undefined, []);
+    expect(webContents.send.mock.calls.filter(([channel]) => channel !== channels.shortcutConsumed)).toEqual([]);
+
+    invoke(channels.setTextWidthState, 'flexible');
+    expectWidths(true, true, false);
+    invoke(channels.setTextWidthState, 'fixed');
+    expectWidths(true, false, true);
+    invoke(channels.setTextWidthState, 'mixed');
+    invoke(channels.setTextWidthState, 'mixed');
+    expectWidths(true, false, false);
+    expect(refreshMenu).toHaveBeenCalledTimes(3);
+
+    for (const id of ['fixed-width', 'flexible-width']) {
+      expect(item(id).accelerator).toBeUndefined();
+      const checked = { checked: false };
+      const getMenuItemById = vi.fn(() => checked);
+      Reflect.apply(item(id).click!, undefined, [{ menu: { getMenuItemById } }]);
+      expect(getMenuItemById).toHaveBeenCalledWith('no-uniform-text-width');
+      expect(checked.checked).toBe(true);
+      expect(webContents.send).toHaveBeenLastCalledWith(channels.toggle, id);
+      expect(invoke(channels.setShortcut, id, 'Alt+F')).toMatchObject({ ok: false });
+    }
+    expect(invoke(channels.setShortcut, 'typewriter', 'Alt+T')).toMatchObject({ ok: false });
+    for (const invalid of [undefined, 'fixed-width', true, { state: 'fixed' }]) {
+      expect(() => invoke(channels.setTextWidthState, invalid)).toThrow();
+    }
+    expect(() => invokeFrom({} as IpcMainInvokeEvent, channels.setTextWidthState, 'fixed')).toThrow();
+    expectWidths(true, false, false);
+    invoke(channels.setTextWidthState, null);
+    expectWidths(false, false, false);
+    expect(refreshMenu).toHaveBeenCalledTimes(4);
+    expect(readdirSync(profile)).toEqual([]);
+  });
+
+  it('derives a uniform or mixed state from only the supplied text targets', () => {
+    expect(getTextWidthState([])).toBeNull();
+    expect(getTextWidthState([{}, { width: undefined }])).toBe('flexible');
+    expect(getTextWidthState([{ width: 100 }, { width: 200 }])).toBe('fixed');
+    expect(getTextWidthState([{ width: 100 }, {}])).toBe('mixed');
+    expect(getTextWidthState([{}, { width: 100 }])).toBe('mixed');
+  });
+
+  it('gives a profile saved before Zen Mode the default, or a free chord when it is taken', () => {
+    const { zen: _zen, ...prior } = defaultShortcuts;
+    writeFileSync(join(profile, 'workspace-shell.json'), JSON.stringify({ shortcuts: prior }));
+    setup();
+    expect(invoke(channels.getShortcuts)).toEqual(defaultShortcuts);
+    expect(readSettings()).toEqual({ shortcuts: defaultShortcuts });
+
+    writeFileSync(join(profile, 'workspace-shell.json'), JSON.stringify({ shortcuts: { ...prior, chat: defaultShortcuts.zen } }));
+    setup();
+    const migrated = invoke(channels.getShortcuts) as WorkspaceShortcuts;
+    expect(migrated.chat).toBe(defaultShortcuts.zen);
+    expect(migrated.zen).toBe('CommandOrControl+Alt+Shift+.');
+    expect(validateShortcut('zen', migrated.zen, migrated, isMac).ok).toBe(true);
+    expect(readSettings()).toEqual({ shortcuts: migrated });
   });
 
   it('migrates the legacy chat binding on startup', () => {
@@ -261,6 +454,31 @@ describe('workspace shell IPC and menu', () => {
     expect(menu.viewItems()[1].accelerator).toBe(customShortcuts.chat);
     expect(invoke(channels.getShortcuts)).toEqual({ ...defaultShortcuts, chat: customShortcuts.chat });
     expect(readSettings()).toEqual({ shortcuts: { ...defaultShortcuts, chat: customShortcuts.chat } });
+  });
+
+  it('routes Add to Chat Context through Edit and its platform chord', () => {
+    const menu = setup();
+    menu.attachShortcuts(target, newBoard);
+    const item = menu.objectItems().find(({ id }) => id === 'add-chat-context')!;
+    const accelerator = isMac ? 'CommandOrControl+Control+Shift+C' : 'CommandOrControl+Alt+Shift+C';
+    expect(item).toMatchObject({ label: 'Add to Chat Context', accelerator });
+    Reflect.apply(item.click!, undefined, []);
+    expect(webContents.send).toHaveBeenLastCalledWith(channels.toggle, 'add-chat-context');
+    webContents.send.mockClear();
+    expect(keyDown('C', 'KeyC', { control: true, alt: !isMac, shift: true })).toHaveBeenCalledOnce();
+    expect(webContents.send.mock.calls.filter(([channel]) => channel === channels.toggle)).toEqual([[channels.toggle, 'add-chat-context']]);
+  });
+
+  it('keeps an old custom binding that already uses Add to Chat Context’s default', () => {
+    const { 'add-chat-context': chord, ...prior } = defaultWorkspaceShortcuts(isMac);
+    const stored = { ...prior, chat: chord, duplicate: customShortcuts.duplicate };
+    writeFileSync(join(profile, 'workspace-shell.json'), JSON.stringify({ shortcuts: stored }));
+    const menu = setup();
+    const migrated = invoke(channels.getShortcuts) as WorkspaceShortcuts;
+    expect(migrated).toMatchObject(stored);
+    expect(migrated['add-chat-context']).not.toBe(chord);
+    expect(menu.objectItems().find(({ id }) => id === 'add-chat-context')?.accelerator).toBe(migrated['add-chat-context']);
+    expect(readSettings()).toEqual({ shortcuts: migrated });
   });
 
   it('migrates away the selection-chat binding and installs the Air sidebar shortcut', () => {
@@ -278,32 +496,35 @@ describe('workspace shell IPC and menu', () => {
     expect(readSettings().shortcuts).not.toHaveProperty('region-chat');
   });
 
-  it('keeps an existing assignment to Command-T when upgrading a 1.4 profile', () => {
-    const {tree: _newAction, sidebar: _sidebar, ...old} = defaultShortcuts;
-    writeFileSync(join(profile, 'workspace-shell.json'), JSON.stringify({shortcuts:{...old,chat:defaultShortcuts.tree}}));
+  it.skipIf(!isMac)('migrates the old default chat chord and keeps Command+C for copy', () => {
+    const shortcuts = { ...defaultShortcuts, chat: 'CommandOrControl+Shift+J', switcher: 'Alt+K' };
+    writeFileSync(join(profile, 'workspace-shell.json'), JSON.stringify({shortcuts}));
     const menu = setup();
-    expect(menu.viewItems()[1].accelerator).toBe(defaultShortcuts.tree);
-    expect(menu.treeItem().accelerator).not.toBe(defaultShortcuts.tree);
-    const migrated = invoke(channels.getShortcuts) as WorkspaceShortcuts;
-    expect(migrated.chat).toBe(defaultShortcuts.tree);
-    expect(validateShortcut('tree',migrated.tree,migrated,isMac).ok).toBe(true);
-    expect(readSettings()).toEqual({shortcuts:migrated});
+    menu.attachShortcuts(target, newBoard);
+    expect(readSettings().shortcuts).toEqual({ ...shortcuts, chat: 'Control+C' });
+    expect(keyDown('c', 'KeyC', { meta: false, control: true })).toHaveBeenCalledOnce();
+    expect(webContents.send).toHaveBeenLastCalledWith(channels.toggle, 'chat');
+    expect(keyDown('c', 'KeyC')).toHaveBeenCalledOnce();
+    expect(webContents.send).toHaveBeenLastCalledWith(channels.toggle, 'copy', 'copy');
   });
 
-  it('retains old bindings when a new clipboard default is already used', () => {
-    const original = {
-      new: customShortcuts.new,
-      switcher: customShortcuts.switcher,
-      chat: defaultShortcuts['plain-copy'],
-      'zoom-in': customShortcuts['zoom-in'],
-      'zoom-out': customShortcuts['zoom-out'],
-    };
-    writeFileSync(join(profile, 'workspace-shell.json'), JSON.stringify({ shortcuts: original }));
+  it.skipIf(!isMac)('preserves a custom Control+C assignment when migrating the old chat chord', () => {
+    const shortcuts = { ...defaultShortcuts, chat: 'CommandOrControl+Shift+J', switcher: 'Control+C' };
+    writeFileSync(join(profile, 'workspace-shell.json'), JSON.stringify({shortcuts}));
+    setup();
+    expect(invoke(channels.getShortcuts)).toEqual(shortcuts);
+  });
+
+  it('ignores a stored Plain Copy binding and leaves its old default chord free', () => {
+    const stored = { ...defaultShortcuts, chat: 'CommandOrControl+Shift+C', 'plain-copy': 'CommandOrControl+Alt+Shift+C' };
+    writeFileSync(join(profile, 'workspace-shell.json'), JSON.stringify({ shortcuts: stored }));
     const menu = setup();
-    const expected = { ...defaultShortcuts, ...original, 'plain-copy': customShortcuts['plain-copy'] };
+    const expected = { ...defaultShortcuts, chat: 'CommandOrControl+Shift+C' };
     expect(invoke(channels.getShortcuts)).toEqual(expected);
-    expect(menu.clipboardItems()[1].accelerator).toBe(customShortcuts['plain-copy']);
-    expect(readSettings()).toEqual({ shortcuts: expected });
+    expect(menu.clipboardItems().map(({ id, label }) => [id, label])).toEqual([['copy', 'Copy'], ['cut', 'Cut'], ['paste', 'Paste']]);
+    expect(menu.viewItems()[1].accelerator).toBe('CommandOrControl+Shift+C');
+    expect(change('switcher', customShortcuts.switcher)).toEqual({ ok: true });
+    expect(readSettings()).toEqual({ shortcuts: { ...expected, switcher: customShortcuts.switcher } });
   });
 
   it('routes canvas and native clipboard commands independently after remapping', () => {
@@ -311,8 +532,6 @@ describe('workspace shell IPC and menu', () => {
     menu.attachShortcuts(target, newBoard);
     expect(keyDown('c', 'KeyC')).toHaveBeenCalledTimes(1);
     expect(webContents.send).toHaveBeenLastCalledWith(channels.toggle, 'copy', 'copy');
-    expect(keyDown('C', 'KeyC', { shift: true })).toHaveBeenCalledTimes(1);
-    expect(webContents.send).toHaveBeenLastCalledWith(channels.toggle, 'plain-copy');
 
     expect(change('copy', customShortcuts.copy)).toEqual({ ok: true });
     expect(change('cut', defaultShortcuts.copy)).toEqual({ ok: true });
@@ -322,7 +541,7 @@ describe('workspace shell IPC and menu', () => {
     expect(webContents.send).toHaveBeenLastCalledWith(channels.toggle, 'cut', 'copy');
     expect(keyDown('x', 'KeyX')).toHaveBeenCalledTimes(1);
     expect(webContents.send).toHaveBeenLastCalledWith(channels.toggle, 'native-edit', 'cut');
-    Reflect.apply(menu.clipboardItems()[2].click!, undefined, []);
+    Reflect.apply(menu.clipboardItems()[1].click!, undefined, []);
     expect(webContents.send).toHaveBeenLastCalledWith(channels.toggle, 'cut', 'cut');
 
     invoke(channels.nativeEdit, 'copy');
@@ -372,7 +591,7 @@ describe('workspace shell IPC and menu', () => {
     Reflect.apply(menu.switcherItem().click!, undefined, []);
     Reflect.apply(menu.newItem(newBoard).click!, undefined, []);
     expect(newBoard).not.toHaveBeenCalled();
-    expect(webContents.send).not.toHaveBeenCalled();
+    expect(webContents.send.mock.calls.filter(([channel]) => channel !== channels.shortcutConsumed)).toEqual([]);
     webContents.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false });
     expect(webContents.setIgnoreMenuShortcuts).toHaveBeenLastCalledWith(true);
 

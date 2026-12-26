@@ -1,34 +1,51 @@
 import {
-  arrowStrokeWidth, clipArrowToPoint, distanceToArrowHead, distanceToSegment, pointInRect, shaftPath, shaftSegments,
-  type ArrowGeometry, type Camera, type Point,
+  arrowStrokeWidth, distanceToArrowHead, distanceToSegment, pointInRect, shaftPath, shaftSegments,
+  type ArrowGeometry, type Camera, type Point, type Rect,
 } from '../../shared/geometry';
 import { createArrowRouter, type ArrowEndpoint } from '../../shared/arrow-routing';
-import { treeMembership, type Board } from '../../shared/board';
+import { type Board } from '../../shared/board';
 import type { PositionedBox } from './layout';
 
 export { arrowPath, arrowStrokeWidth } from '../../shared/geometry';
 
 export type VisibleArrow = { id: string; geometry: ArrowGeometry };
+export type ArrowRouteMemory = Map<string, {
+  from: string; to: string; scale: number; source: Rect; target: Rect; geometry: ArrowGeometry; age: number;
+}>;
+
+function routeLength(route: ArrowGeometry) {
+  return shaftSegments(route).reduce((sum, [a, b]) => sum + Math.hypot(b.x - a.x, b.y - a.y), 0);
+}
+
+function translatedRoute(route: ArrowGeometry, x: number, y: number): ArrowGeometry {
+  const move = (p: Point) => ({ x: p.x + x, y: p.y + y });
+  return { start: move(route.start), end: move(route.end), left: move(route.left), right: move(route.right),
+    ...(route.pieces && { pieces: route.pieces.map(piece => ({ end: move(piece.end),
+      ...(piece.control && { control: move(piece.control) }),
+    })) }),
+  };
+}
 
 const ARROW_HIT_RADIUS = 6;
 
-export function canvasArrowRouter(boxes: readonly ArrowEndpoint[], membership: ReadonlyMap<string, string>, scale: number) {
-  return createArrowRouter(boxes, membership, {
+export function canvasArrowRouter(boxes: readonly ArrowEndpoint[], scale: number) {
+  return createArrowRouter(boxes, {
     // Reserve the selected colored connector's halo so selection never changes the route.
     strokeRadius: (arrowStrokeWidth(scale) + 3) / 2,
     minimumArm: 3 / scale,
   });
 }
 
-export function selectionHaloWidth(scale: number, routed: boolean): number {
-  return arrowStrokeWidth(scale) + (routed ? 3 : 3 / scale);
+export function selectionHaloWidth(scale: number): number {
+  return arrowStrokeWidth(scale) + 3;
 }
 
 export const initialCamera: Camera = { x: 0, y: 0, scale: 1 };
 
 export function getArrowRoutes(
-  board: Board, boxes: readonly ArrowEndpoint[], scale = 1, membership = treeMembership(board),
-  router = canvasArrowRouter(boxes, membership, scale),
+  board: Board, boxes: readonly ArrowEndpoint[], scale = 1,
+  router = canvasArrowRouter(boxes, scale),
+  memory?: ArrowRouteMemory,
 ): { arrows: VisibleArrow[]; blocked: string[] } {
   const byId = new Map(boxes.map((box) => [box.id, box]));
   const arrows: VisibleArrow[] = [];
@@ -37,10 +54,33 @@ export function getArrowRoutes(
     const source = byId.get(from);
     const target = byId.get(to);
     if (!source || !target) continue;
-    const geometry = router.bound(source, target);
-    if (geometry) arrows.push({ id, geometry });
-    else if (membership.has(from) || membership.has(to)) blocked.push(id);
+    const old = memory?.get(id);
+    let geometry: ArrowGeometry | null = null;
+    let age = 0;
+    if (old?.from === from && old.to === to && old.scale === scale) {
+      const dx = source.rect.x - old.source.x, dy = source.rect.y - old.source.y;
+      const translated = Math.abs(target.rect.x - old.target.x - dx) < 1e-6
+        && Math.abs(target.rect.y - old.target.y - dy) < 1e-6
+        && source.rect.w === old.source.w && source.rect.h === old.source.h
+        && target.rect.w === old.target.w && target.rect.h === old.target.h;
+      geometry = router.retain(source, target, translated ? translatedRoute(old.geometry, dx, dy) : old.geometry, !translated);
+      age = old.age + 1;
+    }
+    if (!geometry || age >= 8) {
+      const candidate = router.bound(source, target);
+      // Avoid route-side chatter for small improvements; reconsider periodically so old detours disappear.
+      if (!geometry || (candidate && routeLength(candidate) + 12 < routeLength(geometry) * 0.8)) geometry = candidate;
+      age = 0;
+    }
+    if (geometry) {
+      arrows.push({ id, geometry });
+      memory?.set(id, { from, to, scale, source: source.rect, target: target.rect, geometry, age });
+    } else {
+      memory?.delete(id);
+      blocked.push(id);
+    }
   }
+  if (memory) for (const id of memory.keys()) if (!Object.hasOwn(board.arrows, id)) memory.delete(id);
   return { arrows, blocked };
 }
 
@@ -89,13 +129,8 @@ export function hitArrow(arrows: readonly VisibleArrow[], point: Point, scale: n
 }
 
 export function freeArrowPath(
-  source: ArrowEndpoint, cursor: Point, grouped: boolean, router: ReturnType<typeof canvasArrowRouter>,
+  source: ArrowEndpoint, cursor: Point, router: ReturnType<typeof canvasArrowRouter>,
 ): string | undefined {
-  if (grouped) {
-    const route = router.free(source, cursor);
-    if (route) return shaftPath(route);
-  } else {
-    const start = clipArrowToPoint(source.rect, cursor, 0);
-    if (start) return shaftPath({ start, end: cursor });
-  }
+  const route = router.free(source, cursor);
+  if (route) return shaftPath(route);
 }

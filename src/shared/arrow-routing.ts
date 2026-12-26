@@ -1,6 +1,6 @@
 import {
-  arrowhead, ARROW_OBSTACLE_PADDING, clipArrow, clipArrowShaft, pointInRect, quadraticChords,
-  segmentIntersectsRect, TREE_ARROW_CLEARANCE, type ArrowGeometry, type ArrowShaft, type Point, type Rect,
+  arrowhead, ARROW_OBSTACLE_PADDING, clipArrowShaft, clipArrowToPoint, pointInRect, quadraticChords,
+  segmentIntersectsRect, type ArrowGeometry, type ArrowShaft, type Point, type Rect,
   type ShaftPiece,
 } from './geometry';
 
@@ -12,10 +12,7 @@ type RoutingStyle = {
   strokeRadius: number;
   minimumArm?: number;
   standardArm?: number;
-  clearance?: number;
   obstaclePadding?: number;
-  /** Layout trials can cache a route while every rectangle in its search area stays put. */
-  onProbe?: (a: Point, b: Point, padding: number) => void;
 };
 
 const WAYPOINT_GAP = 0.01;
@@ -174,35 +171,30 @@ function checkedHead(
   if (!geometry) return null;
   const { end, left, right } = geometry;
   for (const arm of [left, right]) {
-    // A tip attached to an ungrouped box may touch its boundary.
     if (entersEndpoint(arm, end, source) || entersEndpoint(arm, end, target) || blocked(arm, end)) return null;
   }
   return geometry;
 }
 
 /** A measured scene's reusable obstacle index. Ordinary arrows retain center-line clipping. */
-export function createArrowRouter(boxes: readonly ArrowEndpoint[], membership: ReadonlyMap<string, string>, {
-  strokeRadius, minimumArm = 0, standardArm = 10.5, clearance = TREE_ARROW_CLEARANCE, obstaclePadding = ARROW_OBSTACLE_PADDING, onProbe,
+export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
+  strokeRadius, minimumArm = 0, standardArm = 10.5, obstaclePadding = ARROW_OBSTACLE_PADDING,
 }: RoutingStyle) {
-  // Boards without trees use only ordinary arrows. Defer building the index until a route requires it.
   let index: RectangleIndex | undefined;
   const padding = obstaclePadding + strokeRadius;
 
   function route(source: ArrowEndpoint, target: ArrowEndpoint | undefined, cursor: Point): ArrowGeometry | ArrowShaft | null {
     const from = source.rect;
     const to = target?.rect ?? { ...cursor, w: 0, h: 0 };
-    const startGap = membership.has(source.id) ? clearance : 0;
-    const endGap = target && membership.has(target.id) ? clearance : 0;
     const showHead = target !== undefined;
     const obstacles = index ??= indexRectangles(boxes);
     if (coveredByOther(obstacles, from, source.id, target?.id)
       || (target && coveredByOther(obstacles, to, source.id, target.id))) return null;
     const discovered = new Set<ArrowEndpoint>();
     const clear = (a: Point, b: Point, found?: Set<ArrowEndpoint>, extraPadding = 0) => {
-      onProbe?.(a, b, padding + extraPadding);
       return !obstacleOnSegment(obstacles, a, b, padding + extraPadding, source.id, target?.id, found);
     };
-    const directShaft = clipArrowShaft(from, to, startGap, endGap);
+    const directShaft = clipArrowShaft(from, to);
     if (directShaft) {
       const { start, end } = directShaft;
       const shaftClear = clear(start, end, discovered);
@@ -218,11 +210,10 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], membership: R
       };
       return cost(a) - cost(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
     };
-    const turnRoom = CORNER_ROOM * (clearance > 0 ? clearance / TREE_ARROW_CLEARANCE : 1);
 
     function search(room: number): ArrowGeometry | ArrowShaft | null {
-      const fromGuard = expand(from, Math.max(strokeRadius, startGap) + WAYPOINT_GAP + room);
-      const toGuard = target && expand(to, Math.max(strokeRadius, endGap) + WAYPOINT_GAP + room);
+      const fromGuard = expand(from, strokeRadius + WAYPOINT_GAP + room);
+      const toGuard = target && expand(to, strokeRadius + WAYPOINT_GAP + room);
       const startPoints = [...corners(fromGuard), ...faceCenters(fromGuard)];
       const endPoints = toGuard ? [...corners(toGuard), ...faceCenters(toGuard)] : [cursor];
       const active = new Set<ArrowEndpoint>();
@@ -250,12 +241,12 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], membership: R
         });
         const resolved = findRoute(vertices, {
           start(point) {
-            const shaft = clipArrowShaft(from, { ...point, w: 0, h: 0 }, startGap, 0, false);
+            const shaft = clipArrowShaft(from, { ...point, w: 0, h: 0 });
             if (shaft && (!target || !segmentIntersectsRect(shaft.start, point, to, strokeRadius))
               && clear(shaft.start, point, discovered)) return shaft.start;
           },
           finish(point) {
-            const shaft = target ? clipArrowShaft({ ...point, w: 0, h: 0 }, to, 0, endGap, false)
+            const shaft = target ? clipArrowShaft({ ...point, w: 0, h: 0 }, to)
               : { start: point, end: cursor };
             if (!shaft || segmentIntersectsRect(point, shaft.end, from, strokeRadius)
               || !clear(point, shaft.end, discovered)) return;
@@ -266,11 +257,11 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], membership: R
               && (!target || !segmentIntersectsRect(a, b, to, strokeRadius)) && clear(a, b, discovered);
           },
           complete(points) {
-            const shaft = roundRoute(points, turnRoom, (a, b, error, first, last) => {
+            const shaft = roundRoute(points, CORNER_ROOM, (a, b, error, first, last) => {
               const margin = error + WAYPOINT_GAP / 100;
               // At the first and last turns, an ungrouped attachment can approach its own box.
-              const fromPadding = first ? Math.min(startGap, strokeRadius) : strokeRadius;
-              const toPadding = last ? Math.min(endGap, strokeRadius) : strokeRadius;
+              const fromPadding = first ? 0 : strokeRadius;
+              const toPadding = last ? 0 : strokeRadius;
               return !segmentIntersectsRect(a, b, from, fromPadding + margin)
                 && (!target || !segmentIntersectsRect(a, b, to, toPadding + margin))
                 && clear(a, b, discovered, margin);
@@ -287,14 +278,42 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], membership: R
 
     // Offset the visibility vertices before rounding so the curve can cut across the
     // corner safely. Retry at the real clearance when a corridor has less space.
-    return search(turnRoom) ?? search(0);
+    return search(CORNER_ROOM) ?? search(0);
   }
 
   return {
-    bound(source: ArrowEndpoint, target: ArrowEndpoint): ArrowGeometry | null {
-      if (!membership.has(source.id) && !membership.has(target.id)) {
-        return clipArrow(source.rect, target.rect, { minimumArm, standardArm });
+    /** Reattach a previously valid route without choosing a different side of an obstacle. */
+    retain(source: ArrowEndpoint, target: ArrowEndpoint, previous: ArrowGeometry, reattach = true): ArrowGeometry | null {
+      const obstacles = index ??= indexRectangles(boxes);
+      if (coveredByOther(obstacles, source.rect, source.id, target.id)
+        || coveredByOther(obstacles, target.rect, source.id, target.id)) return null;
+      const pieces = previous.pieces?.map(piece => ({ ...piece }));
+      const sourceAim = pieces?.[0].control ?? pieces?.[0].end
+        ?? { x: target.rect.x + target.rect.w / 2, y: target.rect.y + target.rect.h / 2 };
+      const last = pieces?.at(-1);
+      const targetAim = last?.control ?? pieces?.at(-2)?.end
+        ?? { x: source.rect.x + source.rect.w / 2, y: source.rect.y + source.rect.h / 2 };
+      const start = reattach ? clipArrowToPoint(source.rect, sourceAim) : previous.start;
+      const end = reattach ? clipArrowToPoint(target.rect, targetAim) : previous.end;
+      if (!start || !end) return null;
+      if (pieces?.length) pieces[pieces.length - 1] = { ...pieces[pieces.length - 1], end };
+      const shaft: ArrowShaft = { start, end, ...(pieces?.length && { pieces }) };
+      const clear = (a: Point, b: Point, error = 0) => !entersEndpoint(a, b, source.rect)
+        && !entersEndpoint(a, b, target.rect)
+        && !obstacleOnSegment(obstacles, a, b, padding + error, source.id, target.id);
+      let at = start;
+      for (const piece of pieces ?? [{ end }]) {
+        if (piece.control) {
+          for (const [a, b, error] of quadraticChords(at, piece.control, piece.end)) {
+            if (!clear(a, b, error)) return null;
+          }
+        } else if (!clear(at, piece.end)) return null;
+        at = piece.end;
       }
+      return checkedHead(shaft, minimumArm, standardArm, source.rect, target.rect,
+        (a, b) => obstacleOnSegment(obstacles, a, b, padding, source.id, target.id));
+    },
+    bound(source: ArrowEndpoint, target: ArrowEndpoint): ArrowGeometry | null {
       const result = route(source, target, { x: target.rect.x + target.rect.w / 2, y: target.rect.y + target.rect.h / 2 });
       return result && 'left' in result ? result : null;
     },

@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import { ipcMain } from 'electron';
 import type { BrowserWindow, BrowserWindowConstructorOptions, IpcMainInvokeEvent, MenuItemConstructorOptions, WebContents } from 'electron';
 import {
-  clipboardActions, defaultWorkspaceShortcuts, isClipboardAction, isNativeEditAction, matchesShortcut, nativeEditForChord,
+  clipboardActions, defaultWorkspaceShortcuts, isClipboardAction, isNativeEditAction, isPaneShortcut, matchesShortcut, nativeEditForChord,
   settingsShortcut, shortcutActions, shortcutFromKey, shortcutNames, validateShortcut, workspaceShellChannels,
 } from '../shared/workspace-shell';
-import type { ChatShortcutResult, NativeEditAction, ShortcutAction, WorkspaceShortcuts, WorkspaceToggle } from '../shared/workspace-shell';
+import type { ChatShortcutResult, NativeEditAction, ShortcutAction, TextWidthState, WorkspaceShortcuts, WorkspaceToggle } from '../shared/workspace-shell';
 
 const isMac = process.platform === 'darwin';
 const settingsFilename = 'workspace-shell.json';
@@ -37,8 +37,23 @@ function readShortcuts(userData: string): WorkspaceShortcuts {
       if (typeof value !== 'string') return defaults;
       candidate[action] = value;
     }
+    // Pane numbers are now fixed commands; migrate only the bindings they displace.
+    const displaced = isMac ? shortcutActions.filter(action => isPaneShortcut(candidate[action])) : [];
+    for (const action of displaced) {
+      const alternatives = [defaults[action], ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(key => `CommandOrControl+Alt+Shift+${key}`)];
+      const replacement = alternatives.find(value => validateShortcut(action, value, candidate, isMac).ok);
+      if (replacement) candidate[action] = replacement;
+    }
     // Only these defaults were introduced after the original workspace bindings.
-    const addedActions = [...clipboardActions, 'tree', 'local-graph', 'model-picker', 'history', 'name-version', 'sidebar'] as const;
+    const addedActions = [...clipboardActions, 'local-graph', 'model-picker', 'history', 'name-version', 'sidebar', 'duplicate', 'zen', 'add-chat-context'] as const;
+    let migratedChat = false;
+    if (isMac && (!Object.hasOwn(stored, 'chat') || candidate.chat === 'CommandOrControl+Shift+J')) {
+      const previous = candidate.chat;
+      const fallback = 'CommandOrControl+Shift+J';
+      const alternatives = [defaults.chat, fallback, ...[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(key => `CommandOrControl+Alt+Shift+${key}`)];
+      candidate.chat = alternatives.find(value => validateShortcut('chat', value, candidate, isMac).ok) ?? previous;
+      migratedChat = candidate.chat !== previous || !Object.hasOwn(stored, 'chat');
+    }
     const missingActions = addedActions.filter((action) => !Object.hasOwn(stored, action));
     for (const action of missingActions) {
       if (validateShortcut(action, candidate[action], candidate, isMac).ok) continue;
@@ -51,7 +66,7 @@ function readShortcuts(userData: string): WorkspaceShortcuts {
     if (!shortcutActions.every((action) => validateShortcut(action, candidate[action], candidate, isMac).ok)) {
       return defaults;
     }
-    if (missingActions.length) {
+    if (missingActions.length || displaced.length || migratedChat) {
       try { writeShortcuts(userData, candidate); } catch { /* Use the migrated bindings for this session. */ }
     }
     return candidate;
@@ -81,6 +96,9 @@ interface WorkspaceShellOptions {
 export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: WorkspaceShellOptions) {
   let shortcuts = readShortcuts(userData);
   let recording: WebContents | null = null;
+  let zen = false;
+  let typewriter = false;
+  let textWidthState: TextWidthState = null;
   const watched = new WeakSet<WebContents>();
 
   function stopRecording(contents: WebContents) {
@@ -121,6 +139,29 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
     return result;
   });
 
+  ipcMain.handle(workspaceShellChannels.setZen, (event, value: unknown) => {
+    if (!trusted(event) || typeof value !== 'boolean') throw new Error('Whiteboard renderer unavailable.');
+    if (value === zen) return;
+    zen = value;
+    refreshMenu();
+  });
+
+  ipcMain.handle(workspaceShellChannels.setTypewriter, (event, value: unknown) => {
+    if (!trusted(event) || typeof value !== 'boolean') throw new Error('Whiteboard renderer unavailable.');
+    if (value === typewriter) return;
+    typewriter = value;
+    refreshMenu();
+  });
+
+  ipcMain.handle(workspaceShellChannels.setTextWidthState, (event, value: unknown) => {
+    if (!trusted(event) || (value !== null && value !== 'fixed' && value !== 'flexible' && value !== 'mixed')) {
+      throw new Error('Whiteboard renderer unavailable.');
+    }
+    if (value === textWidthState) return;
+    textWidthState = value;
+    refreshMenu();
+  });
+
   ipcMain.handle(workspaceShellChannels.setShortcutRecording, (event, value: unknown) => {
     if (!trusted(event) || typeof value !== 'boolean') throw new Error('Whiteboard renderer unavailable.');
     const contents = event.sender;
@@ -156,6 +197,11 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
           key: key.key, code: key.code, metaKey: key.meta, ctrlKey: key.control,
           altKey: key.alt, shiftKey: key.shift,
         }, isMac);
+        if (key.meta && !['Meta', 'Control', 'Alt', 'Shift'].includes(key.key)) {
+          target.webContents.send(workspaceShellChannels.shortcutConsumed);
+        }
+        // These are handled against the live pane geometry in the renderer.
+        if (isMac && isPaneShortcut(chord)) return;
         const nativeEdit = nativeEditForChord(chord);
         const command = chord === 'CommandOrControl+W' ? 'close-pane'
           : chord === settingsShortcut ? 'settings'
@@ -173,24 +219,53 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
     closePaneItem: (): MenuItemConstructorOptions => ({
       label: 'Close Pane', accelerator: 'CommandOrControl+W', click: () => toggle('close-pane'),
     }),
-    treeItem: (): MenuItemConstructorOptions => ({
-      id: 'tree-toggle',
-      label: shortcutNames.tree,
-      accelerator: shortcuts.tree,
-      click: () => toggle('tree'),
-    }),
+    objectItems: (): MenuItemConstructorOptions[] => [
+      { id: 'duplicate', label: 'Duplicate', accelerator: shortcuts.duplicate, click: () => toggle('duplicate') },
+      { type: 'separator' },
+      // Electron requires a checked item in each radio group, even when neither visible choice applies.
+      { id: 'no-uniform-text-width', label: 'Mixed Width', type: 'radio', visible: false, enabled: false, checked: textWidthState === null || textWidthState === 'mixed' },
+      ...(['flexible', 'fixed'] as const).map((mode): MenuItemConstructorOptions => ({
+        id: `${mode}-width`,
+        label: mode === 'flexible' ? 'Flexible Width' : 'Fixed Width',
+        type: 'radio',
+        enabled: textWidthState !== null,
+        checked: textWidthState === mode,
+        click: (item) => {
+          const selectedId = textWidthState === 'fixed' || textWidthState === 'flexible'
+            ? `${textWidthState}-width` : 'no-uniform-text-width';
+          const selected = item?.menu?.getMenuItemById(selectedId);
+          if (selected) selected.checked = true;
+          if (textWidthState !== null) toggle(`${mode}-width`);
+        },
+      })),
+      { type: 'separator' },
+      { id: 'prohibit-ai', label: 'Prohibit AI', click: () => toggle('prohibit-ai') },
+      { id: 'allow-ai', label: 'Allow AI', click: () => toggle('allow-ai') },
+      {
+        id: 'add-chat-context', label: shortcutNames['add-chat-context'], accelerator: shortcuts['add-chat-context'],
+        click: () => toggle('add-chat-context'),
+      },
+    ],
     clipboardItems: (): MenuItemConstructorOptions[] => clipboardActions.map((action) => ({
       id: action,
       label: shortcutNames[action],
       accelerator: shortcuts[action],
       click: () => toggle(action, isNativeEditAction(action) ? action : undefined),
     })),
-    viewItems: (): MenuItemConstructorOptions[] => (['sidebar', 'chat', 'local-graph', 'model-picker', 'history', 'name-version', 'zoom-in', 'zoom-out'] as const).map((action) => ({
+    viewItems: (): MenuItemConstructorOptions[] => [...(['sidebar', 'chat', 'local-graph', 'model-picker', 'history', 'name-version', 'zoom-in', 'zoom-out'] as const).map((action): MenuItemConstructorOptions => ({
       id: action === 'chat' ? 'toggle-codex-sidebar' : action,
       label: shortcutNames[action],
       accelerator: shortcuts[action],
       click: () => toggle(action),
-    })),
+    })), {
+      id: 'typewriter', label: 'Typewriter Mode', type: 'checkbox', checked: typewriter,
+      click: (item) => {
+        if (item) item.checked = typewriter;
+        toggle('typewriter');
+      },
+    }, {
+      id: 'zen', label: shortcutNames.zen, type: 'checkbox', checked: zen, accelerator: shortcuts.zen, click: () => toggle('zen'),
+    }],
     switcherItem: (): MenuItemConstructorOptions => ({
       id: 'switch-whiteboard',
       label: shortcutNames.switcher,

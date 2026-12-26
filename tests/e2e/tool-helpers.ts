@@ -1,5 +1,5 @@
 import { expect, type Desktop } from './desktop';
-import { nativeKey } from './settings-helpers';
+import { nativeControlKey, nativeKey } from './settings-helpers';
 
 export const chatPane = (desk: Desktop) => desk.page.locator('[data-kind="chat"][data-pane-id]');
 export const chatContent = (desk: Desktop) => desk.page.getByRole('complementary', { name: 'Chat' });
@@ -14,7 +14,7 @@ export async function placeCurrentToolOnMainRight(desk: Desktop) {
   const x = bounds.x + bounds.width * .85;
   const y = bounds.y + bounds.height / 2;
   await page.mouse.move(x, y);
-  await expect(page.locator('.pane-drop-half[data-drop-side="right"]')).toBeVisible();
+  await expect(page.locator('.pane-drop-half[data-drop-side="right"][data-legal="true"]')).toBeVisible();
   await page.mouse.click(x, y);
 }
 
@@ -24,7 +24,7 @@ export async function openChat(desk: Desktop) {
     await pane.getByRole('textbox', { name: 'Message' }).focus();
     return chatContent(desk);
   }
-  await desk.page.getByRole('button', { name: 'Open Chat', exact: true }).click();
+  await nativeControlKey(desk, 'c');
   await placeCurrentToolOnMainRight(desk);
   await expect(pane).toBeVisible();
   return chatContent(desk);

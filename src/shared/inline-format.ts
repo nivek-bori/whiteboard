@@ -70,3 +70,25 @@ export function textSegments(text: string, formats: readonly FormatRun[] = []) {
     return { start, text: text.slice(start, offsets[index + 1]), style };
   });
 }
+
+export type TextRange = { start: number; end: number };
+
+function paragraphStart(text: string, offset: number) {
+  return offset <= 0 ? 0 : text.lastIndexOf('\n', offset - 1) + 1;
+}
+
+function paragraphEnd(text: string, offset: number) {
+  const index = text.indexOf('\n', offset);
+  return index === -1 ? text.length : index;
+}
+
+/** Moves only the start ('up') or only the end ('down') of a selection by one paragraph boundary.
+ * A paragraph is the text between hard line breaks. */
+export function extendSelectionByParagraph(text: string, range: TextRange, direction: 'up' | 'down'): TextRange {
+  if (direction === 'up') {
+    const own = paragraphStart(text, range.start);
+    return { start: own < range.start ? own : paragraphStart(text, range.start - 1), end: range.end };
+  }
+  const own = paragraphEnd(text, range.end);
+  return { start: range.start, end: own > range.end ? own : range.end < text.length ? paragraphEnd(text, range.end + 1) : range.end };
+}

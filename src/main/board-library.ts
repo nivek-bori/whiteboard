@@ -104,6 +104,15 @@ export function initBoardLibrary({ userData, window, trusted, open: openDocument
     }).catch(() => {});
   }
 
+  async function renamed(previous: string, path: string) {
+    await withProfile(async (stored) => {
+      permitted.delete(previous);
+      stored.recent = [path, ...stored.recent.filter(item => item !== previous && item !== path)].slice(0, maxRecent);
+      await writeProfile(profilePath, stored);
+    }).catch(() => {});
+    refresh();
+  }
+
   function refresh() {
     const target = window();
     if (target && !target.isDestroyed()) target.webContents.send(boardLibraryIpc.refresh);
@@ -225,5 +234,5 @@ export function initBoardLibrary({ userData, window, trusted, open: openDocument
     }
   });
 
-  return { remember, addFolder, refresh };
+  return { remember, renamed, addFolder, refresh };
 }

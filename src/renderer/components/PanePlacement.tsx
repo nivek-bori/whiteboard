@@ -1,13 +1,13 @@
 import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
-import { dropSide, movePane, panes, splitPane, type Box, type Side } from '../../shared/pane-layout';
-import type { Documents, ToolKind } from '../documents';
-
-export interface Target { id:string; side:Side; legal:boolean; box:Box }
+import { paneDrop, movePane, panes, replaceLeaf, replacePane, splitPane, type Box, type PaneDrop } from '../../shared/pane-layout';
+import type { Documents, Incoming, ToolKind } from '../documents';
+import { BoardTitle, type RenameTitle } from './WorkspaceShell';
+export type Target = {id:string; legal:boolean; box:Box} & PaneDrop;
 export interface Drag { x:number; y:number; name:string; target:Target|null }
 export const absolute = (b: Box): CSSProperties => ({left:b.x,top:b.y,width:b.w,height:b.h});
 
-export function targetAt(hub:Documents,x:number,y:number,source?:string):Target|null {
+export function targetAt(hub:Documents,x:number,y:number,incoming:Incoming={}):Target|null {
   const stage = document.querySelector<HTMLElement>('[data-pane-stage]');
   if (!stage) return null;
   const outer = stage.getBoundingClientRect();
@@ -15,18 +15,42 @@ export function targetAt(hub:Documents,x:number,y:number,source?:string):Target|
   for (const leaf of stage.querySelectorAll<HTMLElement>('[data-pane-id]')) {
     const id = leaf.dataset.paneId!;
     const rect = leaf.getBoundingClientRect();
-    const side = dropSide(x-rect.left,y-rect.top,rect.width,rect.height);
-    if (!side || source === id) continue;
+    const zone = paneDrop(x-rect.left,y-rect.top,rect.width,rect.height);
+    const source = incoming.pane;
+    if (!zone || source === id) continue;
     const candidate = source ?? 'candidate';
-    const next = source ? movePane(hub.root,source,id,side) : splitPane(hub.root,id,candidate,side);
-    if (!next) return {id, side, box:{x:rect.left,y:rect.top,w:rect.width,h:rect.height}, legal:false};
-    // Removing a leaf can expand its destination. Preview the final geometry,
-    // including the window drag strip that appears on the first split.
-    const top = hub.root.kind === 'leaf' ? 40 : outer.top;
-    const layout = panes(next,stage.clientWidth,stage.clientHeight-(top-outer.top));
-    const incoming = layout.leaves.get(candidate)!;
-    const box = {...incoming, x:incoming.x+outer.left-stage.scrollLeft, y:incoming.y+top-stage.scrollTop};
-    return {id,side,box,legal:true};
+    const whole = {x:rect.left,y:rect.top,w:rect.width,h:rect.height};
+    if (zone.mode==='replace' && !hub.replaceable(id,incoming)) return {id,...zone,box:whole,legal:false};
+    const root = hub.root;
+    const next = zone.mode==='replace'
+      ? source ? replacePane(root,source,id) : replaceLeaf(root,id,candidate)
+      : source ? movePane(root,source,id,zone.side,zone.incomingRatio) : splitPane(root,id,candidate,zone.side,zone.incomingRatio);
+    if (!next) return {id,...zone,box:whole,legal:false};
+    const outerWidth = Math.floor(outer.width), outerHeight = Math.floor(outer.height);
+    if (next.kind==='leaf') return {id,...zone,legal:true,
+      box:{x:outer.left,y:outer.top,w:outerWidth,h:outerHeight}};
+    let width = outerWidth, height = outerHeight;
+    let layout = panes(next,width,height);
+    if (layout.w>width || layout.h>height) {
+      const probe = document.createElement('div');
+      probe.style.cssText='position:absolute;left:0;top:0;width:100px;height:100px;overflow:scroll;visibility:hidden;pointer-events:none';
+      probe.style.scrollbarWidth=getComputedStyle(stage).scrollbarWidth;
+      stage.append(probe);
+      const verticalGutter=probe.offsetWidth-probe.clientWidth, horizontalGutter=probe.offsetHeight-probe.clientHeight;
+      probe.remove();
+      for (let pass=0;pass<3;pass++) {
+        const availableWidth=outerWidth-(layout.h>height ? verticalGutter : 0);
+        const availableHeight=outerHeight-(layout.w>width ? horizontalGutter : 0);
+        if (width===availableWidth && height===availableHeight) break;
+        width=availableWidth; height=availableHeight;
+        layout=panes(next,width,height);
+      }
+    }
+    const placed = layout.leaves.get(candidate)!;
+    const scrollX = Math.min(stage.scrollLeft,Math.max(0,layout.w-width));
+    const scrollY = Math.min(stage.scrollTop,Math.max(0,layout.h-height));
+    const box = {...placed, x:placed.x+outer.left-scrollX, y:placed.y+outer.top-scrollY};
+    return {id,...zone,box,legal:true};
   }
   return null;
 }
@@ -34,18 +58,19 @@ export function targetAt(hub:Documents,x:number,y:number,source?:string):Target|
 export function DropHint({drag}:{drag:Drag}) {
   const {target,x,y,name} = drag;
   return <div className="pane-drag" aria-hidden="true">
-    {target && <div className="pane-drop-half" data-drop-side={target.side} data-legal={target.legal} style={absolute(target.box)}/>}
+    {target && <div className="pane-drop-half" data-drop-side={target.mode==='replace' ? 'replace' : target.side}
+      data-legal={target.legal} style={absolute(target.box)}/>}
     <div className="pane-ghost" style={{left:Math.min(innerWidth-238,Math.max(8,x+12)),top:Math.max(8,Math.min(innerHeight-48,y+16))}}>
-      {!target ? 'Choose another pane' : !target.legal ? 'Split limit reached' : name}
+      {!target ? 'Choose another pane' : !target.legal ? (target.mode==='replace' ? 'Can’t replace this pane' : 'Split limit reached') : name}
     </div>
   </div>;
 }
 
-export function PanePlacement({hub,tool,cancel,place}: {
-  hub:Documents; tool:ToolKind; cancel():void; place(target:Target):void;
+export function PanePlacement({hub,tool,token,source,cancel,place}: {
+  hub:Documents; tool:ToolKind; token:string; source:string; cancel():void; place(target:Target):void;
 }) {
   const [hover,setHover] = useState<Drag|null>(null);
-  const name=tool==='chat'?'Chat':'Local graph';
+  const name=tool==='chat'?'Chat':tool==='graph'?'Local graph':'Subwindow';
   const overlay = useRef<HTMLDivElement>(null);
   useEffect(()=>{
     overlay.current?.focus({preventScroll:true});
@@ -53,7 +78,7 @@ export function PanePlacement({hub,tool,cancel,place}: {
     return ()=>window.removeEventListener('blur',cancel);
   },[cancel]);
   function aim(x:number,y:number) {
-    const target=targetAt(hub,x,y);
+    const target=targetAt(hub,x,y,{tool:{token,source}});
     setHover(target ? {x,y,target,name:'Place '+name} : null);
     return target;
   }
@@ -63,7 +88,12 @@ export function PanePlacement({hub,tool,cancel,place}: {
     onClick={e=>{const target=aim(e.clientX,e.clientY);if(target?.legal)place(target);}}
     onKeyDown={e=>{
       if (e.key==='Escape') { e.preventDefault();cancel();return; }
-      if (e.key==='Enter' && hover?.target?.legal) { e.preventDefault();place(hover.target);return; }
+      if (e.key==='Enter' && hover?.target) {
+        e.preventDefault();
+        const target=aim(hover.x,hover.y);
+        if (target?.legal) place(target);
+        return;
+      }
       const offsets:Record<string,[number,number]>={ArrowLeft:[.12,.5],ArrowRight:[.88,.5],ArrowUp:[.5,.12],ArrowDown:[.5,.88]};
       const ids = [...hub.bindings.keys()];
       const id = hover?.target?.id ?? hub.active;
@@ -76,21 +106,33 @@ export function PanePlacement({hub,tool,cancel,place}: {
       const r=el.getBoundingClientRect(), [u,v]=offsets[e.key] ?? [.88,.5];
       aim(r.left+r.width*u,r.top+r.height*v);
     }}>
-    {hover ? <DropHint drag={hover}/> : <div role="status" className="pane-placement-prompt">Click a pane edge to place {name} · Esc to cancel</div>}
+    {hover ? <DropHint drag={hover}/> : <div role="status" className="pane-placement-prompt">Center to replace · Sides to split ¼ or ½ · Top/bottom to split ½ · Esc to cancel</div>}
   </div>;
 }
 
-export function PaneCaption({hub,id,title,dirty,disabled}: {
-  hub:Documents; id:string; title:string; dirty:boolean; disabled:boolean;
+export function PaneCaption({hub,id,title,disabled,busy,token,onRename,onMove}: {
+  hub:Documents; id:string; title:string; disabled:boolean; busy:boolean;
+  token:string; onRename?:RenameTitle; onMove(id:string,target:Target):void;
 }) {
   const start=useRef<{pointer:number;x:number;y:number}|null>(null);
   const [drag,setDrag]=useState<Drag|null>(null);
-  function clear() {start.current=null;setDrag(null);}
+  function release() {
+    start.current=null;
+  }
+  function clear() {release();setDrag(null);}
   useEffect(()=>{
-    const key=(e:KeyboardEvent)=>{if (start.current && e.key==='Escape'){e.preventDefault();e.stopPropagation();clear();}};
+    const key=(e:KeyboardEvent)=>{
+      if (start.current && e.type==='keydown' && e.key==='Escape') {
+        e.preventDefault();e.stopPropagation();clear();
+      }
+    };
     window.addEventListener('keydown',key,true);
     window.addEventListener('blur',clear);
-    return ()=>{window.removeEventListener('keydown',key,true);window.removeEventListener('blur',clear);};
+    return ()=>{
+      window.removeEventListener('keydown',key,true);
+      window.removeEventListener('blur',clear);
+      release();
+    };
   },[]);
   function dragging(e:PointerEvent) {
     const from=start.current;
@@ -98,30 +140,31 @@ export function PaneCaption({hub,id,title,dirty,disabled}: {
   }
   return <header className="pane-caption" inert={disabled} data-workspace-controls tabIndex={-1}
     onPointerDown={e=>{
-      if (e.button!==0 || !e.isPrimary) return;
-      e.preventDefault();
-      e.currentTarget.focus({preventScroll:true});
-      e.currentTarget.setPointerCapture(e.pointerId);
+      if (start.current || busy || e.button!==0 || !e.isPrimary || !(e.target instanceof HTMLElement) || e.target.closest('[data-board-title-input]')) return;
+      const titleButton = e.target.closest('[data-board-title-button]');
+      if (titleButton) titleButton.setPointerCapture(e.pointerId);
+      else {
+        e.preventDefault();
+        e.currentTarget.focus({preventScroll:true});
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }
       start.current={pointer:e.pointerId,x:e.clientX,y:e.clientY};
     }}
     onPointerMove={e=>{
+      if (e.pointerId!==start.current?.pointer) return;
       if (!dragging(e)) return;
-      setDrag({x:e.clientX,y:e.clientY,name:title,target:targetAt(hub,e.clientX,e.clientY,id)});
+      setDrag({x:e.clientX,y:e.clientY,name:title,target:targetAt(hub,e.clientX,e.clientY,{pane:id})});
     }}
     onPointerUp={e=>{
+      if (e.pointerId!==start.current?.pointer) return;
       if (dragging(e)) {
-        const target=targetAt(hub,e.clientX,e.clientY,id);
-        const next=target && movePane(hub.root,id,target.id,target.side);
-        if (next) {
-          hub.root=next;
-          hub.focus(id,true);
-          requestAnimationFrame(()=>document.querySelector('[data-pane-id="'+id+'"]')?.scrollIntoView({block:'nearest',inline:'nearest'}));
-        }
+        const target=targetAt(hub,e.clientX,e.clientY,{pane:id});
+        if (target?.legal) onMove(id,target);
       }
       clear();
-    }} onLostPointerCapture={clear} onPointerCancel={clear}>
-    <span title={title}>{title}</span>
-    {dirty && <i aria-label="Edited"/>}
+    }} onLostPointerCapture={e=>{if(e.pointerId===start.current?.pointer)clear();}}
+    onPointerCancel={e=>{if(e.pointerId===start.current?.pointer)clear();}}>
+    <BoardTitle key={token} title={title} disabled={busy} onRename={onRename} />
     {drag && createPortal(<DropHint drag={drag}/>,document.body)}
   </header>;
 }

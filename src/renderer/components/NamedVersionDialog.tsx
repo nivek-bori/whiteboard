@@ -3,7 +3,7 @@ import './history.css';
 
 function message(error: unknown) { return error instanceof Error ? error.message.replace(/^Error invoking remote method .*?: Error: /, '') : String(error); }
 
-export function NamedVersionDialog({ token, onDismiss }: { token: string; onDismiss(): void }) {
+export function NamedVersionDialog({ token, ownerPath, onDismiss }: { token: string; ownerPath: readonly string[]; onDismiss(): void }) {
   const [name, setName] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -12,7 +12,7 @@ export function NamedVersionDialog({ token, onDismiss }: { token: string; onDism
   async function save() {
     if (!name.trim() || saving) return;
     setSaving(true); setError('');
-    try { await window.boardHistory.name(token, name); if (current.current) onDismiss(); }
+    try { await window.boardHistory.name(token, name, ownerPath); if (current.current) onDismiss(); }
     catch (e) { if (current.current) setError(message(e)); }
     finally { if (current.current) setSaving(false); }
   }

@@ -3,6 +3,10 @@ import boardSchema from '../../schema/whiteboard-v1.schema.json';
 import { emptyBoard, hasOwn, parseBoard, serializeBoard, validateBoard, type Board } from './board';
 import { addBox, orderedBoxes } from './commands';
 import type { Point, Rect } from './geometry';
+import { appendRun, marks, splitsSurrogate, type FormatRun, type Marks } from './inline-format';
+import { convertMarkdown, type FormattedText } from './markdown-paste';
+import { normalizeListMarkers } from './list-editing';
+import { substituteEmDashes } from './text-substitution';
 
 export const boardClipboardChannels = {
   read: 'board-clipboard:read',
@@ -27,6 +31,7 @@ declare global {
 
 const fragmentFormat = 'whiteboard-fragment';
 const fragmentVersion = 1;
+export const richClipboardType = 'application/x-whiteboard-rich+json';
 const { minimum, maximum } = boardSchema.$defs.coordinate;
 const maxTextLength = boardSchema.$defs.box.properties.text.maxLength;
 const maxClipboardBytes = 2 * 1024 * 1024;
@@ -108,11 +113,12 @@ export function copyFragment(
   for (const [id, tree] of Object.entries(board.trees ?? {})) {
     if (!tree.members.every((member) => boxIds.has(member))) continue;
     const trees = fragment.trees ??= Object.create(null);
-    trees[id] = { ...tree, members: [...tree.members] };
+    const offsets = tree.offsets === undefined ? undefined : Object.fromEntries(
+      Object.entries(tree.offsets).map(([member, offset]) => [member, { ...offset }]),
+    );
+    trees[id] = { ...tree, members: [...tree.members], ...(offsets !== undefined ? { offsets } : {}) };
   }
-  // Auto-layout can extend a row past the storage bounds of its anchor.
-  // Translate the whole fragment, including its anchors, without changing offsets.
-  const points = [...Object.values(fragment.boxes), ...Object.values(fragment.trees ?? {})];
+  const points = Object.values(fragment.boxes);
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const { x, y } of points) {
     minX = Math.min(minX, x);
@@ -156,6 +162,70 @@ export function plainCopyText(
   ).map(({ text }) => text)).join('\n');
 }
 
+function normalizeNewlines(text: string): string {
+  return text.replace(/\r\n?/g, '\n');
+}
+
+function remapNewlineFormats(text: string, normalized: string, formats: FormatRun[]): FormatRun[] {
+  if (text.length === normalized.length || !formats.length) return formats;
+  const pairs = text.matchAll(/\r\n/g);
+  let pair = pairs.next();
+  let removed = 0;
+  function offset(index: number): number {
+    while (!pair.done && pair.value.index + 1 < index) {
+      removed++;
+      pair = pairs.next();
+    }
+    return index - removed;
+  }
+  const mapped: FormatRun[] = [];
+  for (const run of formats) appendRun(mapped, offset(run.start), offset(run.end), run);
+  return mapped;
+}
+
+export function encodeRichSelection(
+  contents: FormattedText, range: { start: number; end: number },
+): { text: string; rich?: string } | null {
+  const { start, end } = range;
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > contents.text.length) return null;
+  const text = contents.text.slice(start, end);
+  const formats: FormatRun[] = [];
+  for (const run of contents.formats ?? []) {
+    appendRun(formats, Math.max(run.start, start) - start, Math.min(run.end, end) - start, run);
+  }
+  const normalized = normalizeNewlines(text);
+  const mapped = remapNewlineFormats(text, normalized, formats);
+  return mapped.length ? { text: normalized, rich: JSON.stringify({ text: normalized, formats: mapped }) } : { text: normalized };
+}
+
+export function decodeRichClipboard(payload: string, source: string): FormattedText | null {
+  if (!isClipboardSizeAllowed(payload.length)) return null;
+  try {
+    const value: unknown = JSON.parse(payload);
+    if (typeof value !== 'object' || value === null) return null;
+    const { text, formats } = value as { text?: unknown; formats?: unknown };
+    if (typeof text !== 'string' || text === '' || !Array.isArray(formats)) return null;
+    const normalized = normalizeNewlines(text);
+    if (normalized !== normalizeNewlines(source)) return null;
+    const runs: FormatRun[] = [];
+    let covered = 0;
+    for (const run of formats as unknown[]) {
+      if (typeof run !== 'object' || run === null) return null;
+      const { start, end } = run as FormatRun;
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < covered || start >= end || end > text.length ||
+        splitsSurrogate(text, start) || splitsSurrogate(text, end)) return null;
+      const flags: Marks = {};
+      for (const mark of marks) if ((run as Marks)[mark] === true) flags[mark] = true;
+      appendRun(runs, start, end, flags);
+      covered = end;
+    }
+    if (!runs.length) return null;
+    return { text: normalized, formats: remapNewlineFormats(text, normalized, runs) };
+  } catch {
+    return null;
+  }
+}
+
 type PasteResult = { board: Board; ids: string[] };
 
 function allocateId(prefix: string, used: Set<string>): string {
@@ -188,16 +258,8 @@ export function pasteFragment(board: Board, fragment: Board, at: Point): PasteRe
     right = Math.max(right, box.x);
     bottom = Math.max(bottom, box.y);
   }
-  let minX = left;
-  let minY = top;
-  for (const [, tree] of fragmentTrees) {
-    minX = Math.min(minX, tree.x);
-    minY = Math.min(minY, tree.y);
-    right = Math.max(right, tree.x);
-    bottom = Math.max(bottom, tree.y);
-  }
-  const dx = clampCoordinate(at.x - left, minimum - minX, maximum - right);
-  const dy = clampCoordinate(at.y - top, minimum - minY, maximum - bottom);
+  const dx = clampCoordinate(at.x - left, minimum - left, maximum - right);
+  const dy = clampCoordinate(at.y - top, minimum - top, maximum - bottom);
 
   const used = usedIds(board);
   // If z reaches its upper limit, the box IDs break layer ties in the same order.
@@ -213,7 +275,10 @@ export function pasteFragment(board: Board, fragment: Board, at: Point): PasteRe
     boxIds.set(previousId, id);
     ids.push(id);
     z = Math.min(Number.MAX_SAFE_INTEGER, z + 1);
-    boxes[id] = { ...box, x: clampCoordinate(box.x + dx), y: clampCoordinate(box.y + dy), z };
+    boxes[id] = {
+      ...box, x: clampCoordinate(box.x + dx), y: clampCoordinate(box.y + dy), z,
+      ...(box.formats ? { formats: box.formats.map((run) => ({ ...run })) } : {}),
+    };
   }
   for (const arrow of Object.values(fragment.arrows)) {
     const id = allocateId('a_', used);
@@ -223,9 +288,14 @@ export function pasteFragment(board: Board, fragment: Board, at: Point): PasteRe
   if (fragmentTrees.length) {
     const trees = Object.assign(Object.create(null), board.trees) as NonNullable<Board['trees']>;
     for (const [, tree] of fragmentTrees) {
+      const offsets = tree.offsets === undefined ? undefined : Object.fromEntries(
+        Object.entries(tree.offsets).map(([member, offset]) => [boxIds.get(member)!, { ...offset }]),
+      );
       trees[allocateId('t_', used)] = {
         x: clampCoordinate(tree.x + dx), y: clampCoordinate(tree.y + dy),
         members: tree.members.map((member) => boxIds.get(member)!),
+        ...(tree.layout !== undefined ? { layout: tree.layout } : {}),
+        ...(offsets !== undefined ? { offsets } : {}),
       };
     }
     next.trees = trees;
@@ -234,9 +304,42 @@ export function pasteFragment(board: Board, fragment: Board, at: Point): PasteRe
   return { board: next, ids };
 }
 
+export function duplicateSelection(
+  board: Board, ids: readonly string[], effectiveBounds: ReadonlyMap<string, Rect>, displacement?: Point,
+): PasteResult {
+  const fragment = copyFragment(board, ids, effectiveBounds);
+  if (!fragment) return { board, ids: [] };
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (const id of Object.keys(fragment.boxes)) {
+    const { x, y } = effectiveBounds.get(id) ?? board.boxes[id];
+    left = Math.min(left, x);
+    top = Math.min(top, y);
+    right = Math.max(right, x);
+    bottom = Math.max(bottom, y);
+  }
+  const offset = displacement ?? { x: 24, y: 24 };
+  if (!Number.isFinite(offset.x) || !Number.isFinite(offset.y)) return { board, ids: [] };
+
+  function feasibleOffset(requested: number, low: number, high: number): number {
+    if (requested >= low && requested <= high) return requested;
+    const forward = clampCoordinate(requested, low, high);
+    const backward = clampCoordinate(-requested, low, high);
+    return Math.abs(backward) > Math.abs(forward) ? backward : forward;
+  }
+  const dx = feasibleOffset(offset.x, minimum - left, maximum - right);
+  const dy = feasibleOffset(offset.y, minimum - top, maximum - bottom);
+  if (dx === 0 && dy === 0) return { board, ids: [] };
+  return pasteFragment(board, fragment, { x: left + dx, y: top + dy });
+}
+
 export function pasteText(board: Board, text: string, at: Point): PasteResult {
   if (!isPasteableText(text) || !Number.isFinite(at.x) || !Number.isFinite(at.y)) return { board, ids: [] };
   const id = allocateId('b_', usedIds(board));
-  const box = { x: clampCoordinate(at.x), y: clampCoordinate(at.y), text };
+  const converted = substituteEmDashes(convertMarkdown(normalizeListMarkers({ text }).text));
+  const box = { x: clampCoordinate(at.x), y: clampCoordinate(at.y), text: converted.text,
+    ...(converted.formats?.length ? { formats: converted.formats } : {}) };
   return { board: addBox(board, id, box), ids: [id] };
 }

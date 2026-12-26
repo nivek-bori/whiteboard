@@ -1,7 +1,8 @@
-import { remapFormats, sameFormats } from './inline-format';
-import { hasOwn, treeMembership, validateBoard, type Board, type Box } from './board';
+import type { Point } from './geometry';
+import { appendRun, marks, remapFormats, sameFormats, textSegments, type FormatRun, type Mark, type Marks } from './inline-format';
+import { BOARD_COORDINATE_LIMIT, hasOwn, pruneLegacyTreeMembers, validateBoard, type Board, type Box } from './board';
 import { defaultColor, defaultFont, type BoardColor, type BoardStyle } from './board-style';
-import { canTreeConnect, moveNodes, ungroupNodes } from './trees';
+import { hasSubboard, sameBoard } from './subboard';
 
 function copyMap<T>(records: Record<string, T>): Record<string, T> {
   return Object.assign(Object.create(null), records);
@@ -15,7 +16,7 @@ export function orderedBoxes(board: Board): [string, Box][] {
 }
 
 export function addBox(board: Board, id: string, box: Box): Board {
-  if (hasOwn(board.boxes, id) || hasOwn(board.arrows, id) || (board.trees && hasOwn(board.trees, id))) {
+  if (hasEntity(board, id)) {
     return board;
   }
 
@@ -44,25 +45,17 @@ export function updateBox(board: Board, id: string, patch: Partial<Box>): Board 
   if (updated.z === undefined) delete updated.z;
   if (updated.color === undefined) delete updated.color;
   if (updated.font === undefined) delete updated.font;
+  if (updated.aiProtected === undefined) delete updated.aiProtected;
+  if (!hasSubboard(updated)) delete updated.subboard;
 
   const boxes = copyMap(board.boxes);
   boxes[id] = updated;
   const next = { ...board, boxes };
   validateBoard(next);
   const sameProperties = updated.text === previous.text && sameFormats(updated.formats, previous.formats) && updated.width === previous.width
-    && updated.z === previous.z && updated.color === previous.color && updated.font === previous.font;
+    && updated.z === previous.z && updated.color === previous.color && updated.font === previous.font
+    && updated.aiProtected === previous.aiProtected && sameBoard(updated.subboard, previous.subboard);
   if (updated.x === previous.x && updated.y === previous.y && sameProperties) return board;
-  // A left-handle resize can include x as well as width. The tree anchor stays at its original position.
-  if (board.trees && !hasOwn(patch, 'width') && (updated.x !== previous.x || updated.y !== previous.y)
-    && treeMembership(board).has(id)) {
-    const moved = moveNodes(board, [id], updated.x - previous.x, updated.y - previous.y);
-    if (sameProperties) return moved;
-
-    const { x, y } = moved.boxes[id];
-    const movedBoxes = moved === board ? boxes : moved.boxes;
-    movedBoxes[id] = { ...updated, x, y };
-    return { ...moved, boxes: movedBoxes };
-  }
   return next;
 }
 
@@ -106,42 +99,126 @@ export function setTextWidths(board: Board, widths: ReadonlyMap<string, number |
   return next;
 }
 
-export function canConnect(board: Board, from: string, to: string): boolean {
-  return from !== to && hasOwn(board.boxes, from) && hasOwn(board.boxes, to)
-    && !Object.values(board.arrows).some((arrow) => arrow.from === from && arrow.to === to)
-    && canTreeConnect(board, from, to);
+function hasEntity(board: Board, id: string): boolean {
+  return hasOwn(board.boxes, id) || hasOwn(board.arrows, id) || !!(board.trees && hasOwn(board.trees, id));
 }
 
-export function connect(board: Board, id: string, from: string, to: string, color?: BoardColor): Board {
-  if (hasOwn(board.boxes, id) || hasOwn(board.arrows, id) || (board.trees && hasOwn(board.trees, id))
-    || !canConnect(board, from, to)) {
-    return board;
-  }
+function hasAvailableEndpoints(board: Board, from: string, to: string, except?: string): boolean {
+  return from !== to && hasOwn(board.boxes, from) && hasOwn(board.boxes, to)
+    && !Object.entries(board.arrows).some(([id, arrow]) => id !== except && arrow.from === from && arrow.to === to);
+}
 
+export function canConnect(board: Board, from: string, to: string): boolean {
+  return hasAvailableEndpoints(board, from, to);
+}
+
+export function connect(
+  board: Board, id: string, from: string, to: string, color?: BoardColor,
+): Board {
+  if (hasEntity(board, id) || !hasAvailableEndpoints(board, from, to)) return board;
+
+  const connection = color === undefined ? { from, to } : { from, to, color };
   const arrows = copyMap(board.arrows);
-  arrows[id] = color === undefined ? { from, to } : { from, to, color };
+  arrows[id] = connection;
   const next = { ...board, arrows };
   validateBoard(next);
   return next;
 }
 
-export function removeEntity(board: Board, id: string): Board {
-  const isBox = hasOwn(board.boxes, id);
-  if (!isBox && !hasOwn(board.arrows, id)) return board;
+export function redirectArrow(
+  board: Board, id: string, from: string, to: string,
+): Board {
+  if (!hasOwn(board.arrows, id) || !hasAvailableEndpoints(board, from, to, id)) return board;
+  const previous = board.arrows[id];
+  if (previous.from === from && previous.to === to) return board;
 
+  const connection = { ...previous, from, to };
   const arrows = copyMap(board.arrows);
-  let boxes = board.boxes;
-  if (isBox) {
-    boxes = copyMap(board.boxes);
-    delete boxes[id];
-    for (const [arrowId, { from, to }] of Object.entries(arrows)) {
-      if (from === id || to === id) delete arrows[arrowId];
-    }
-  } else {
-    delete arrows[id];
-  }
-  const detached = isBox && board.trees ? ungroupNodes(board, [id], new Map()) : board;
-  const next = { ...detached, boxes, arrows };
+  arrows[id] = connection;
+  const next = { ...board, arrows };
   validateBoard(next);
   return next;
+}
+
+export function removeEntities(board: Board, ids: readonly string[]): Board {
+  const removed = new Set(ids.filter((id) => hasOwn(board.boxes, id) || hasOwn(board.arrows, id)));
+  if (!removed.size) return board;
+
+  let boxes = board.boxes;
+  for (const id of removed) {
+    if (!hasOwn(board.boxes, id)) continue;
+    if (boxes === board.boxes) boxes = copyMap(boxes);
+    delete boxes[id];
+  }
+  let arrows = board.arrows;
+  for (const [id, { from, to }] of Object.entries(board.arrows)) {
+    if (!removed.has(id) && !removed.has(from) && !removed.has(to)) continue;
+    if (arrows === board.arrows) arrows = copyMap(arrows);
+    delete arrows[id];
+  }
+  const next = pruneLegacyTreeMembers({ ...board, boxes, arrows });
+  validateBoard(next);
+  return next;
+}
+
+export function removeEntity(board: Board, id: string): Board {
+  return removeEntities(board, [id]);
+}
+
+export function toggleBoxesMark(board: Board, ids: readonly string[], mark: Mark): Board {
+  const targets = [...new Set(ids)].filter(id => hasOwn(board.boxes, id) && board.boxes[id].text !== '');
+  if (!targets.length) return board;
+
+  const segments = (box: Box) => textSegments(box.text, box.formats);
+  const apply = !targets.every(id => segments(board.boxes[id]).every(({ style }) => style?.[mark]));
+  let boxes: Board['boxes'] | undefined;
+  for (const id of targets) {
+    const box = board.boxes[id];
+    const formats: FormatRun[] = [];
+    for (const { start, text, style } of segments(box)) {
+      const flags: Marks = {};
+      for (const key of marks) if (style?.[key]) flags[key] = true;
+      if (apply) flags[mark] = true;
+      else delete flags[mark];
+      appendRun(formats, start, start + text.length, flags);
+    }
+    if (sameFormats(formats, box.formats)) continue;
+    boxes ??= copyMap(board.boxes);
+    const updated: Box = { ...box, formats };
+    if (!formats.length) delete updated.formats;
+    boxes[id] = updated;
+  }
+  if (!boxes) return board;
+  const next = { ...board, boxes };
+  validateBoard(next);
+  return next;
+}
+
+export function moveNodes(board: Board, ids: readonly string[], dx: number, dy: number): Board {
+  if (!Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) return board;
+  const selected = new Set(ids.filter((id) => hasOwn(board.boxes, id)));
+  if (!selected.size) return board;
+
+  let minDx = -Infinity;
+  let minDy = -Infinity;
+  let maxDx = Infinity;
+  let maxDy = Infinity;
+  function include({ x, y }: Point) {
+    minDx = Math.max(minDx, -BOARD_COORDINATE_LIMIT - x);
+    maxDx = Math.min(maxDx, BOARD_COORDINATE_LIMIT - x);
+    minDy = Math.max(minDy, -BOARD_COORDINATE_LIMIT - y);
+    maxDy = Math.min(maxDy, BOARD_COORDINATE_LIMIT - y);
+  }
+  for (const id of selected) include(board.boxes[id]);
+  const xDelta = Math.max(minDx, Math.min(maxDx, dx));
+  const yDelta = Math.max(minDy, Math.min(maxDy, dy));
+  if (xDelta === 0 && yDelta === 0) return board;
+
+  const clampCoordinate = (value: number) => Math.max(-BOARD_COORDINATE_LIMIT, Math.min(BOARD_COORDINATE_LIMIT, value));
+  function translated({ x, y }: Point): Point {
+    return { x: clampCoordinate(x + xDelta), y: clampCoordinate(y + yDelta) };
+  }
+  const boxes = copyMap(board.boxes);
+  for (const id of selected) boxes[id] = { ...boxes[id], ...translated(boxes[id]) };
+  return { ...board, boxes };
 }

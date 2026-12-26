@@ -1,0 +1,1428 @@
+{
+  "format": "whiteboard-fragment",
+  "version": 1,
+  "board": {
+    "schemaVersion": 1,
+    "boxes": {
+      "b_17a39be1-8053-42dc-af31-dc15d795bdec": {
+        "x": 12450.817025533304,
+        "y": 5534.591759894945,
+        "text": "live a comfortable life",
+        "z": 243,
+        "color": "grey"
+      },
+      "b_1a43a9b0-6294-46b9-9b1c-eff57d4ab34b": {
+        "x": 11620.846687806375,
+        "y": 5567.389404932582,
+        "text": "free time",
+        "z": 244,
+        "color": "grey"
+      },
+      "b_1a8e2964-7e6c-4e25-b9ad-c5e7e4f1b906": {
+        "x": 11007.572105819814,
+        "y": 5753.511514389671,
+        "text": "retire early",
+        "z": 245,
+        "color": "grey"
+      },
+      "b_1b0b7c8a-165c-4a70-91b2-f314c1b637e7": {
+        "x": 10678.779155828957,
+        "y": 5975.471634058766,
+        "text": "money",
+        "z": 246,
+        "color": "grey"
+      },
+      "b_1bf03cb0-6a19-4608-9c53-68cd6375da11": {
+        "x": 12148.554635014376,
+        "y": 5662.688845000358,
+        "text": "good wife",
+        "z": 247,
+        "color": "grey"
+      },
+      "b_1dea3373-2b52-4923-a6b9-8130419495e5": {
+        "x": 10407.21846220715,
+        "y": 6166.540282099535,
+        "text": "high-pay job",
+        "z": 248,
+        "color": "grey"
+      },
+      "b_1e120878-f693-497a-9e49-f4f77047aa37": {
+        "x": 10196.925764748226,
+        "y": 6247.7772912595465,
+        "text": "good connections",
+        "z": 249,
+        "color": "grey"
+      },
+      "b_202fa3e6-e938-4650-915a-1a7be02bfa3e": {
+        "x": 10300.587561105332,
+        "y": 6339.472873355447,
+        "text": "good college",
+        "z": 250,
+        "color": "grey"
+      },
+      "b_22cac9ff-927b-45e3-8006-d596aa86545d": {
+        "x": 10510.916310772502,
+        "y": 6286.612804898469,
+        "text": "high-pay skills",
+        "z": 251,
+        "color": "grey"
+      },
+      "b_2662a4cf-4879-4edf-b522-d64d91179b2b": {
+        "x": 10706.810712343955,
+        "y": 6446.761528109138,
+        "text": "learning",
+        "z": 252,
+        "color": "grey"
+      },
+      "b_2a467fdb-8b63-4f1a-959e-5522d437a374": {
+        "x": 13577.80955781146,
+        "y": 5616.646432428212,
+        "text": "health",
+        "z": 253,
+        "color": "grey"
+      },
+      "b_31a22400-3559-43c9-9a0b-7df01ea9a407": {
+        "x": 12318.586173429208,
+        "y": 5749.881369180154,
+        "text": "all relationship skills",
+        "z": 254,
+        "color": "grey"
+      },
+      "b_32823736-dd4f-4885-b041-a2827f7b7ad2": {
+        "x": 11330.495564455472,
+        "y": 5759.843695500895,
+        "text": "romantic relationship skills",
+        "z": 255,
+        "color": "grey"
+      },
+      "b_34de768e-4846-488a-88eb-9b540736d60c": {
+        "x": 12872.560400810446,
+        "y": 5796.193260796539,
+        "text": "emotional skills",
+        "z": 256,
+        "color": "grey"
+      },
+      "b_38c1b2f9-0b6c-4199-befc-6075cc632772": {
+        "x": 12411.192853260847,
+        "y": 5929.773399621776,
+        "text": "empathy",
+        "z": 257,
+        "color": "grey"
+      },
+      "b_3f025ea7-ca71-45bb-8e68-0148dec04d68": {
+        "x": 13173.788984327068,
+        "y": 5551.673143154452,
+        "text": "good social",
+        "z": 258,
+        "color": "grey"
+      },
+      "b_40f65416-5245-4e07-865a-65134794ed5a": {
+        "x": 13097.397845983689,
+        "y": 5891.0032533719705,
+        "text": "identifying emotions",
+        "z": 259,
+        "color": "grey"
+      },
+      "b_44d1237b-4cee-4dca-bbfd-0f62568ed709": {
+        "x": 13197.84097297895,
+        "y": 5989.601928141928,
+        "text": "healthy coping mechanism",
+        "z": 260,
+        "color": "grey"
+      },
+      "b_4cbef8b2-42a5-4dca-9382-b476dbee5902": {
+        "x": 13918.300491897648,
+        "y": 5737.6961407682375,
+        "text": "good eye-sight",
+        "z": 261,
+        "color": "grey"
+      },
+      "b_4e8ddaee-82ce-4e2f-b810-42980ece956b": {
+        "x": 13691.236823187672,
+        "y": 5736.776983870244,
+        "text": "strong back",
+        "z": 262,
+        "color": "grey"
+      },
+      "b_4edd7943-ecda-41b3-982a-fda6cec05ec9": {
+        "x": 14165.600110022971,
+        "y": 6005.262186423429,
+        "text": "sleep",
+        "z": 263,
+        "color": "grey"
+      },
+      "b_507245b3-4085-468c-be0a-a0c3d4fa5617": {
+        "x": 14122.675264737538,
+        "y": 5860.5663320093445,
+        "text": "limited eye-assistance usage\n(nothing > glasses > contacts)",
+        "z": 264,
+        "color": "grey"
+      },
+      "b_59b3c668-15f1-408c-a38b-051d42f3eed6": {
+        "x": 13764.757848898282,
+        "y": 5913.219296598926,
+        "text": "sit straight",
+        "z": 265,
+        "color": "grey"
+      },
+      "b_5ab53652-1e2a-4135-a506-8ab00d76da63": {
+        "x": 14213.177966085159,
+        "y": 6129.548953363981,
+        "text": "minimum 8hrs",
+        "z": 266,
+        "color": "grey"
+      },
+      "b_605e09ef-5432-4c4d-af0f-ae95acfdeff5": {
+        "x": 10720.034002400896,
+        "y": 6098.746796154136,
+        "text": "assests",
+        "z": 267,
+        "color": "grey"
+      },
+      "b_6488dc33-145e-4d25-9882-21a699322e69": {
+        "x": 10130.576347985309,
+        "y": 6337.901273997857,
+        "text": "networking",
+        "z": 268,
+        "color": "grey"
+      },
+      "b_652488f7-5637-455a-8d29-d52a98173d72": {
+        "x": 13928.356310038527,
+        "y": 5874.42925960416,
+        "text": "20min-20s eye rest",
+        "z": 269,
+        "color": "grey"
+      },
+      "b_660b5527-9d9c-4b97-ac41-fafe6a6c7a69": {
+        "x": 14039.600028548568,
+        "y": 5645.653151041893,
+        "text": "keep friends",
+        "z": 270,
+        "color": "grey"
+      },
+      "b_67ac3b5f-b3c5-4c33-ab30-37133f31fd09": {
+        "x": 14512.924287202186,
+        "y": 5786.726444941678,
+        "text": "stay in touch",
+        "z": 271,
+        "color": "grey"
+      },
+      "b_6c2922e9-779c-45a7-ac64-85e701727557": {
+        "x": 12010.716442818433,
+        "y": 5916.752742346724,
+        "text": "identify what they want/need",
+        "width": 258.2978366595578,
+        "z": 272,
+        "color": "grey"
+      },
+      "b_6daa186b-e8e3-46b5-8b86-0824d502a0fc": {
+        "x": 11268.808242649211,
+        "y": 5900.196833006706,
+        "text": "make her feel loved",
+        "z": 273,
+        "color": "grey"
+      },
+      "b_71578cfd-fd67-4a88-816d-70950c739610": {
+        "x": 10352.97961969657,
+        "y": 6422.640668477161,
+        "text": "93% grades",
+        "z": 274,
+        "color": "grey"
+      },
+      "b_7306b57c-2f7d-4e7c-9523-2a1d1c525055": {
+        "x": 10123.453936013528,
+        "y": 6497.845886017138,
+        "text": "good supplemental essays",
+        "z": 275,
+        "color": "grey"
+      },
+      "b_74b27872-08f5-46d9-a1ad-3f4503dd8163": {
+        "x": 10537.417653912402,
+        "y": 6500.841376080019,
+        "text": "understanding",
+        "z": 276,
+        "color": "grey"
+      },
+      "b_762953c3-851e-4fdc-bfd4-f40ed48f1a62": {
+        "x": 10884.394810938877,
+        "y": 6492.90235983033,
+        "text": "retention",
+        "z": 277,
+        "color": "grey"
+      },
+      "b_78bbad38-612e-4b9a-a4f0-5777c38549bd": {
+        "x": 10391.299852367121,
+        "y": 6585.050846102292,
+        "text": "feynman technique",
+        "z": 278,
+        "color": "grey"
+      },
+      "b_7917cf3e-7253-46c9-99b0-444babf9680e": {
+        "x": 10597.050445707462,
+        "y": 6575.00331154058,
+        "text": "overview/breadth before depth",
+        "width": 260.2281831815126,
+        "z": 279,
+        "color": "grey"
+      },
+      "b_7d0fc836-32df-47a9-a79c-471dc73bee8d": {
+        "x": 10162.786531364301,
+        "y": 6681.810882334389,
+        "text": "• not for learning\n• for deepening understanding\n• fully explain everything\n• ask questions about everything",
+        "z": 280,
+        "color": "grey"
+      },
+      "b_8086edc3-88e0-42f2-9363-51382ac5fbc9": {
+        "x": 10927.136931842779,
+        "y": 6625.827668488068,
+        "text": "spaced recall",
+        "z": 281,
+        "color": "grey"
+      },
+      "b_8147b354-9839-48f6-8fa9-5231f9aa0af6": {
+        "x": 10719.29751404987,
+        "y": 6685.784713296465,
+        "text": "anki",
+        "z": 282,
+        "color": "grey"
+      },
+      "b_82eeef58-c25b-41aa-b5d3-a1c8e6054d62": {
+        "x": 10927.02787276789,
+        "y": 6558.865343500971,
+        "text": "knowledge cache",
+        "z": 283,
+        "color": "grey"
+      },
+      "b_85b5b291-a319-41e8-983b-8a21b7bb4fc3": {
+        "x": 10680.955870539388,
+        "y": 6201.1084855886065,
+        "text": "buy assests, not liabilities",
+        "z": 284,
+        "color": "grey"
+      },
+      "b_86cfcc5c-1a89-4fa0-9823-d82b1537e116": {
+        "x": 12284.476789528786,
+        "y": 5927.652015520941,
+        "text": "comforting",
+        "z": 285,
+        "color": "grey"
+      },
+      "b_8860622b-59ce-492d-a3f6-faae8cc3e8bf": {
+        "x": 11489.408767605044,
+        "y": 5902.503756773984,
+        "text": "gm & gn",
+        "z": 286,
+        "color": "grey"
+      },
+      "b_8971859c-dca5-41fb-8ef2-6cd76a2137e4": {
+        "x": 10949.664444540776,
+        "y": 5885.897479351057,
+        "text": "clearly communicate your needs & emotions",
+        "width": 295.92765325519554,
+        "z": 287,
+        "color": "grey"
+      },
+      "b_8ded53f6-d9e6-4adf-826d-95af652ec931": {
+        "x": 10222.328414404767,
+        "y": 6641.1128897850795,
+        "text": "250 words per day",
+        "z": 288,
+        "color": "grey"
+      },
+      "b_947f406f-650c-4824-b169-0191c2e84088": {
+        "x": 10668.815240291588,
+        "y": 6978.7939824931345,
+        "text": "productivity",
+        "z": 289,
+        "color": "grey"
+      },
+      "b_9636f64a-ba29-46c8-b741-749f919e7cab": {
+        "x": 14111.435176831834,
+        "y": 5726.633383645406,
+        "text": "sunlight in morning",
+        "z": 290,
+        "color": "grey"
+      },
+      "b_98a9b75a-1f58-4e84-af61-ce10794c47aa": {
+        "x": 13230.725166047958,
+        "y": 5656.928357480326,
+        "text": "1L water",
+        "z": 291,
+        "color": "grey"
+      },
+      "b_9b08c259-c01d-4c52-a952-00a0bf7de46f": {
+        "x": 14421.184674818327,
+        "y": 5876.752513457768,
+        "text": "sets body clock to sleep in 16hrs",
+        "width": 207.01749146161274,
+        "z": 292,
+        "color": "grey"
+      },
+      "b_9d56a953-d8bd-4db2-beaf-80fea777c9b2": {
+        "x": 7422.696305985444,
+        "y": 7169.167243272307,
+        "text": "pre-decision",
+        "z": 293,
+        "color": "grey"
+      },
+      "b_a2fac2d1-13a8-4d8b-9048-8fe81761c7dd": {
+        "x": 12664.05921187641,
+        "y": 7351.445502137085,
+        "text": "2nd effort",
+        "z": 294,
+        "color": "grey"
+      },
+      "b_a4c89ad5-f2a8-4226-9e5c-2f4826a64fe8": {
+        "x": 7658.979179173626,
+        "y": 7266.212806018549,
+        "text": "pre-define task priority",
+        "width": 170.51054805297804,
+        "z": 295,
+        "color": "grey"
+      },
+      "b_a63d7655-cee0-4948-bb58-e23c23976662": {
+        "x": 12791.005251940122,
+        "y": 7551.042952924039,
+        "text": "goals or rest",
+        "z": 296,
+        "color": "grey"
+      },
+      "b_aa631e86-e0f9-400b-9053-e8f53b0898ae": {
+        "x": 13250.678533814546,
+        "y": 7845.887420119581,
+        "text": "unsimulating rest",
+        "z": 297,
+        "color": "grey"
+      },
+      "b_ac093210-3767-4cc4-8c50-ab7c83a1b4c1": {
+        "x": 12540.363820203871,
+        "y": 7185.737105953026,
+        "text": "focus",
+        "z": 298,
+        "color": "grey"
+      },
+      "b_acad5f88-e44a-4446-8ca0-9ff09adb790c": {
+        "x": 13495.19052641361,
+        "y": 7466.472915577157,
+        "text": "flow",
+        "z": 299,
+        "color": "grey"
+      },
+      "b_acb3481a-bb4b-4dd7-92e0-714e5a97b98a": {
+        "x": 13437.37941079743,
+        "y": 7232.092022646074,
+        "text": "constraint: one task at a time",
+        "width": 217.3430898911928,
+        "z": 300,
+        "color": "grey"
+      },
+      "b_af6193dc-feaa-4895-9405-017be8b22dd3": {
+        "x": 13423.775085992418,
+        "y": 7702.930573571852,
+        "text": "low dopamine baseline",
+        "width": 183.2422459340179,
+        "z": 301,
+        "color": "grey"
+      },
+      "b_b52751d9-b5f3-48fe-8604-20788a01764d": {
+        "x": 13654.370190610145,
+        "y": 7621.057786145875,
+        "text": "start w/ small action",
+        "width": 166.39835530002028,
+        "z": 302,
+        "color": "grey"
+      },
+      "b_bb78de11-f4df-4c63-9f92-8d875484056a": {
+        "x": 13047.704205852631,
+        "y": 7628.38767699221,
+        "text": "sufficient mental capacity",
+        "width": 222.0969239833555,
+        "z": 303,
+        "color": "grey"
+      },
+      "b_bef4a61f-7731-4724-87e8-d6f52e1d8890": {
+        "x": 11081.993773274538,
+        "y": 7159.568481530409,
+        "text": "motivated",
+        "z": 304,
+        "color": "grey"
+      },
+      "b_c8785eb9-6282-4a07-97ec-911b9741d8f7": {
+        "x": 10935.251766669395,
+        "y": 7300.830000998237,
+        "text": "review my_life",
+        "z": 305,
+        "color": "grey"
+      },
+      "b_cca6c1f7-980c-4200-b461-01d912065487": {
+        "x": 13510.311870816236,
+        "y": 6030.725204061758,
+        "text": "engage lower back & core",
+        "width": 177.6807433702984,
+        "z": 306,
+        "color": "grey"
+      },
+      "b_cf3fa41a-fd77-463f-914d-9cf1241d6c89": {
+        "x": 13764.628687393571,
+        "y": 5646.95771322223,
+        "text": "excercise",
+        "z": 307,
+        "color": "grey"
+      },
+      "b_cf57ebf1-733f-47a1-937b-99de23547617": {
+        "x": 11131.070821535099,
+        "y": 6977.180663423276,
+        "text": "satisfycing",
+        "z": 308,
+        "color": "grey"
+      },
+      "b_d7d39027-a01d-4992-82f6-b6b61b97c93e": {
+        "x": 11685.661364441596,
+        "y": 7428.996136306756,
+        "text": "don’t attach value to outcome, attach value to the process",
+        "width": 282.2037181104538,
+        "z": 309,
+        "color": "grey"
+      },
+      "b_d8d250aa-da42-4529-b627-d50e39ff6c5e": {
+        "x": 11545.42682440404,
+        "y": 7641.674882753975,
+        "text": "“enjoy the journey, not the destination”",
+        "width": 268.4371362665378,
+        "z": 310,
+        "color": "grey"
+      },
+      "b_dc6eaa50-ede5-4600-89a4-1fe00eca7337": {
+        "x": 11847.507220499714,
+        "y": 7636.382036790333,
+        "text": "check if maintaining social appearance is a motivating factor; if so, then it is an outcome value",
+        "width": 456.2537261937382,
+        "z": 311,
+        "color": "grey",
+        "font": "draw"
+      },
+      "b_e7675315-bf8e-4830-ae82-1c17631b03cd": {
+        "x": 10662.102467347027,
+        "y": 7332.651024721526,
+        "text": "do things because you want to",
+        "width": 239.74945633267123,
+        "z": 312,
+        "color": "grey"
+      },
+      "b_e9a85a89-c6e3-4869-a7e0-d4c67397d86f": {
+        "x": 9995.754119080953,
+        "y": 7327.0280736962895,
+        "text": "convert things you want to do into concrete goals",
+        "width": 312.3472933195029,
+        "z": 313,
+        "color": "grey"
+      },
+      "b_ea8a2607-52e5-4ccf-b0b9-0574f4d7b609": {
+        "x": 11108.857867585628,
+        "y": 7299.760244251153,
+        "text": "celebrate achievements yourself & with friends",
+        "width": 307.31160611388395,
+        "z": 314,
+        "color": "grey"
+      },
+      "b_ecac9d25-348e-42d2-8af9-d3b89c545468": {
+        "x": 13883.313480661875,
+        "y": 6009.191233393966,
+        "text": "glasses on shirt collar or on forehead",
+        "width": 271.493110621946,
+        "z": 315,
+        "color": "grey"
+      },
+      "b_ecc97cda-3d5a-46a3-a3a2-b24fff50f0e7": {
+        "x": 10077.424659404993,
+        "y": 6977.307794139223,
+        "text": "no rest for non-flow task",
+        "z": 316,
+        "color": "grey"
+      },
+      "b_eeb11622-aa7f-416c-9b34-a9c24a51d9d0": {
+        "x": 12537.669652781588,
+        "y": 7722.043608948826,
+        "text": "rest",
+        "z": 317,
+        "color": "grey"
+      },
+      "b_f5c96999-f1e2-459e-b81f-fff31789eae0": {
+        "x": 12566.1747123433,
+        "y": 7893.337550654244,
+        "text": "soft attention on body, mind and env",
+        "width": 249.19803003804597,
+        "z": 318,
+        "color": "grey"
+      },
+      "b_f842c7eb-f7c8-442f-8b73-800ea7950fe4": {
+        "x": 11933.007397489206,
+        "y": 5544.7363709037345,
+        "text": "give her the world",
+        "z": 319,
+        "color": "grey"
+      },
+      "b_f9240e8d-6ec5-4b7f-83e6-a62d7264d958": {
+        "x": 5887.2641284872725,
+        "y": 7233.334574491267,
+        "text": "pre-define next task & small current step",
+        "width": 170.51054805297804,
+        "z": 320,
+        "color": "grey"
+      },
+      "b_fc85a040-6a7c-416b-a941-3e66eeb2e3d8": {
+        "x": 10758.455055993056,
+        "y": 5878.054575231507,
+        "text": "high efficiency",
+        "z": 321,
+        "color": "grey"
+      },
+      "b_fd101459-ef12-4eeb-b9d3-72a4b6211c1a": {
+        "x": 13460.22898289248,
+        "y": 7858.517149588608,
+        "text": "boredom fixation on next task",
+        "width": 209.50642238411012,
+        "z": 322,
+        "color": "grey"
+      },
+      "motivation_forward": {
+        "x": 9646.968404730911,
+        "y": 7312.349147673494,
+        "text": "don’t focus on failures, focus on continuing moving forward",
+        "width": 330,
+        "z": 334,
+        "color": "green"
+      },
+      "motivation_identity": {
+        "x": 10097.351974533341,
+        "y": 7259.162992985288,
+        "text": "persuade ideal identity",
+        "width": 330,
+        "z": 336,
+        "color": "green"
+      },
+      "motivation_improvement": {
+        "x": 12523.763310105694,
+        "y": 7245.476887325785,
+        "text": "1% improvement daily",
+        "width": 330,
+        "z": 339,
+        "color": "green"
+      },
+      "motivation_past": {
+        "x": 11444.415930524321,
+        "y": 7259.796350965901,
+        "text": "no comments about past self; only ways to change/improve future self",
+        "width": 330,
+        "z": 333,
+        "color": "green"
+      },
+      "motivation_purpose": {
+        "x": 12154.353625420385,
+        "y": 7266.3365717837005,
+        "text": "no motivation → name task’s purpose",
+        "width": 330,
+        "z": 337,
+        "color": "green"
+      },
+      "motivation_smallest": {
+        "x": 9298.776045774779,
+        "y": 7313.525683225187,
+        "text": "need motivation → smallest task",
+        "width": 330,
+        "z": 338,
+        "color": "green"
+      },
+      "motivation_statements": {
+        "x": 11812.19085668563,
+        "y": 7268.27187030825,
+        "text": "no negative “I” statements",
+        "width": 330,
+        "z": 335,
+        "color": "green"
+      },
+      "new_environment": {
+        "x": 9439.311125913233,
+        "y": 6949.220829509765,
+        "text": "good environment\n• in general, pay attention for ~5min after starting task to anything that may distract\n• reduce distractions\n• enough oxygen\n• clean glasses\n• comfortable temperature\n• more light\n• workstation",
+        "width": 340,
+        "z": 332,
+        "color": "green"
+      },
+      "new_focus": {
+        "x": 13083.686192416388,
+        "y": 7207.77312571457,
+        "text": "write tasks really legibly\nDMN during non-focus tasks\nscratch pad\nafter focus / before bad rest → remove refocus friction\nfocusing → keep paper wallet visible\nlosing focus → define reason for stopping\ntrigger focus\nproper focus\nnot focusing routine",
+        "width": 330,
+        "z": 328,
+        "color": "green"
+      },
+      "new_health": {
+        "x": 13347.999506328644,
+        "y": 5655.534420331106,
+        "text": "sleep in only multiples of 1.5 hours\nsunlight after waking up\nstretch\n1L water per day\n3 meals\nworkout / run\nno back-support chair\nlow light before sleep\nminimal eye assistance usage",
+        "width": 300,
+        "z": 330,
+        "color": "green"
+      },
+      "new_motivation": {
+        "x": 10459.668160324996,
+        "y": 7261.560079998291,
+        "text": "do one hard thing per day",
+        "width": 330,
+        "z": 326,
+        "color": "green"
+      },
+      "new_priorities": {
+        "x": 5523.042316474168,
+        "y": 7247.799378648965,
+        "text": "define priority task",
+        "width": 340,
+        "z": 327,
+        "color": "green"
+      },
+      "new_relationships": {
+        "x": 11682.944622997384,
+        "y": 5909.746611413707,
+        "text": "text emily gm & gn",
+        "width": 310,
+        "z": 331,
+        "color": "green"
+      },
+      "new_rest": {
+        "x": 12850.547693727962,
+        "y": 7845.728828722666,
+        "text": "let go of dopamine/want\nchoose delayed gratification\nultra-rest\nmeditation\nmorning → resist dopamine\nbefore bad rest → 3min passive attentiveness\ndocument wasteful rest visibly\nmindset: rest is part of work\nread more to turn off your brain",
+        "width": 310,
+        "z": 329,
+        "color": "green"
+      },
+      "priority_deadline": {
+        "x": 7292.360736960498,
+        "y": 7306.497668009742,
+        "text": "need speed → set a 50% success deadline",
+        "width": 340,
+        "z": 345,
+        "color": "green"
+      },
+      "priority_goal": {
+        "x": 6791.140136476935,
+        "y": 7308.4211527703155,
+        "text": "define the goal concretely",
+        "width": 340,
+        "z": 342,
+        "color": "green"
+      },
+      "priority_good_enough": {
+        "x": 7842.519688541844,
+        "y": 7258.054269941369,
+        "text": "good enough decisions",
+        "width": 340,
+        "z": 346,
+        "color": "green"
+      },
+      "priority_ordered": {
+        "x": 6244.078796205943,
+        "y": 7318.08591728372,
+        "text": "ordered list of tasks reduces mental residual and trailing stress to only 1 item rather than 10+ items",
+        "width": 340,
+        "z": 340,
+        "color": "green"
+      },
+      "priority_predecisions": {
+        "x": 7031.16488641657,
+        "y": 7226.640066823788,
+        "text": "pre-decisions",
+        "width": 340,
+        "z": 343,
+        "color": "green"
+      },
+      "priority_prioritize": {
+        "x": 6498.246833392825,
+        "y": 7227.1487624275205,
+        "text": "prioritize tasks",
+        "width": 340,
+        "z": 341,
+        "color": "green"
+      },
+      "priority_problem": {
+        "x": 8199.482789215519,
+        "y": 7248.77931475192,
+        "text": "problem → name the problem & solve it",
+        "width": 340,
+        "z": 347,
+        "color": "green"
+      },
+      "priority_subtasks": {
+        "x": 6075.8941926654215,
+        "y": 7220.077741465294,
+        "text": "pre-define concrete, physical subtasks",
+        "width": 340,
+        "z": 344,
+        "color": "green"
+      },
+      "relationship_affirmation": {
+        "x": 12722.266228292468,
+        "y": 5878.110835842417,
+        "text": "give emily words of affirmation",
+        "width": 310,
+        "z": 349,
+        "color": "green"
+      },
+      "relationship_photos": {
+        "x": 12519.715709153132,
+        "y": 5952.414069885325,
+        "text": "send emily photos of yourself",
+        "width": 310,
+        "z": 348,
+        "color": "green"
+      }
+    },
+    "arrows": {
+      "a_138d9439-8994-4ef5-b305-a29f344799a2": {
+        "from": "b_22cac9ff-927b-45e3-8006-d596aa86545d",
+        "to": "b_202fa3e6-e938-4650-915a-1a7be02bfa3e",
+        "color": "grey"
+      },
+      "a_1c950b6b-d190-40a7-876f-f807f2b90dcd": {
+        "from": "b_9b08c259-c01d-4c52-a952-00a0bf7de46f",
+        "to": "b_4edd7943-ecda-41b3-982a-fda6cec05ec9",
+        "color": "grey"
+      },
+      "a_22648071-8e3a-433a-909c-0066535e10bb": {
+        "from": "b_74b27872-08f5-46d9-a1ad-3f4503dd8163",
+        "to": "b_7917cf3e-7253-46c9-99b0-444babf9680e",
+        "color": "grey"
+      },
+      "a_23b1d8da-e76e-4d60-bfaf-4a31494e35fd": {
+        "from": "b_947f406f-650c-4824-b169-0191c2e84088",
+        "to": "b_ecc97cda-3d5a-46a3-a3a2-b24fff50f0e7",
+        "color": "grey"
+      },
+      "a_24727987-96e3-4f50-8f4c-792fd390c0b1": {
+        "from": "b_2662a4cf-4879-4edf-b522-d64d91179b2b",
+        "to": "b_947f406f-650c-4824-b169-0191c2e84088",
+        "color": "grey"
+      },
+      "a_29a202ff-492d-4ddb-b863-35cb0c85db90": {
+        "from": "b_2662a4cf-4879-4edf-b522-d64d91179b2b",
+        "to": "b_762953c3-851e-4fdc-bfd4-f40ed48f1a62",
+        "color": "grey"
+      },
+      "a_2d535204-c763-4c2b-abca-b01afce64a4c": {
+        "from": "b_af6193dc-feaa-4895-9405-017be8b22dd3",
+        "to": "b_fd101459-ef12-4eeb-b9d3-72a4b6211c1a",
+        "color": "grey"
+      },
+      "a_2f4d13c7-4791-42be-bb0d-d2c81822e93a": {
+        "from": "b_9d56a953-d8bd-4db2-beaf-80fea777c9b2",
+        "to": "b_a4c89ad5-f2a8-4226-9e5c-2f4826a64fe8",
+        "color": "grey"
+      },
+      "a_32598722-a955-475e-af94-a6492f5a1848": {
+        "from": "b_bef4a61f-7731-4724-87e8-d6f52e1d8890",
+        "to": "b_a2fac2d1-13a8-4d8b-9048-8fe81761c7dd",
+        "color": "grey"
+      },
+      "a_3344714d-8d3c-44ce-bc5d-7be7fae24da3": {
+        "from": "b_34de768e-4846-488a-88eb-9b540736d60c",
+        "to": "b_44d1237b-4cee-4dca-bbfd-0f62568ed709",
+        "color": "grey"
+      },
+      "a_35fd5933-0630-4c67-a33f-845206abafc0": {
+        "from": "b_32823736-dd4f-4885-b041-a2827f7b7ad2",
+        "to": "b_8860622b-59ce-492d-a3f6-faae8cc3e8bf",
+        "color": "grey"
+      },
+      "a_3d5bc124-c867-4b52-b88f-f208de33d8db": {
+        "from": "b_4edd7943-ecda-41b3-982a-fda6cec05ec9",
+        "to": "b_5ab53652-1e2a-4135-a506-8ab00d76da63",
+        "color": "grey"
+      },
+      "a_41358f56-41a8-49b1-a4a8-3c75a6064e22": {
+        "from": "b_3f025ea7-ca71-45bb-8e68-0148dec04d68",
+        "to": "b_660b5527-9d9c-4b97-ac41-fafe6a6c7a69",
+        "color": "grey"
+      },
+      "a_415345c1-5e7c-4749-b9d1-a8b3d5dc7ff5": {
+        "from": "b_1a8e2964-7e6c-4e25-b9ad-c5e7e4f1b906",
+        "to": "b_fc85a040-6a7c-416b-a941-3e66eeb2e3d8",
+        "color": "grey"
+      },
+      "a_41acab82-5f7b-4eaa-91f5-c0cd9ce2a364": {
+        "from": "b_947f406f-650c-4824-b169-0191c2e84088",
+        "to": "b_9d56a953-d8bd-4db2-beaf-80fea777c9b2",
+        "color": "grey"
+      },
+      "a_4333b2c9-80e4-4566-bda5-cdaac6f4b37c": {
+        "from": "b_bef4a61f-7731-4724-87e8-d6f52e1d8890",
+        "to": "b_e9a85a89-c6e3-4869-a7e0-d4c67397d86f",
+        "color": "grey"
+      },
+      "a_467ec4b2-b9a7-4a2e-9e14-adcc55b5b2b1": {
+        "from": "b_f842c7eb-f7c8-442f-8b73-800ea7950fe4",
+        "to": "b_1a43a9b0-6294-46b9-9b1c-eff57d4ab34b",
+        "color": "grey"
+      },
+      "a_46a9f9d3-8175-489a-9db6-744b5e262a8e": {
+        "from": "b_f842c7eb-f7c8-442f-8b73-800ea7950fe4",
+        "to": "b_1bf03cb0-6a19-4608-9c53-68cd6375da11",
+        "color": "grey"
+      },
+      "a_4aa652ff-2f97-4279-b254-8c8548273719": {
+        "from": "b_202fa3e6-e938-4650-915a-1a7be02bfa3e",
+        "to": "b_71578cfd-fd67-4a88-816d-70950c739610",
+        "color": "grey"
+      },
+      "a_561ef13d-045c-4b43-b19e-499ce979baed": {
+        "from": "b_31a22400-3559-43c9-9a0b-7df01ea9a407",
+        "to": "b_6c2922e9-779c-45a7-ac64-85e701727557",
+        "color": "grey"
+      },
+      "a_5873a948-0101-4293-8945-15eb8c263a99": {
+        "from": "b_1b0b7c8a-165c-4a70-91b2-f314c1b637e7",
+        "to": "b_1dea3373-2b52-4923-a6b9-8130419495e5",
+        "color": "grey"
+      },
+      "a_5886105f-7d02-41b7-97ae-455a8ce4326f": {
+        "from": "b_bef4a61f-7731-4724-87e8-d6f52e1d8890",
+        "to": "b_e7675315-bf8e-4830-ae82-1c17631b03cd",
+        "color": "grey"
+      },
+      "a_5fed531d-ecbc-4928-8d9f-6c7a23f71f44": {
+        "from": "b_32823736-dd4f-4885-b041-a2827f7b7ad2",
+        "to": "b_6daa186b-e8e3-46b5-8b86-0824d502a0fc",
+        "color": "grey"
+      },
+      "a_6044e650-746b-4721-a82f-5872834eefb2": {
+        "from": "b_4e8ddaee-82ce-4e2f-b810-42980ece956b",
+        "to": "b_59b3c668-15f1-408c-a38b-051d42f3eed6",
+        "color": "grey"
+      },
+      "a_65f9f312-5e39-4ba7-849a-e52b284608d3": {
+        "from": "b_2a467fdb-8b63-4f1a-959e-5522d437a374",
+        "to": "b_4edd7943-ecda-41b3-982a-fda6cec05ec9",
+        "color": "grey"
+      },
+      "a_66101dbd-7bdb-4fca-924c-8ac76083c0b8": {
+        "from": "b_3f025ea7-ca71-45bb-8e68-0148dec04d68",
+        "to": "b_31a22400-3559-43c9-9a0b-7df01ea9a407",
+        "color": "grey"
+      },
+      "a_6d629cf3-855b-4928-8fcc-7c4ad2b54554": {
+        "from": "b_eeb11622-aa7f-416c-9b34-a9c24a51d9d0",
+        "to": "b_f5c96999-f1e2-459e-b81f-fff31789eae0",
+        "color": "grey"
+      },
+      "a_6eb98341-7d93-490e-8a2f-7cbc903e22a8": {
+        "from": "b_a2fac2d1-13a8-4d8b-9048-8fe81761c7dd",
+        "to": "b_a63d7655-cee0-4948-bb58-e23c23976662",
+        "color": "grey"
+      },
+      "a_71d5cd34-5f9d-4832-927b-727050103337": {
+        "from": "b_762953c3-851e-4fdc-bfd4-f40ed48f1a62",
+        "to": "b_82eeef58-c25b-41aa-b5d3-a1c8e6054d62",
+        "color": "grey"
+      },
+      "a_74fffcbb-95c6-4c38-86c0-59c73c853663": {
+        "from": "b_507245b3-4085-468c-be0a-a0c3d4fa5617",
+        "to": "b_ecac9d25-348e-42d2-8af9-d3b89c545468",
+        "color": "grey"
+      },
+      "a_757e392c-1852-44f8-a769-2498da1a436a": {
+        "from": "b_34de768e-4846-488a-88eb-9b540736d60c",
+        "to": "b_40f65416-5245-4e07-865a-65134794ed5a",
+        "color": "grey"
+      },
+      "a_76c84e3f-8b7c-49fe-acdb-eb83a985c5dd": {
+        "from": "b_32823736-dd4f-4885-b041-a2827f7b7ad2",
+        "to": "b_8971859c-dca5-41fb-8ef2-6cd76a2137e4",
+        "color": "grey"
+      },
+      "a_7a436968-738f-454a-92c8-8d934945ca07": {
+        "from": "b_4cbef8b2-42a5-4dca-9382-b476dbee5902",
+        "to": "b_652488f7-5637-455a-8d29-d52a98173d72",
+        "color": "grey"
+      },
+      "a_7b3e0063-f376-4c6b-998c-5a293afa80ea": {
+        "from": "b_acad5f88-e44a-4446-8ca0-9ff09adb790c",
+        "to": "b_bb78de11-f4df-4c63-9f92-8d875484056a",
+        "color": "grey"
+      },
+      "a_7df0d14d-6d21-4863-a53a-02e265ec0ae2": {
+        "from": "b_1a43a9b0-6294-46b9-9b1c-eff57d4ab34b",
+        "to": "b_1a8e2964-7e6c-4e25-b9ad-c5e7e4f1b906",
+        "color": "grey"
+      },
+      "a_7e2512d1-5fac-472b-ae89-fc4bbb064426": {
+        "from": "b_1b0b7c8a-165c-4a70-91b2-f314c1b637e7",
+        "to": "b_605e09ef-5432-4c4d-af0f-ae95acfdeff5",
+        "color": "grey"
+      },
+      "a_80b42353-a1c5-4f34-a36e-2f17084561e3": {
+        "from": "b_2a467fdb-8b63-4f1a-959e-5522d437a374",
+        "to": "b_4e8ddaee-82ce-4e2f-b810-42980ece956b",
+        "color": "grey"
+      },
+      "a_83625b26-dd87-4f21-8ece-74b019ee7c88": {
+        "from": "b_17a39be1-8053-42dc-af31-dc15d795bdec",
+        "to": "b_2a467fdb-8b63-4f1a-959e-5522d437a374",
+        "color": "grey"
+      },
+      "a_851d85c8-ca1a-4d9d-9c1e-fe5e41ab6195": {
+        "from": "b_1dea3373-2b52-4923-a6b9-8130419495e5",
+        "to": "b_1e120878-f693-497a-9e49-f4f77047aa37",
+        "color": "grey"
+      },
+      "a_85aaf093-577b-4215-b1da-c30bbc34a7b7": {
+        "from": "b_af6193dc-feaa-4895-9405-017be8b22dd3",
+        "to": "b_aa631e86-e0f9-400b-9053-e8f53b0898ae",
+        "color": "grey"
+      },
+      "a_8dec1e19-2cd8-4320-9bcd-af312d8a08c7": {
+        "from": "b_1bf03cb0-6a19-4608-9c53-68cd6375da11",
+        "to": "b_34de768e-4846-488a-88eb-9b540736d60c",
+        "color": "grey"
+      },
+      "a_8e32e64e-4c50-488c-b9ae-4c4739d81216": {
+        "from": "b_8ded53f6-d9e6-4adf-826d-95af652ec931",
+        "to": "b_947f406f-650c-4824-b169-0191c2e84088",
+        "color": "grey"
+      },
+      "a_8eedeb05-0f5f-47fc-bea7-28e2c158b486": {
+        "from": "b_947f406f-650c-4824-b169-0191c2e84088",
+        "to": "b_eeb11622-aa7f-416c-9b34-a9c24a51d9d0",
+        "color": "grey"
+      },
+      "a_8ef39350-cbfa-4053-bb2a-34b64d409b51": {
+        "from": "b_1dea3373-2b52-4923-a6b9-8130419495e5",
+        "to": "b_202fa3e6-e938-4650-915a-1a7be02bfa3e",
+        "color": "grey"
+      },
+      "a_953e0282-07c4-4c74-9644-ce9594e1eb0b": {
+        "from": "b_1a8e2964-7e6c-4e25-b9ad-c5e7e4f1b906",
+        "to": "b_1b0b7c8a-165c-4a70-91b2-f314c1b637e7",
+        "color": "grey"
+      },
+      "a_984fb4d4-a635-4eb8-bdd8-daf1ee26b093": {
+        "from": "b_1e120878-f693-497a-9e49-f4f77047aa37",
+        "to": "b_6488dc33-145e-4d25-9882-21a699322e69",
+        "color": "grey"
+      },
+      "a_997ea493-02a5-441f-9a7e-65e52d3f40cd": {
+        "from": "b_31a22400-3559-43c9-9a0b-7df01ea9a407",
+        "to": "b_86cfcc5c-1a89-4fa0-9823-d82b1537e116",
+        "color": "grey"
+      },
+      "a_9d1d4a1e-2c8f-4eea-8585-2d41bbaf81cd": {
+        "from": "b_7306b57c-2f7d-4e7c-9523-2a1d1c525055",
+        "to": "b_8ded53f6-d9e6-4adf-826d-95af652ec931",
+        "color": "grey"
+      },
+      "a_9f1197dd-7e73-4d45-90c0-7948d9284cbb": {
+        "from": "b_74b27872-08f5-46d9-a1ad-3f4503dd8163",
+        "to": "b_78bbad38-612e-4b9a-a4f0-5777c38549bd",
+        "color": "grey"
+      },
+      "a_9f3c5d21-403c-437a-b88f-8dc7806f78c5": {
+        "from": "b_1bf03cb0-6a19-4608-9c53-68cd6375da11",
+        "to": "b_31a22400-3559-43c9-9a0b-7df01ea9a407",
+        "color": "grey"
+      },
+      "a_a6b9fdc5-6536-4673-bd73-cc59cfcdcc4f": {
+        "from": "b_d7d39027-a01d-4992-82f6-b6b61b97c93e",
+        "to": "b_d8d250aa-da42-4529-b627-d50e39ff6c5e",
+        "color": "grey"
+      },
+      "a_a90b49bc-2e32-496f-a805-b1a8aeb9fd5c": {
+        "from": "b_2a467fdb-8b63-4f1a-959e-5522d437a374",
+        "to": "b_98a9b75a-1f58-4e84-af61-ce10794c47aa",
+        "color": "grey"
+      },
+      "a_ac1c3340-e78d-4b49-8024-5b0a194c08fe": {
+        "from": "b_1bf03cb0-6a19-4608-9c53-68cd6375da11",
+        "to": "b_32823736-dd4f-4885-b041-a2827f7b7ad2",
+        "color": "grey"
+      },
+      "a_ae772417-cba0-4d6c-937c-e3b7c116c878": {
+        "from": "b_ac093210-3767-4cc4-8c50-ab7c83a1b4c1",
+        "to": "b_acad5f88-e44a-4446-8ca0-9ff09adb790c",
+        "color": "grey"
+      },
+      "a_aed5a186-9319-4717-b380-bb11e62edad8": {
+        "from": "b_8086edc3-88e0-42f2-9363-51382ac5fbc9",
+        "to": "b_8147b354-9839-48f6-8fa9-5231f9aa0af6",
+        "color": "grey"
+      },
+      "a_b2311c50-3bbb-4bcf-9940-757d6c98c0ec": {
+        "from": "b_9d56a953-d8bd-4db2-beaf-80fea777c9b2",
+        "to": "b_f9240e8d-6ec5-4b7f-83e6-a62d7264d958",
+        "color": "grey"
+      },
+      "a_b68b5ed8-5d47-4c2a-9933-d66261522ad0": {
+        "from": "b_bef4a61f-7731-4724-87e8-d6f52e1d8890",
+        "to": "b_ea8a2607-52e5-4ccf-b0b9-0574f4d7b609",
+        "color": "grey"
+      },
+      "a_b883bd2c-75e7-4be5-8f9a-b7acd70467c3": {
+        "from": "b_2a467fdb-8b63-4f1a-959e-5522d437a374",
+        "to": "b_cf3fa41a-fd77-463f-914d-9cf1241d6c89",
+        "color": "grey"
+      },
+      "a_bb4bfa7d-a702-4b45-bd44-694168ce9b8b": {
+        "from": "b_59b3c668-15f1-408c-a38b-051d42f3eed6",
+        "to": "b_cca6c1f7-980c-4200-b461-01d912065487",
+        "color": "grey"
+      },
+      "a_c105e7e8-3cdb-4829-ba59-18a964443bb7": {
+        "from": "b_17a39be1-8053-42dc-af31-dc15d795bdec",
+        "to": "b_3f025ea7-ca71-45bb-8e68-0148dec04d68",
+        "color": "grey"
+      },
+      "a_c29c3baa-ae29-45e7-95ff-667f23f6a140": {
+        "from": "b_ac093210-3767-4cc4-8c50-ab7c83a1b4c1",
+        "to": "b_a2fac2d1-13a8-4d8b-9048-8fe81761c7dd",
+        "color": "grey"
+      },
+      "a_c2ee0768-1d93-4d50-a152-5e26e0e71a24": {
+        "from": "b_9636f64a-ba29-46c8-b741-749f919e7cab",
+        "to": "b_9b08c259-c01d-4c52-a952-00a0bf7de46f",
+        "color": "grey"
+      },
+      "a_c4765c8b-c253-4d1c-a173-23da575fc470": {
+        "from": "b_17a39be1-8053-42dc-af31-dc15d795bdec",
+        "to": "b_1bf03cb0-6a19-4608-9c53-68cd6375da11",
+        "color": "grey"
+      },
+      "a_c48689ba-ac0f-42f6-8db4-409657552e79": {
+        "from": "b_22cac9ff-927b-45e3-8006-d596aa86545d",
+        "to": "b_2662a4cf-4879-4edf-b522-d64d91179b2b",
+        "color": "grey"
+      },
+      "a_c6219a83-16ad-4c44-a9ff-52c92b899596": {
+        "from": "b_acad5f88-e44a-4446-8ca0-9ff09adb790c",
+        "to": "b_af6193dc-feaa-4895-9405-017be8b22dd3",
+        "color": "grey"
+      },
+      "a_d2e618dc-2402-4578-bd49-1e00c0ee8bb4": {
+        "from": "b_1dea3373-2b52-4923-a6b9-8130419495e5",
+        "to": "b_22cac9ff-927b-45e3-8006-d596aa86545d",
+        "color": "grey"
+      },
+      "a_d34ea31f-6d83-4fb4-8aa5-4f642597cb9a": {
+        "from": "b_bb78de11-f4df-4c63-9f92-8d875484056a",
+        "to": "b_eeb11622-aa7f-416c-9b34-a9c24a51d9d0",
+        "color": "grey"
+      },
+      "a_d545b758-a593-48e8-8bff-938565ffb237": {
+        "from": "b_947f406f-650c-4824-b169-0191c2e84088",
+        "to": "b_cf57ebf1-733f-47a1-937b-99de23547617",
+        "color": "grey"
+      },
+      "a_d66caecc-a84d-4962-802a-2340c8c1a9c1": {
+        "from": "b_ac093210-3767-4cc4-8c50-ab7c83a1b4c1",
+        "to": "b_acb3481a-bb4b-4dd7-92e0-714e5a97b98a",
+        "color": "grey"
+      },
+      "a_de95240e-0400-48f4-9005-a7995874cc3d": {
+        "from": "b_660b5527-9d9c-4b97-ac41-fafe6a6c7a69",
+        "to": "b_67ac3b5f-b3c5-4c33-ab30-37133f31fd09",
+        "color": "grey"
+      },
+      "a_dea824ed-1c97-4a78-86a4-a50f0705d2ad": {
+        "from": "b_1e120878-f693-497a-9e49-f4f77047aa37",
+        "to": "b_202fa3e6-e938-4650-915a-1a7be02bfa3e",
+        "color": "grey"
+      },
+      "a_e0a47164-3622-4825-82ef-a7b70f657c08": {
+        "from": "b_78bbad38-612e-4b9a-a4f0-5777c38549bd",
+        "to": "b_7d0fc836-32df-47a9-a79c-471dc73bee8d",
+        "color": "grey"
+      },
+      "a_e63d7472-7f64-4545-875c-74131882329b": {
+        "from": "b_bef4a61f-7731-4724-87e8-d6f52e1d8890",
+        "to": "b_c8785eb9-6282-4a07-97ec-911b9741d8f7",
+        "color": "grey"
+      },
+      "a_e7baeb72-6a5b-4287-8acb-445153cae531": {
+        "from": "b_2662a4cf-4879-4edf-b522-d64d91179b2b",
+        "to": "b_74b27872-08f5-46d9-a1ad-3f4503dd8163",
+        "color": "grey"
+      },
+      "a_e80f182e-52c2-44a2-912b-444476b0de08": {
+        "from": "b_d7d39027-a01d-4992-82f6-b6b61b97c93e",
+        "to": "b_dc6eaa50-ede5-4600-89a4-1fe00eca7337",
+        "color": "grey"
+      },
+      "a_eb2aba38-100f-496a-ba80-04ae81c4785d": {
+        "from": "b_acad5f88-e44a-4446-8ca0-9ff09adb790c",
+        "to": "b_b52751d9-b5f3-48fe-8604-20788a01764d",
+        "color": "grey"
+      },
+      "a_ecc33b5e-7ce0-4a02-b00e-68c10484f5e7": {
+        "from": "b_4cbef8b2-42a5-4dca-9382-b476dbee5902",
+        "to": "b_507245b3-4085-468c-be0a-a0c3d4fa5617",
+        "color": "grey"
+      },
+      "a_edc431f6-8d2a-4bc9-a984-c84d10a3304c": {
+        "from": "b_605e09ef-5432-4c4d-af0f-ae95acfdeff5",
+        "to": "b_85b5b291-a319-41e8-983b-8a21b7bb4fc3",
+        "color": "grey"
+      },
+      "a_ee0b1b57-000b-48e8-98dd-700f56f3a030": {
+        "from": "b_17a39be1-8053-42dc-af31-dc15d795bdec",
+        "to": "b_1a43a9b0-6294-46b9-9b1c-eff57d4ab34b",
+        "color": "grey"
+      },
+      "a_ef551e05-5b0f-4015-a38f-4e51c35f33fd": {
+        "from": "b_947f406f-650c-4824-b169-0191c2e84088",
+        "to": "b_bef4a61f-7731-4724-87e8-d6f52e1d8890",
+        "color": "grey"
+      },
+      "a_f2c7aa6f-79bd-40d2-a5bc-5f5e759eb77c": {
+        "from": "b_bef4a61f-7731-4724-87e8-d6f52e1d8890",
+        "to": "b_d7d39027-a01d-4992-82f6-b6b61b97c93e",
+        "color": "grey"
+      },
+      "a_f403f16d-7244-496b-bea5-72b9a767f98c": {
+        "from": "b_762953c3-851e-4fdc-bfd4-f40ed48f1a62",
+        "to": "b_8086edc3-88e0-42f2-9363-51382ac5fbc9",
+        "color": "grey"
+      },
+      "a_f6bbcdfc-6833-45df-8b74-f47dca5e6b10": {
+        "from": "b_202fa3e6-e938-4650-915a-1a7be02bfa3e",
+        "to": "b_7306b57c-2f7d-4e7c-9523-2a1d1c525055",
+        "color": "grey"
+      },
+      "a_f9d08b4e-8d7f-4f67-afe3-bc8e2c30e0fe": {
+        "from": "b_947f406f-650c-4824-b169-0191c2e84088",
+        "to": "b_ac093210-3767-4cc4-8c50-ab7c83a1b4c1",
+        "color": "grey"
+      },
+      "a_fbbec603-00d4-4e02-8844-9ff8be6f5fdf": {
+        "from": "b_2a467fdb-8b63-4f1a-959e-5522d437a374",
+        "to": "b_9636f64a-ba29-46c8-b741-749f919e7cab",
+        "color": "grey"
+      },
+      "a_fe96caef-b9b1-42af-9459-25dc29ff7c54": {
+        "from": "b_31a22400-3559-43c9-9a0b-7df01ea9a407",
+        "to": "b_38c1b2f9-0b6c-4199-befc-6075cc632772",
+        "color": "grey"
+      },
+      "a_fec50158-464c-4c94-ab8f-ca882bb7be87": {
+        "from": "b_2a467fdb-8b63-4f1a-959e-5522d437a374",
+        "to": "b_4cbef8b2-42a5-4dca-9382-b476dbee5902",
+        "color": "grey"
+      },
+      "link_motivation_forward": {
+        "from": "b_bef4a61f-7731-4724-87e8-d6f52e1d8890",
+        "to": "motivation_forward"
+      },
+      "link_motivation_identity": {
+        "from": "b_bef4a61f-7731-4724-87e8-d6f52e1d8890",
+        "to": "motivation_identity"
+      },
+      "link_motivation_improvement": {
+        "from": "b_bef4a61f-7731-4724-87e8-d6f52e1d8890",
+        "to": "motivation_improvement"
+      },
+      "link_motivation_past": {
+        "from": "b_bef4a61f-7731-4724-87e8-d6f52e1d8890",
+        "to": "motivation_past"
+      },
+      "link_motivation_purpose": {
+        "from": "b_bef4a61f-7731-4724-87e8-d6f52e1d8890",
+        "to": "motivation_purpose"
+      },
+      "link_motivation_smallest": {
+        "from": "b_bef4a61f-7731-4724-87e8-d6f52e1d8890",
+        "to": "motivation_smallest"
+      },
+      "link_motivation_statements": {
+        "from": "b_bef4a61f-7731-4724-87e8-d6f52e1d8890",
+        "to": "motivation_statements"
+      },
+      "link_new_environment": {
+        "from": "b_947f406f-650c-4824-b169-0191c2e84088",
+        "to": "new_environment"
+      },
+      "link_new_focus": {
+        "from": "b_ac093210-3767-4cc4-8c50-ab7c83a1b4c1",
+        "to": "new_focus"
+      },
+      "link_new_health": {
+        "from": "b_2a467fdb-8b63-4f1a-959e-5522d437a374",
+        "to": "new_health"
+      },
+      "link_new_motivation": {
+        "from": "b_bef4a61f-7731-4724-87e8-d6f52e1d8890",
+        "to": "new_motivation"
+      },
+      "link_new_priorities": {
+        "from": "b_9d56a953-d8bd-4db2-beaf-80fea777c9b2",
+        "to": "new_priorities"
+      },
+      "link_new_relationships": {
+        "from": "b_31a22400-3559-43c9-9a0b-7df01ea9a407",
+        "to": "new_relationships"
+      },
+      "link_new_rest": {
+        "from": "b_eeb11622-aa7f-416c-9b34-a9c24a51d9d0",
+        "to": "new_rest"
+      },
+      "link_priority_deadline": {
+        "from": "b_9d56a953-d8bd-4db2-beaf-80fea777c9b2",
+        "to": "priority_deadline"
+      },
+      "link_priority_goal": {
+        "from": "b_9d56a953-d8bd-4db2-beaf-80fea777c9b2",
+        "to": "priority_goal"
+      },
+      "link_priority_good_enough": {
+        "from": "b_9d56a953-d8bd-4db2-beaf-80fea777c9b2",
+        "to": "priority_good_enough"
+      },
+      "link_priority_ordered": {
+        "from": "b_9d56a953-d8bd-4db2-beaf-80fea777c9b2",
+        "to": "priority_ordered"
+      },
+      "link_priority_predecisions": {
+        "from": "b_9d56a953-d8bd-4db2-beaf-80fea777c9b2",
+        "to": "priority_predecisions"
+      },
+      "link_priority_prioritize": {
+        "from": "b_9d56a953-d8bd-4db2-beaf-80fea777c9b2",
+        "to": "priority_prioritize"
+      },
+      "link_priority_problem": {
+        "from": "b_9d56a953-d8bd-4db2-beaf-80fea777c9b2",
+        "to": "priority_problem"
+      },
+      "link_priority_subtasks": {
+        "from": "b_9d56a953-d8bd-4db2-beaf-80fea777c9b2",
+        "to": "priority_subtasks"
+      },
+      "link_relationship_affirmation": {
+        "from": "b_31a22400-3559-43c9-9a0b-7df01ea9a407",
+        "to": "relationship_affirmation"
+      },
+      "link_relationship_photos": {
+        "from": "b_31a22400-3559-43c9-9a0b-7df01ea9a407",
+        "to": "relationship_photos"
+      }
+    },
+    "trees": {
+      "t_cc6aa7d8-8ffe-4690-ab11-d232d558268e": {
+        "members": [
+          "b_17a39be1-8053-42dc-af31-dc15d795bdec",
+          "b_1a43a9b0-6294-46b9-9b1c-eff57d4ab34b",
+          "b_1a8e2964-7e6c-4e25-b9ad-c5e7e4f1b906",
+          "b_1b0b7c8a-165c-4a70-91b2-f314c1b637e7",
+          "b_1bf03cb0-6a19-4608-9c53-68cd6375da11",
+          "b_1dea3373-2b52-4923-a6b9-8130419495e5",
+          "b_1e120878-f693-497a-9e49-f4f77047aa37",
+          "b_202fa3e6-e938-4650-915a-1a7be02bfa3e",
+          "b_22cac9ff-927b-45e3-8006-d596aa86545d",
+          "b_2662a4cf-4879-4edf-b522-d64d91179b2b",
+          "b_2a467fdb-8b63-4f1a-959e-5522d437a374",
+          "b_31a22400-3559-43c9-9a0b-7df01ea9a407",
+          "b_32823736-dd4f-4885-b041-a2827f7b7ad2",
+          "b_34de768e-4846-488a-88eb-9b540736d60c",
+          "b_38c1b2f9-0b6c-4199-befc-6075cc632772",
+          "b_3f025ea7-ca71-45bb-8e68-0148dec04d68",
+          "b_40f65416-5245-4e07-865a-65134794ed5a",
+          "b_44d1237b-4cee-4dca-bbfd-0f62568ed709",
+          "b_4cbef8b2-42a5-4dca-9382-b476dbee5902",
+          "b_4e8ddaee-82ce-4e2f-b810-42980ece956b",
+          "b_4edd7943-ecda-41b3-982a-fda6cec05ec9",
+          "b_507245b3-4085-468c-be0a-a0c3d4fa5617",
+          "b_59b3c668-15f1-408c-a38b-051d42f3eed6",
+          "b_5ab53652-1e2a-4135-a506-8ab00d76da63",
+          "b_605e09ef-5432-4c4d-af0f-ae95acfdeff5",
+          "b_6488dc33-145e-4d25-9882-21a699322e69",
+          "b_652488f7-5637-455a-8d29-d52a98173d72",
+          "b_660b5527-9d9c-4b97-ac41-fafe6a6c7a69",
+          "b_67ac3b5f-b3c5-4c33-ab30-37133f31fd09",
+          "b_6c2922e9-779c-45a7-ac64-85e701727557",
+          "b_6daa186b-e8e3-46b5-8b86-0824d502a0fc",
+          "b_71578cfd-fd67-4a88-816d-70950c739610",
+          "b_7306b57c-2f7d-4e7c-9523-2a1d1c525055",
+          "b_74b27872-08f5-46d9-a1ad-3f4503dd8163",
+          "b_762953c3-851e-4fdc-bfd4-f40ed48f1a62",
+          "b_78bbad38-612e-4b9a-a4f0-5777c38549bd",
+          "b_7917cf3e-7253-46c9-99b0-444babf9680e",
+          "b_7d0fc836-32df-47a9-a79c-471dc73bee8d",
+          "b_8086edc3-88e0-42f2-9363-51382ac5fbc9",
+          "b_8147b354-9839-48f6-8fa9-5231f9aa0af6",
+          "b_82eeef58-c25b-41aa-b5d3-a1c8e6054d62",
+          "b_85b5b291-a319-41e8-983b-8a21b7bb4fc3",
+          "b_86cfcc5c-1a89-4fa0-9823-d82b1537e116",
+          "b_8860622b-59ce-492d-a3f6-faae8cc3e8bf",
+          "b_8971859c-dca5-41fb-8ef2-6cd76a2137e4",
+          "b_8ded53f6-d9e6-4adf-826d-95af652ec931",
+          "b_947f406f-650c-4824-b169-0191c2e84088",
+          "b_9636f64a-ba29-46c8-b741-749f919e7cab",
+          "b_98a9b75a-1f58-4e84-af61-ce10794c47aa",
+          "b_9b08c259-c01d-4c52-a952-00a0bf7de46f",
+          "b_9d56a953-d8bd-4db2-beaf-80fea777c9b2",
+          "b_a2fac2d1-13a8-4d8b-9048-8fe81761c7dd",
+          "b_a4c89ad5-f2a8-4226-9e5c-2f4826a64fe8",
+          "b_a63d7655-cee0-4948-bb58-e23c23976662",
+          "b_aa631e86-e0f9-400b-9053-e8f53b0898ae",
+          "b_ac093210-3767-4cc4-8c50-ab7c83a1b4c1",
+          "b_acad5f88-e44a-4446-8ca0-9ff09adb790c",
+          "b_acb3481a-bb4b-4dd7-92e0-714e5a97b98a",
+          "b_af6193dc-feaa-4895-9405-017be8b22dd3",
+          "b_b52751d9-b5f3-48fe-8604-20788a01764d",
+          "b_bb78de11-f4df-4c63-9f92-8d875484056a",
+          "b_bef4a61f-7731-4724-87e8-d6f52e1d8890",
+          "b_c8785eb9-6282-4a07-97ec-911b9741d8f7",
+          "b_cca6c1f7-980c-4200-b461-01d912065487",
+          "b_cf3fa41a-fd77-463f-914d-9cf1241d6c89",
+          "b_cf57ebf1-733f-47a1-937b-99de23547617",
+          "b_d7d39027-a01d-4992-82f6-b6b61b97c93e",
+          "b_d8d250aa-da42-4529-b627-d50e39ff6c5e",
+          "b_dc6eaa50-ede5-4600-89a4-1fe00eca7337",
+          "b_e7675315-bf8e-4830-ae82-1c17631b03cd",
+          "b_e9a85a89-c6e3-4869-a7e0-d4c67397d86f",
+          "b_ea8a2607-52e5-4ccf-b0b9-0574f4d7b609",
+          "b_ecac9d25-348e-42d2-8af9-d3b89c545468",
+          "b_ecc97cda-3d5a-46a3-a3a2-b24fff50f0e7",
+          "b_eeb11622-aa7f-416c-9b34-a9c24a51d9d0",
+          "b_f5c96999-f1e2-459e-b81f-fff31789eae0",
+          "b_f842c7eb-f7c8-442f-8b73-800ea7950fe4",
+          "b_f9240e8d-6ec5-4b7f-83e6-a62d7264d958",
+          "b_fc85a040-6a7c-416b-a941-3e66eeb2e3d8",
+          "b_fd101459-ef12-4eeb-b9d3-72a4b6211c1a",
+          "new_motivation",
+          "new_priorities",
+          "new_focus",
+          "new_rest",
+          "new_health",
+          "new_relationships",
+          "new_environment",
+          "motivation_past",
+          "motivation_forward",
+          "motivation_statements",
+          "motivation_identity",
+          "motivation_purpose",
+          "motivation_smallest",
+          "motivation_improvement",
+          "priority_ordered",
+          "priority_prioritize",
+          "priority_goal",
+          "priority_predecisions",
+          "priority_subtasks",
+          "priority_deadline",
+          "priority_good_enough",
+          "priority_problem",
+          "relationship_photos",
+          "relationship_affirmation"
+        ],
+        "x": 10079.30033179095,
+        "y": 5511.895250078539
+      }
+    }
+  }
+}
+

@@ -12,15 +12,15 @@
   box-sizing: border-box;
   padding: 6px;
   border-radius: 10px;
-  background: #ededee;
-  color: #333338;
-  border: 1px solid rgb(0 0 0 / 9%);
+  background: #262628;
+  color: #f1f1f3;
+  border: 1px solid #46464b;
   box-shadow: 0 8px 26px rgb(0 0 0 / 16%);
 }
 .wb-model-panel h2 {
   margin: 4px 7px 6px;
   font: 550 12px/1.4 system-ui, sans-serif;
-  color: #55555a;
+  color: #bdbdc3;
 }
 .wb-model-list {
   max-height: min(420px, calc(100vh - 95px));
@@ -35,13 +35,6 @@
   cursor: pointer;
   overflow-wrap: anywhere;
 }
-.wb-model-list [role="option"]:hover { background: rgb(0 0 0 / 5%); }
-.wb-model-list [aria-selected="true"], .wb-model-list [aria-selected="true"]:hover { background: #d2d2d5; }
+.wb-model-list [role="option"]:hover { background: rgb(255 255 255 / 6%); }
+.wb-model-list [aria-selected="true"], .wb-model-list [aria-selected="true"]:hover { background: #48484e; }
 .wb-model-panel p { margin: 8px; font: 13px/1.4 system-ui, sans-serif; }
-
-@media (prefers-color-scheme: dark) {
-  .wb-model-panel { background: #262628; color: #f1f1f3; border-color: #46464b; }
-  .wb-model-panel h2 { color: #bdbdc3; }
-  .wb-model-list [role="option"]:hover { background: rgb(255 255 255 / 6%); }
-  .wb-model-list [aria-selected="true"], .wb-model-list [aria-selected="true"]:hover { background: #48484e; }
-}

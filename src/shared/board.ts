@@ -5,15 +5,18 @@ import validateSchema from '../../schema/whiteboard-v1.validator';
 import type { BoardColor, BoardStyle } from './board-style';
 
 export interface Box extends BoardStyle {
+  aiProtected?: boolean;
   x: number;
   y: number;
   text: string;
   formats?: FormatRun[];
   width?: number;
   z?: number;
+  subboard?: Board;
 }
 
 export interface Arrow {
+  aiProtected?: boolean;
   from: string;
   to: string;
   color?: BoardColor;
@@ -21,6 +24,9 @@ export interface Arrow {
 
 export interface Tree {
   members: string[];
+  layout?: 'tree' | 'graph';
+  /** Legacy persisted data, ignored by layout and movement. */
+  offsets?: Record<string, { x: number; y: number }>;
   /** Horizontal center shared by the rows. */
   x: number;
   /** Top of the first row. */
@@ -32,73 +38,40 @@ export interface Board {
   boxes: Record<string, Box>;
   arrows: Record<string, Arrow>;
   trees?: Record<string, Tree>;
+  detached?: Record<string, Box>;
 }
 
 export const BOARD_COORDINATE_LIMIT = 1_000_000;
+export const SUBBOARD_MAX_DEPTH = 8;
 
 export function emptyBoard(): Board {
   return { schemaVersion: 1, boxes: Object.create(null), arrows: Object.create(null) };
+}
+
+export function isEmptyBoard(board: Board): boolean {
+  return !Object.keys(board.boxes).length && !Object.keys(board.detached ?? {}).length;
 }
 
 export function hasOwn(object: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(object, key);
 }
 
-export function treeMembership(board: Board): Map<string, string> {
-  const membership = new Map<string, string>();
-  for (const [treeId, { members }] of Object.entries(board.trees ?? {})) {
-    for (const id of members) membership.set(id, treeId);
-  }
-  return membership;
-}
-
-export function internalTreeEdges(board: Board, membership: ReadonlyMap<string, string>): Map<string, Arrow[]> {
-  const edges = new Map<string, Arrow[]>();
-  if (membership.size === 0) return edges;
-  for (const arrow of Object.values(board.arrows)) {
-    const treeId = membership.get(arrow.from);
-    if (treeId === undefined || treeId !== membership.get(arrow.to)) continue;
-    const group = edges.get(treeId);
-    if (group) group.push(arrow);
-    else edges.set(treeId, [arrow]);
-  }
-  return edges;
-}
-
-export function treeChildren(members: readonly string[], edges: readonly Arrow[]): Map<string, Set<string>> {
-  const children = new Map(members.map((id) => [id, new Set<string>()]));
-  for (const { from, to } of edges) {
-    if (children.has(to)) children.get(from)?.add(to);
-  }
-  return children;
-}
-
-/** Returns longest-path depths for nodes reachable in topological order. */
-export function treeDepths(children: ReadonlyMap<string, ReadonlySet<string>>): Map<string, number> {
-  const parentCounts = new Map<string, number>();
-  for (const id of children.keys()) parentCounts.set(id, 0);
-  for (const targets of children.values()) {
-    for (const id of targets) parentCounts.set(id, parentCounts.get(id)! + 1);
-  }
-
-  const ready: string[] = [];
-  const depths = new Map<string, number>();
-  const deepestParent = new Map<string, number>();
-  for (const [id, count] of parentCounts) {
-    if (count === 0) ready.push(id);
-  }
-  for (let index = 0; index < ready.length; index++) {
-    const id = ready[index];
-    const depth = deepestParent.get(id) ?? 0;
-    depths.set(id, depth);
-    for (const child of children.get(id)!) {
-      deepestParent.set(child, Math.max(deepestParent.get(child) ?? 0, depth + 1));
-      const remaining = parentCounts.get(child)! - 1;
-      parentCounts.set(child, remaining);
-      if (remaining === 0) ready.push(child);
+export function pruneLegacyTreeMembers(board: Board): Board {
+  if (!board.trees) return board;
+  let trees = board.trees;
+  for (const [id, tree] of Object.entries(board.trees)) {
+    const members = tree.members.filter(member => hasOwn(board.boxes, member));
+    if (members.length === tree.members.length) continue;
+    if (trees === board.trees) trees = Object.assign(Object.create(null), trees);
+    if (!members.length) delete trees[id];
+    else {
+      const offsets = tree.offsets && Object.fromEntries(
+        Object.entries(tree.offsets).filter(([member]) => hasOwn(board.boxes, member)),
+      );
+      trees[id] = { ...tree, members, ...(offsets && { offsets }) };
     }
   }
-  return depths;
+  return trees === board.trees ? board : { ...board, trees };
 }
 
 function fieldPath(path: string, field: string): string {
@@ -210,24 +183,59 @@ function schemaError(error: ErrorObject): Error {
   return new Error(`${field}: ${correction}`);
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// The schema validator recurses once per level, so over-deep input must be rejected before it runs.
+function checkSubboardDepth(root: unknown): void {
+  const pending: Array<{ board: unknown; depth: number; path: string }> = [{ board: root, depth: 0, path: '' }];
+  while (pending.length > 0) {
+    const { board, depth, path } = pending.pop()!;
+    if (!isRecord(board)) continue;
+    for (const field of ['boxes', 'detached']) {
+      const owners = board[field];
+      if (!isRecord(owners)) continue;
+      for (const [id, box] of Object.entries(owners)) {
+        if (!isRecord(box) || !isRecord(box.subboard)) continue;
+        const subpath = `${fieldPath(path ? `${path}.${field}` : field, id)}.subboard`;
+        if (depth + 1 > SUBBOARD_MAX_DEPTH) {
+          throw new Error(`${subpath}: subwindows can nest at most ${SUBBOARD_MAX_DEPTH} levels; remove this subboard`);
+        }
+        pending.push({ board: box.subboard, depth: depth + 1, path: subpath });
+      }
+    }
+  }
+}
+
 export function validateBoard(value: unknown): asserts value is Board {
+  checkSubboardDepth(value);
   if (!validateSchema(value)) {
     throw schemaError(validateSchema.errors![0]);
   }
+  validateGraph(value, '');
+}
 
-  for (const [id, box] of Object.entries(value.boxes)) {
+function validateGraph(value: Board, prefix: string): void {
+  const at = (field: string) => (prefix ? `${prefix}.${field}` : field);
+  for (const id of Object.keys(value.detached ?? {})) {
+    if (hasOwn(value.boxes, id)) throw new Error(`${fieldPath(at('detached'), id)}: ID is also used by a box`);
+  }
+  const entries = (['boxes', 'detached'] as const).flatMap(field =>
+    Object.entries(value[field] ?? {}).map(([id, box]) => ({ path: fieldPath(at(field), id), box })));
+  for (const { path, box } of entries) {
     let end = 0;
     for (const run of box.formats ?? []) {
       if (run.start < end || run.start >= run.end || run.end > box.text.length ||
           splitsSurrogate(box.text, run.start) || splitsSurrogate(box.text, run.end)) {
-        throw new Error(`${fieldPath('boxes', id)}.formats: use ordered, disjoint UTF-16 ranges within the text, on character boundaries`);
+        throw new Error(`${path}.formats: use ordered, disjoint UTF-16 ranges within the text, on character boundaries`);
       }
       end = run.end;
     }
   }
   const pairs = new Map<string, string>();
   for (const [id, arrow] of Object.entries(value.arrows)) {
-    const path = fieldPath('arrows', id);
+    const path = fieldPath(at('arrows'), id);
     if (hasOwn(value.boxes, id)) {
       throw new Error(`${path}: ID is also used by a box; choose a distinct arrow ID`);
     }
@@ -249,8 +257,8 @@ export function validateBoard(value: unknown): asserts value is Board {
 
   const membership = new Map<string, string>();
   const trees = Object.entries(value.trees ?? {});
-  for (const [treeId, { members }] of trees) {
-    const path = fieldPath('trees', treeId);
+  for (const [treeId, { members, offsets }] of trees) {
+    const path = fieldPath(at('trees'), treeId);
     if (hasOwn(value.boxes, treeId) || hasOwn(value.arrows, treeId)) {
       throw new Error(`${path}: ID is also used by a box or arrow; choose a distinct tree ID`);
     }
@@ -264,13 +272,14 @@ export function validateBoard(value: unknown): asserts value is Board {
       }
       membership.set(id, treeId);
     });
-  }
-  for (const [treeId, edges] of internalTreeEdges(value, membership)) {
-    const members = value.trees![treeId].members;
-    if (treeDepths(treeChildren(members, edges)).size !== members.length) {
-      throw new Error(`${fieldPath('trees', treeId)}: arrows within a tree cannot form a cycle`);
+    const memberIds = new Set(members);
+    for (const id of Object.keys(offsets ?? {})) {
+      if (!memberIds.has(id)) {
+        throw new Error(`${fieldPath(`${path}.offsets`, id)}: offset must belong to a tree member`);
+      }
     }
   }
+  for (const { path, box } of entries) if (box.subboard) validateGraph(box.subboard, `${path}.subboard`);
 }
 
 export function parseBoard(text: string): Board {
@@ -290,46 +299,137 @@ export function parseBoard(text: string): Board {
   } catch (error) {
     throw new Error(`Invalid JSON: ${(error as Error).message}`);
   }
+  if (isRecord(value) && isRecord(value.subboards)) value = inflateStoredBoard(value);
   validateBoard(value);
+  return nullPrototypeBoard(value);
+}
+
+type StoredBoxes = Record<string, Omit<Box, 'subboard'> & { subboardRef?: string }>;
+type StoredBoard = Omit<Board, 'boxes' | 'detached'> & { boxes: StoredBoxes; detached?: StoredBoxes };
+
+function inflateStoredBoard(file: Record<string, unknown>): Board {
+  const { subboards, ...root } = file;
+  if (!isRecord(subboards)) throw new Error('subboards: expected a reference table');
+  const registry = subboards as Record<string, unknown>;
+  const seen = new Set<string>();
+  function inflateBoxes(value: Record<string, unknown>, path: string) {
+    const boxes: Record<string, unknown> = Object.assign(Object.create(null), value);
+    for (const [id, input] of Object.entries(boxes)) {
+      if (!isRecord(input) || input.subboardRef === undefined) continue;
+      const ref = input.subboardRef;
+      if (typeof ref !== 'string' || !Object.hasOwn(registry, ref)) {
+        throw new Error(`${path}.${id}.subboardRef: reference is missing from the subboards table`);
+      }
+      if (seen.has(ref)) throw new Error(`subboards.${ref}: a subboard can have only one parent`);
+      seen.add(ref);
+      const { subboardRef: _ref, ...box } = input;
+      boxes[id] = { ...box, subboard: inflate(registry[ref], `subboards.${ref}`) };
+    }
+    return boxes;
+  }
+  function inflate(data: unknown, path: string): Board {
+    if (!isRecord(data) || !isRecord(data.boxes)) throw new Error(`${path || '$'}: expected whiteboard data`);
+    const at = path ? `${path}.` : '';
+    const { subboards: _nested, ...board } = data;
+    board.boxes = inflateBoxes(data.boxes, `${at}boxes`);
+    if (isRecord(data.detached)) board.detached = inflateBoxes(data.detached, `${at}detached`);
+    return board as unknown as Board;
+  }
+  const board = inflate(root, '');
+  if (seen.size !== Object.keys(registry).length) throw new Error('subboards: remove records that have no parent reference');
+  return board;
+}
+
+function nullPrototypeBoard(value: Board): Board {
+  for (const field of ['boxes', 'detached'] as const) {
+    for (const box of Object.values(value[field] ?? {})) {
+      if (!box.subboard) continue;
+      if (field === 'boxes' && isEmptyBoard(box.subboard)) delete box.subboard;
+      else box.subboard = nullPrototypeBoard(box.subboard);
+    }
+  }
   const board: Board = {
     schemaVersion: 1,
     boxes: Object.assign(Object.create(null), value.boxes),
     arrows: Object.assign(Object.create(null), value.arrows),
   };
   if (value.trees !== undefined) board.trees = Object.assign(Object.create(null), value.trees);
+  if (value.detached !== undefined) board.detached = Object.assign(Object.create(null), value.detached);
   return board;
 }
 
 export function serializeBoard(board: Board): string {
   validateBoard(board);
-  const canonical = emptyBoard();
-  for (const id of Object.keys(board.boxes).sort()) {
-    const original = board.boxes[id];
+  const subboards: Record<string, StoredBoard> = Object.create(null);
+  const root = flattenBoard(board, [], subboards);
+  const file = Object.keys(subboards).length ? { ...root, subboards } : root;
+  return `${JSON.stringify(file, null, 2)}\n`;
+}
+
+function flattenBoard(board: Board, path: readonly string[], registry: Record<string, StoredBoard>): StoredBoard {
+  const canonical = canonicalBoard(board);
+  for (const boxes of [canonical.boxes, canonical.detached ?? {}]) for (const [id, box] of Object.entries(boxes)) {
+    if (!box.subboard) continue;
+    const childPath = [...path, id];
+    // The scoped path keeps IDs deterministic and collision-free within a file.
+    const ref = `subboard:${childPath.map(part => `${part.length}:${part}`).join('/')}`;
+    registry[ref] = flattenBoard(box.subboard, childPath, registry);
+    const { subboard, ...fields } = box;
+    boxes[id] = { ...fields, subboardRef: ref } as Box;
+  }
+  return canonical as StoredBoard;
+}
+
+function canonicalBoxes(source: Record<string, Box>, preserveEmptySubboards = false): Record<string, Box> {
+  const boxes: Record<string, Box> = Object.create(null);
+  for (const id of Object.keys(source).sort()) {
+    const original = source[id];
     const { x, y, text, width, z, color, font } = original;
     const box: Box = { x, y, text };
     if (hasOwn(original, 'width') && width !== undefined) box.width = width;
     if (hasOwn(original, 'z') && z !== undefined) box.z = z;
     if (hasOwn(original, 'color') && color !== undefined) box.color = color;
     if (hasOwn(original, 'font') && font !== undefined) box.font = font;
+    if (original.aiProtected !== undefined) box.aiProtected = original.aiProtected;
     if (original.formats?.length) {
       box.formats = [];
       for (const run of original.formats) appendRun(box.formats, run.start, run.end, run);
     }
-    canonical.boxes[id] = box;
+    if (original.subboard && (preserveEmptySubboards || !isEmptyBoard(original.subboard))) {
+      box.subboard = canonicalBoard(original.subboard);
+    }
+    boxes[id] = box;
   }
+  return boxes;
+}
+
+function canonicalBoard(board: Board): Board {
+  const canonical = emptyBoard();
+  canonical.boxes = canonicalBoxes(board.boxes);
   for (const id of Object.keys(board.arrows).sort()) {
     const original = board.arrows[id];
     const { from, to, color } = original;
     canonical.arrows[id] = { from, to };
     if (hasOwn(original, 'color') && color !== undefined) canonical.arrows[id].color = color;
+    if (original.aiProtected !== undefined) canonical.arrows[id].aiProtected = original.aiProtected;
   }
   if (board.trees !== undefined) {
     const trees: Record<string, Tree> = Object.create(null);
     for (const id of Object.keys(board.trees).sort()) {
-      const { members, x, y } = board.trees[id];
+      const { members, x, y, layout, offsets } = board.trees[id];
       trees[id] = { members, x, y };
+      if (layout !== undefined) trees[id].layout = layout;
+      if (offsets !== undefined) {
+        const ordered: NonNullable<Tree['offsets']> = Object.create(null);
+        for (const member of Object.keys(offsets).sort()) {
+          ordered[member] = { x: offsets[member].x, y: offsets[member].y };
+        }
+        trees[id].offsets = ordered;
+      }
     }
     canonical.trees = trees;
   }
-  return `${JSON.stringify(canonical, null, 2)}\n`;
+  const detached = Object.entries(board.detached ?? {}).filter(([, box]) => box.subboard);
+  if (detached.length) canonical.detached = canonicalBoxes(Object.fromEntries(detached), true);
+  return canonical;
 }

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { emptyBoard, serializeBoard } from '../../src/shared/board';
-import { addBox, connect, orderedBoxes, removeEntity, setTextWidths, updateBox } from '../../src/shared/commands';
+import {
+  addBox, canConnect, connect, moveNodes, orderedBoxes, redirectArrow, removeEntities, removeEntity,
+  setTextWidths, updateBox,
+} from '../../src/shared/commands';
 
 const box = { x: 20, y: 40, text: 'Repeated label' };
 
@@ -79,4 +82,20 @@ describe('graph transactions', () => {
     expect(() => connect(board, 'invalid edge', 'a', 'c')).toThrow(/use an ID/);
     expect(serializeBoard(board)).toBe(previous);
   });
+});
+
+it('keeps legacy metadata inert during ordinary move, connect and delete', () => {
+  const source = { ...chain(), trees: { legacy: {
+    members: ['a', 'b'], x: 80, y: 60, layout: 'tree' as const, offsets: { a: { x: 10, y: 20 } },
+  } } };
+  const moved = moveNodes(source, ['a'], 10, -20);
+  expect(moved.boxes.a).toMatchObject({ x: 30, y: 20 });
+  expect(moved.boxes.b).toBe(source.boxes.b);
+  expect(moved.trees).toBe(source.trees);
+  const linked = connect(moved, 'ba', 'b', 'a');
+  expect(linked.arrows.ba).toEqual({ from: 'b', to: 'a' });
+  const removed = removeEntity(linked, 'a');
+  expect(removed.boxes.b).toBe(source.boxes.b);
+  expect(removed.arrows).toEqual({ bc: { from: 'b', to: 'c' } });
+  expect(removed.trees?.legacy).toEqual({ ...source.trees.legacy, members: ['b'], offsets: {} });
 });

@@ -1,10 +1,10 @@
 import { forwardRef, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { hasOwn, treeMembership, type Board } from '../../shared/board';
+import { hasOwn, type Board } from '../../shared/board';
 import type { CodexDraft } from '../../shared/codex-chat';
 import { mergeDraft } from '../../shared/draft-merge';
 import type { Camera, Point, Rect } from '../../shared/geometry';
-import type { TreeLayoutMode } from '../../shared/tree-layout-mode';
-import { measureBoxes, positionBoxes, type BoxLayoutCache, type PositionedBox } from '../editor/layout';
+import { sameBoard } from '../../shared/subboard';
+import { measureBoxes, type BoxLayoutCache, type PositionedBox } from '../editor/layout';
 import { arrowPath, arrowStrokeWidth, getArrowRoutes } from '../editor/viewport';
 import { RichLabel } from './RichLabel';
 import { sameFormats } from '../../shared/inline-format';
@@ -16,7 +16,7 @@ interface DraftOverlayProps {
   draft: CodexDraft;
   live: Board;
   camera: Camera;
-  layoutMode: TreeLayoutMode;
+  selectedIds?: ReadonlySet<string>;
 }
 
 export interface DraftOverlayHandle {
@@ -68,7 +68,7 @@ function routeChanges(before: Board, after: Board, beforeBoxes: PositionedBox[],
 }
 
 export const DraftOverlay = forwardRef<DraftOverlayHandle, DraftOverlayProps>(function DraftOverlay(
-  { draft, live, camera, onAffected, layoutMode, visible }, ref,
+  { draft, live, camera, onAffected, visible, selectedIds }, ref,
 ) {
   const mirror = useRef<HTMLDivElement>(null);
   const drawing = useRef<SVGGElement>(null);
@@ -81,7 +81,6 @@ export const DraftOverlay = forwardRef<DraftOverlayHandle, DraftOverlayProps>(fu
   }, [draft, live]);
   const [measured, setMeasured] = useState<{
     comparison: typeof comparison;
-    layoutMode: TreeLayoutMode;
     before: PositionedBox[];
     after: PositionedBox[];
   } | null>(null);
@@ -92,26 +91,23 @@ export const DraftOverlay = forwardRef<DraftOverlayHandle, DraftOverlayProps>(fu
     const { before, after } = comparison;
     setMeasured({
       comparison,
-      layoutMode,
-      before: positionBoxes(before, measureBoxes(before, element, beforeCache.current), layoutMode),
-      after: positionBoxes(after, measureBoxes(after, element, afterCache.current), layoutMode),
+      before: measureBoxes(before, element, beforeCache.current),
+      after: measureBoxes(after, element, afterCache.current),
     });
-  }, [comparison, layoutMode]);
+  }, [comparison]);
 
   const { before, after } = comparison;
-  const layouts = measured?.comparison === comparison && measured.layoutMode === layoutMode ? measured : null;
+  const layouts = measured?.comparison === comparison ? measured : null;
   const boxes = useMemo(() => {
     if (!layouts) return [];
     const oldBoxes = new Map(layouts.before.map((item) => [item.id, item]));
     const newBoxes = new Map(layouts.after.map((item) => [item.id, item]));
-    const oldMembership = treeMembership(before);
-    const newMembership = treeMembership(after);
     return [...new Set([...oldBoxes.keys(), ...newBoxes.keys()])].flatMap((id) => {
       const oldBox = oldBoxes.get(id);
       const newBox = newBoxes.get(id);
 
       if (oldBox && newBox && sameRect(oldBox.rect, newBox.rect) && !changedLabel(oldBox, newBox)
-          && oldMembership.get(id) === newMembership.get(id)) return [];
+          && sameBoard(oldBox.box.subboard, newBox.box.subboard)) return [];
       return [{ id, removed: !newBox, oldBox: !newBox ? oldBox : undefined, newBox }];
     });
   }, [before, after, layouts]);
@@ -156,7 +152,7 @@ export const DraftOverlay = forwardRef<DraftOverlayHandle, DraftOverlayProps>(fu
       <svg className="wb-draft-geometry">
         <g ref={drawing} transform={`translate(${camera.x} ${camera.y}) scale(${camera.scale})`}>
           {arrows.map(({ id, oldPath, newPath, color, removedAt, blockedAt }) => (
-            <g key={id} data-draft-arrow-id={id}>
+            <g key={id} data-draft-arrow-id={id} data-selected={selectedIds?.has(id) || undefined}>
               {oldPath && <path className="wb-draft-connector is-removed" d={oldPath}
                 style={{ strokeWidth: Math.min(1.5, arrowStrokeWidth(camera.scale) * camera.scale) }} />}
               {newPath && <path className="wb-draft-connector" data-board-color={color}
@@ -173,7 +169,7 @@ export const DraftOverlay = forwardRef<DraftOverlayHandle, DraftOverlayProps>(fu
             </g>
           ))}
           {boxes.map(({ id, oldBox, newBox, removed }) => (
-            <g key={id} data-draft-box-outline={id}>
+            <g key={id} data-draft-box-outline={id} data-selected={selectedIds?.has(id) || undefined}>
               {oldBox && <>
                 <rect className="wb-draft-outline is-removed" x={oldBox.rect.x} y={oldBox.rect.y}
                   width={oldBox.rect.w} height={oldBox.rect.h} rx={3 / camera.scale} />

@@ -1,15 +1,18 @@
 import type { ModelChoice } from '../shared/model-choice';
-import type { TreeLayoutMode } from '../shared/tree-layout-mode';
+import { assertAiEditAllowed } from '../shared/ai-protection';
+import { boardAtPath, setBoardAtPath, stripSubboards } from '../shared/subboard';
 import { dialog, ipcMain } from 'electron';
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import type { Board } from '../shared/board';
-import { codexChatIpc, globalDraftColor, maxCodexMessageLength } from '../shared/codex-chat';
-import type { CodexConnection, CodexDraft, CodexDraftResult, CodexExchange, CodexReply, CodexSendOptions } from '../shared/codex-chat';
-import { mergeDraft } from '../shared/draft-merge';
-import { applyCodexProposal, maxCodexAnswerLength } from './codex-chat-edits';
+import { hasOwn, type Board } from '../shared/board';
+import { isPaneId } from '../shared/ipc';
+import { chatScopeKey, codexChatIpc, isChatBoardPath, globalDraftColor, maxCodexAnswerLength, maxCodexContextObjects, maxCodexMessageLength } from '../shared/codex-chat';
+import type { CodexConnection, CodexDraft, CodexDraftResult, CodexExchange, CodexReply, CodexSendOptions,
+  CodexWebProgress, CodexWebUpdate } from '../shared/codex-chat';
+import { assertDraftProtectionAfterTurn, mergeDraft } from '../shared/draft-merge';
+import { applyCodexProposal } from './codex-chat-edits';
 import {
   isExecutable, makeCodexPrompt, probeCodex, runCodexTurn,
   type CodexDraftContext, type CodexProbe,
@@ -23,12 +26,11 @@ interface EditBase {
 
 interface CodexChatOptions {
   modelChoice?(): ModelChoice;
-  layoutMode?(): TreeLayoutMode;
   userData: string;
   window: () => BrowserWindow | null;
   trusted: (event: IpcMainInvokeEvent) => boolean;
   document: (token?: string) => (EditBase & { board: Board; blocked: boolean; path?: string | null }) | null;
-  applyEdit: (base: EditBase, board: Board, signal: AbortSignal) => Promise<boolean>;
+  applyEdit: (base: EditBase, board: Board, signal: AbortSignal, path: string[]) => Promise<boolean>;
 }
 
 const draftFailure = (error: string): CodexDraftResult => ({ ok: false, error });
@@ -36,7 +38,6 @@ const staleDraft = 'This Codex draft is no longer available on this board.';
 const draftBusy = 'Wait for the current Codex action to finish.';
 
 interface PendingDraft {
-  token: string;
   draft: CodexDraft;
   history?: CodexExchange[];
 }
@@ -51,11 +52,21 @@ function validExchange(value: unknown): value is CodexExchange {
     value.answer.length <= maxCodexAnswerLength;
 }
 
-function validSendOptions(value: unknown): value is CodexSendOptions {
+function validSendOptions(value: unknown): value is Omit<CodexSendOptions, 'context'> & { context?: unknown } {
   if (!isRecord(value)) return false;
-  const { history } = value;
+  const { history, authoredText, requestId, boardPath } = value;
   return !Object.hasOwn(value, 'selection') &&
+    (requestId === undefined || (typeof requestId === 'string' &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId))) &&
+    (authoredText === undefined || (typeof authoredText === 'string' && authoredText.length <= maxCodexMessageLength)) &&
+    (boardPath === undefined || isChatBoardPath(boardPath)) &&
     (history === undefined || (Array.isArray(history) && Array.from(history).every(validExchange)));
+}
+
+function validContext(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length <= maxCodexContextObjects &&
+    Array.from(value).every(id => typeof id === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(id)) &&
+    new Set(value).size === value.length;
 }
 
 function sameDraftContext(draft: PendingDraft, history?: CodexExchange[]): boolean {
@@ -79,17 +90,19 @@ export function initCodexChat(options: CodexChatOptions) {
   let epoch = 0;
   // A conversation lives as long as its last live document view.
   interface Thread {
+    token: string;
     history: CodexExchange[];
     pending: PendingDraft | null;
     active: AbortController | null;
     applying: AbortController | null;
   }
   const threads = new Map<string, Thread>();
-  function threadFor(token: string) {
-    let thread = threads.get(token);
+  function threadFor(token: string, boardPath: string[]) {
+    const key = chatScopeKey(token, boardPath);
+    let thread = threads.get(key);
     if (!thread) {
-      thread = { history: [], pending: null, active: null, applying: null };
-      threads.set(token, thread);
+      thread = { token, history: [], pending: null, active: null, applying: null };
+      threads.set(key, thread);
     }
     return thread;
   }
@@ -100,7 +113,7 @@ export function initCodexChat(options: CodexChatOptions) {
 
   function reset(token?: string) {
     for (const [id, thread] of threads) {
-      if (token !== undefined && id !== token) continue;
+      if (token !== undefined && thread.token !== token) continue;
       thread.active?.abort();
       thread.applying?.abort();
       threads.delete(id);
@@ -113,7 +126,7 @@ export function initCodexChat(options: CodexChatOptions) {
   }
 
   function sourceFor(event: IpcMainInvokeEvent, token: unknown) {
-    if (typeof token !== 'string' || !options.trusted(event)) return null;
+    if (!isPaneId(token) || !options.trusted(event)) return null;
     const source = options.document(token);
     return source?.token === token ? source : null;
   }
@@ -193,8 +206,12 @@ export function initCodexChat(options: CodexChatOptions) {
     if (sendOptions !== undefined && !validSendOptions(sendOptions)) {
       return { kind: 'error', detail: 'Invalid Codex conversation history.' };
     }
-    const thread = threadFor(source.token);
-    const { history: branchHistory } = sendOptions ?? {};
+    const { history: branchHistory, context, authoredText, requestId, boardPath = [] } = sendOptions ?? {};
+    if (context !== undefined && !validContext(context)) {
+      return { kind: 'error', detail: `Chat context must contain up to ${maxCodexContextObjects} distinct Whiteboard object IDs.` };
+    }
+    const base = stripSubboards(boardAtPath(source.board, boardPath));
+    const thread = threadFor(source.token, boardPath);
     const priorTurns = branchHistory?.map(({ question, answer }) => ({ question, answer })) ?? thread.history;
     if (thread.active) return { kind: 'error', detail: 'Wait for the current reply or press Stop.' };
     if (thread.applying) return { kind: 'error', detail: draftBusy };
@@ -202,10 +219,11 @@ export function initCodexChat(options: CodexChatOptions) {
     if (!installation) return { kind: 'error', detail: 'Check the Codex connection and send the message again.', reconnect: true };
 
     const question = message.trim();
-    const base = source.board;
+    // Reference labels are quoted data, never evidence that the user requested edits.
+    const editAuthorization = context?.length ? (authoredText ?? '').replaceAll('\uFFFC', '\n') : question;
     let working = base;
     let draftContext: CodexDraftContext | undefined;
-    const prior = thread.pending?.token === source.token && sameDraftContext(thread.pending, branchHistory)
+    const prior = thread.pending && sameDraftContext(thread.pending, branchHistory)
       ? thread.pending.draft : undefined;
     if (prior) {
       const rebased = mergeDraft(prior.base, prior.candidate, base);
@@ -213,17 +231,31 @@ export function initCodexChat(options: CodexChatOptions) {
         working = rebased.board;
         draftContext = { kind: 'preview' };
       } else {
-        draftContext = { kind: 'conflict', prior, error: rebased.error };
+        draftContext = { kind: 'conflict', prior,
+          error: 'The previous draft could not be merged with the live board.' };
       }
     }
-    const prompt = makeCodexPrompt(working, priorTurns, question, draftContext);
+    const target = working;
+    const missing = context?.find(id => !hasOwn(target.boxes, id) && !hasOwn(target.arrows, id));
+    if (missing !== undefined) {
+      return { kind: 'error', detail: `Chat context object “${missing}” is missing from the current board snapshot. Remove or replace its reference and try again.` };
+    }
+    const prompt = makeCodexPrompt(target, priorTurns, question, draftContext, undefined, context,
+      context?.length ? editAuthorization : undefined);
     if (!prompt) {
       return { kind: 'error', detail: 'This board is too large to send to Codex. Try a smaller board.' };
     }
     const controller = new AbortController();
     thread.active = controller;
+    const frame = requestId ? event.senderFrame : null;
+    const onWebProgress = requestId && frame ? (update: CodexWebUpdate) => {
+      if (thread.active !== controller || controller.signal.aborted || frame.isDestroyed() ||
+          event.senderFrame !== frame || !sourceFor(event, token)) return;
+      const progress: CodexWebProgress = { token: source.token, requestId, ...update };
+      frame.send(codexChatIpc.webProgress, progress);
+    } : undefined;
     try {
-      const reply = await runCodexTurn(installation, prompt, controller.signal, options.modelChoice?.());
+      const reply = await runCodexTurn(installation, prompt, controller.signal, options.modelChoice?.(), onWebProgress);
       const current = sourceFor(event, token);
       if (thread.active !== controller || controller.signal.aborted || !current) return { kind: 'stopped' };
       if (reply.kind !== 'proposal') return reply;
@@ -234,7 +266,13 @@ export function initCodexChat(options: CodexChatOptions) {
           return { kind: 'error', detail: 'Apply or discard the pending draft in its original conversation before proposing another edit.' };
         }
         try {
-          const candidate = applyCodexProposal(working, question, proposal, options.layoutMode?.());
+          if (proposal.operations.some(operation => operation.boardPath?.length)) {
+            throw new Error('Chat can only make edits on its assigned whiteboard.');
+          }
+          const candidate = applyCodexProposal(target, editAuthorization, proposal);
+          const live = stripSubboards(boardAtPath(current.board, boardPath));
+          assertAiEditAllowed(source.board, setBoardAtPath(source.board, boardPath, candidate));
+          assertDraftProtectionAfterTurn(base, candidate, live);
           draft = { id: randomUUID(), color: globalDraftColor, base, candidate };
         } catch (error) {
           const detail = error instanceof Error ? error.message : 'Codex proposed an invalid board edit.';
@@ -247,7 +285,7 @@ export function initCodexChat(options: CodexChatOptions) {
         if (thread.history.length > 100) thread.history.shift();
       }
       if (draft) {
-        thread.pending = { token: source.token, draft, history: branchHistory && [...priorTurns, exchange] };
+        thread.pending = { draft, history: branchHistory && [...priorTurns, exchange] };
       }
       return { kind: 'answer', text: proposal.answer, ...(draft && { draft }) };
     } finally {
@@ -257,20 +295,21 @@ export function initCodexChat(options: CodexChatOptions) {
 
   ipcMain.handle(codexChatIpc.send, send);
 
-  ipcMain.handle(codexChatIpc.applyDraft, async (event, token: unknown, id: unknown): Promise<CodexDraftResult> => {
+  ipcMain.handle(codexChatIpc.applyDraft, async (event, token: unknown, id: unknown, boardPath: unknown = []): Promise<CodexDraftResult> => {
     const source = sourceFor(event, token);
-    if (!source) return draftFailure(staleDraft);
-    const thread = threadFor(source.token);
-    const proposal = thread.pending;
-    if (!proposal || proposal.token !== source.token || proposal.draft.id !== id) return draftFailure(staleDraft);
+    if (!source || !isChatBoardPath(boardPath)) return draftFailure(staleDraft);
+    const thread = threads.get(chatScopeKey(source.token, boardPath));
+    const proposal = thread?.pending;
+    if (!thread || !proposal || proposal.draft.id !== id) return draftFailure(staleDraft);
     if (thread.active || thread.applying) return draftFailure(draftBusy);
     if (source.blocked) {
       return draftFailure('Finish the active board action or resolve the file conflict, then apply the draft again.');
     }
     const { base, candidate } = proposal.draft;
-    const merged = mergeDraft(base, candidate, source.board);
-    if (!merged.ok) return merged;
-    if (merged.board === source.board) {
+    const live = stripSubboards(boardAtPath(source.board, boardPath));
+    const merged = mergeDraft(base, candidate, live);
+    if (!merged.ok) return draftFailure(merged.error);
+    if (merged.board === live) {
       thread.pending = null;
       return { ok: true };
     }
@@ -279,7 +318,9 @@ export function initCodexChat(options: CodexChatOptions) {
     thread.applying = controller;
     const expected = { token: source.token, revision: source.revision, generation: source.generation };
     try {
-      const applied = await options.applyEdit(expected, merged.board, controller.signal);
+      const updated = setBoardAtPath(source.board, boardPath, merged.board);
+      assertAiEditAllowed(source.board, updated);
+      const applied = await options.applyEdit(expected, boardAtPath(updated, boardPath), controller.signal, boardPath);
       if (controller.signal.aborted || thread.applying !== controller || !sourceFor(event, token)) return draftFailure(staleDraft);
       if (applied) {
         thread.pending = null;
@@ -293,19 +334,19 @@ export function initCodexChat(options: CodexChatOptions) {
     return draftFailure('Whiteboard couldn’t apply the draft. Check the current board and try applying again.');
   });
 
-  ipcMain.handle(codexChatIpc.discardDraft, (event, token: unknown, id: unknown): CodexDraftResult => {
+  ipcMain.handle(codexChatIpc.discardDraft, (event, token: unknown, id: unknown, boardPath: unknown = []): CodexDraftResult => {
     const source = sourceFor(event, token);
-    if (!source) return draftFailure(staleDraft);
-    const thread = threadFor(source.token);
-    if (!thread.pending || thread.pending.token !== source.token || thread.pending.draft.id !== id) return draftFailure(staleDraft);
+    if (!source || !isChatBoardPath(boardPath)) return draftFailure(staleDraft);
+    const thread = threads.get(chatScopeKey(source.token, boardPath));
+    if (!thread?.pending || thread.pending.draft.id !== id) return draftFailure(staleDraft);
     if (thread.active || thread.applying) return draftFailure(draftBusy);
     thread.pending = null;
     return { ok: true };
   });
 
-  ipcMain.handle(codexChatIpc.stop, (event, token: unknown) => {
+  ipcMain.handle(codexChatIpc.stop, (event, token: unknown, boardPath: unknown = []) => {
     const source = sourceFor(event, token);
-    if (source) threads.get(source.token)?.active?.abort();
+    if (source && isChatBoardPath(boardPath)) threads.get(chatScopeKey(source.token, boardPath))?.active?.abort();
   });
 
   return { reset };

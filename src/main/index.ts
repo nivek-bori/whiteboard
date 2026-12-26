@@ -1,39 +1,46 @@
 import { HistorySession } from './history-session';
 import { historyIpc, type HistoryStep } from '../shared/board-history';
 import { createModelPreferences } from './model-choice';
+import { initChatInstructions } from './chat-instructions';
 import { modelIpc } from '../shared/model-choice';
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, powerMonitor, screen } from 'electron';
 import type { IpcMainEvent, IpcMainInvokeEvent, MenuItemConstructorOptions } from 'electron';
 import { constants } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { access, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileActions, initialPaneId, ipc, isPaneId } from '../shared/ipc';
 import type { EditorCommand, EditorRequest, EditorResult, EditorUpdate, FileAction, NativeEdit, ReloadResponse, WindowState } from '../shared/ipc';
-import { readLayoutMode, saveLayoutMode } from './layout-preference';
-import { defaultTreeLayoutMode, type TreeLayoutMode } from '../shared/tree-layout-mode';
-import { readAppearance, writeAppearance } from './appearance';
-import type { Appearance } from './appearance';
 import { initWorkspaceShell, workspaceWindowOptions } from './workspace-shell';
 import { initBoardClipboard } from './board-clipboard';
 import { initBoardLibrary } from './board-library';
 import { initCodexChat } from './codex-chat';
-import { BoardFile, errorMessage, readBoardFile } from './board-file';
+import { isChatBoardPath } from '../shared/codex-chat';
+import { BoardFile, errorMessage, readBoardFile, whiteboardFilename } from './board-file';
 import { canonicalDestination, isSameFile, PaneDocuments } from './pane-documents';
+import { firstPane, leafIds, splitPane } from '../shared/pane-layout';
+import { checkedWorkspaceLayout, workspaceForBindings, type WorkspaceDocument, type WorkspaceLayout, type WorkspaceStart } from '../shared/workspace-session';
+import { boardAtPath, setBoardAtPath } from '../shared/subboard';
+import { clampWorkspaceBounds, readWorkspace, reopenWorkspace, saveWorkspace } from './workspace-session';
 
 declare const MAIN_WINDOW_WEBPACK_ENTRY: string;
 declare const MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY: string;
 
 let window: BrowserWindow | null = null;
 let rendererReady = false;
+let workspaceWasReady = false;
+let startup: Promise<void> | undefined;
+let currentLayout: WorkspaceLayout | undefined;
+let startupNotices: string[] = [];
+let savedWorkspace: ReturnType<typeof readWorkspace>;
+let editingTitle = false;
 let sequence = 0;
-let layoutMode: TreeLayoutMode = defaultTreeLayoutMode;
 let nextRequest = 0;
 let actionQueue = Promise.resolve();
 let closingWindow = false;
 let quitting = false;
 let quitRequested = false;
 let initialized = false;
-let appearance: Appearance = 'system';
 let workspaceShell: ReturnType<typeof initWorkspaceShell>;
 let library: ReturnType<typeof initBoardLibrary>;
 let chat: ReturnType<typeof initCodexChat>;
@@ -46,7 +53,7 @@ interface LivePane {
 }
 
 const pendingOpens: string[] = [];
-const editorRequests = new Map<number, { token: string; resolve: (allowed: boolean) => void }>();
+const editorRequests = new Map<number, { token: string; resolve: (result: EditorResult | null) => void }>();
 const filters = [{ name: 'Whiteboard', extensions: ['whiteboard'] }];
 
 const profile = app.commandLine.getSwitchValue('user-data-dir');
@@ -56,15 +63,14 @@ const backgroundTest = !!profile && process.env.WHITEBOARD_E2E_BACKGROUND === '1
 if (backgroundTest && process.platform === 'darwin') app.setActivationPolicy('prohibited');
 
 function state(source: BoardFile): WindowState {
-  return { ...source.snapshot(), sequence, layoutMode, historyFrame: source.history?.frame, canUndo: source.history?.canUndo ?? false };
+  return { ...source.snapshot(), sequence, historyFrame: source.history?.frame, canUndo: source.history?.canUndo ?? false };
 }
 
 function updateWindowTitle() {
   const target = window;
   if (!target || target.isDestroyed()) return;
   const view = documents.active()?.snapshot();
-  target.setTitle(view ? `${view.filename ?? 'Untitled'}${view.dirty ? ' — Edited' : ''}` : 'Whiteboard');
-  if (process.platform === 'darwin') target.setDocumentEdited(view?.dirty ?? false);
+  target.setTitle(view ? view.filename?.replace(/\.whiteboard$/i, '') || 'Untitled' : 'Whiteboard');
 }
 
 function publish(source: BoardFile, replacedPane?: string): WindowState {
@@ -87,9 +93,13 @@ function publish(source: BoardFile, replacedPane?: string): WindowState {
 
 function bindDocument(paneId: string, source: BoardFile, replace = false): WindowState {
   if (!documents.document(source.token)) {
-    const history = new HistorySession(join(app.getPath('userData'), 'history'), source.currentPath, source.snapshot().board);
+    const history = new HistorySession(join(app.getPath('userData'), 'history'),
+      source.currentPath, source.snapshot().board, source.recoveredHistory);
     source.history = history;
-    try { history.flush(); } catch { /* Snapshot exposes the error; Retry reopens the journal. */ }
+    try {
+      if (source.recoveredHistory) source.adoptRecoveredBoard(history.recoverBoard());
+      else history.flush();
+    } catch { /* Snapshot exposes the error; Retry reopens the journal. */ }
     source.startWatching();
   }
   documents.bind(paneId, source);
@@ -115,9 +125,12 @@ function trusted(event: IpcMainEvent | IpcMainInvokeEvent) {
     event.senderFrame === window.webContents.mainFrame;
 }
 
-function requestEditor(source: BoardFile, command: EditorCommand | 'finish' | 'allow-use-disk'): Promise<boolean> {
+function requestRenderer(
+  source: BoardFile,
+  command: EditorCommand | 'finish' | 'allow-use-disk' | 'capture-workspace',
+): Promise<EditorResult | null> {
   const target = window;
-  if (!target || target.isDestroyed() || !rendererReady || documents.document(source.token) !== source) return Promise.resolve(false);
+  if (!target || target.isDestroyed() || !rendererReady || documents.document(source.token) !== source) return Promise.resolve(null);
   const timeoutMs = 5000;
   const request: EditorRequest = {
     ...(typeof command === 'string' ? { action: command } : command),
@@ -126,24 +139,28 @@ function requestEditor(source: BoardFile, command: EditorCommand | 'finish' | 'a
   return new Promise((fulfill) => {
     const timer = setTimeout(() => {
       editorRequests.delete(request.id);
-      fulfill(false);
+      fulfill(null);
     }, timeoutMs);
     editorRequests.set(request.id, {
       token: source.token,
-      resolve: (allowed) => {
+      resolve: (result) => {
         clearTimeout(timer);
-        fulfill(allowed);
+        fulfill(result);
       },
     });
     target.webContents.send(ipc.editor, request);
   });
 }
 
+async function requestEditor(source: BoardFile, command: EditorCommand | 'finish' | 'allow-use-disk') {
+  return (await requestRenderer(source, command))?.allowed === true;
+}
+
 function releaseEditorRequests(token?: string) {
   for (const [id, request] of editorRequests) {
     if (token !== undefined && request.token !== token) continue;
     editorRequests.delete(id);
-    request.resolve(false);
+    request.resolve(null);
   }
 }
 
@@ -170,12 +187,12 @@ async function isOpenDestination(source: BoardFile, path: string) {
   return true;
 }
 
-async function chooseDestination(source: BoardFile, copy: boolean): Promise<boolean> {
+async function chooseDestination(source: BoardFile, copy: boolean, renameFilename?: string): Promise<boolean> {
   const target = window;
   if (!target || target.isDestroyed()) return false;
   const current = source.currentPath;
   const originalName = current ? basename(current, extname(current)) : 'Untitled';
-  const defaultName = `${originalName}${copy ? ' Copy' : ''}.whiteboard`;
+  const defaultName = renameFilename ?? `${originalName}${copy ? ' Copy' : ''}.whiteboard`;
 
   while (documents.document(source.token) === source && !target.isDestroyed()) {
     const choice = await dialog.showSaveDialog(target, {
@@ -193,8 +210,14 @@ async function chooseDestination(source: BoardFile, copy: boolean): Promise<bool
         }
         path = current;
       }
-      if (await isOpenDestination(source, path)) continue;
+      if (await isOpenDestination(source, path)) {
+        if (renameFilename) return false;
+        continue;
+      }
       const destination = await source.prepareDestination(path);
+      if (renameFilename && destination.expected.digest !== null) {
+        throw new Error('Choose an unused filename to save this whiteboard.');
+      }
       // A second confirmation ties permission to the exact existing bytes.
       // The native Save dialog may already have asked for general permission.
       if (destination.expected.digest !== null && path !== current) {
@@ -211,7 +234,7 @@ async function chooseDestination(source: BoardFile, copy: boolean): Promise<bool
       }
       if (await isOpenDestination(source, path)) continue;
       const result = await source.saveTo(destination);
-      if (result === 'destination-changed') continue;
+      if (result === 'destination-changed' && !renameFilename) continue;
       return result === 'saved';
     } catch (error) {
       source.reportSaveError(error);
@@ -226,37 +249,44 @@ async function saveDocument(source: BoardFile, asCopy = false) {
   return (await source.save()) === 'saved';
 }
 
-async function prepareLeave(source: BoardFile): Promise<boolean> {
+type LeaveDecision = 'clean' | 'discard' | 'recover';
+
+async function prepareLeave(source: BoardFile, recoverUntitled = false): Promise<LeaveDecision | false> {
   const target = window;
   if (!target || target.isDestroyed()) return false;
-  if (!await requestEditor(source, 'finish')) return false;
+  const finish: EditorCommand = { action: 'finish' };
+  if (!await requestEditor(source, finish)) return false;
   await source.observe();
   if (!source.dirty) {
-    if (!source.history?.error) return true;
-    try { source.history.flush(); return true; } catch (error) {
+    if (!source.history?.error) return 'clean';
+    try { source.history.flush(); return 'clean'; } catch (error) {
       const answer = await dialog.showMessageBox(target, {
         type: 'warning', message: 'Leave without saving the remaining version history?',
         detail: errorMessage(error), buttons: ['Keep Editing', 'Leave Without History'], defaultId: 0, cancelId: 0,
       });
-      return answer.response === 1;
+      return answer.response === 1 && 'clean';
     }
   }
 
   const copy = source.snapshot().diskIssue !== null;
+  const canRecover = recoverUntitled && source.currentPath === null;
   const response = await dialog.showMessageBox(target, {
     type: 'warning',
     message: `Save changes to “${source.snapshot().filename ?? 'Untitled'}”?`,
-    detail: copy ? 'Save a copy to preserve the changes on disk.' : 'Discarding will lose your unsaved edits.',
-    buttons: [copy ? 'Save a Copy…' : 'Save', 'Discard', 'Cancel'],
+    detail: copy ? 'Save a copy to preserve the changes on disk.' : canRecover
+      ? 'Keep in Workspace reopens this untitled whiteboard next time. Discarding loses your unsaved edits.'
+      : 'Discarding will lose your unsaved edits.',
+    buttons: [copy ? 'Save a Copy…' : 'Save', 'Discard', 'Cancel', ...(canRecover ? ['Keep in Workspace'] : [])],
     defaultId: 0,
     cancelId: 2,
     noLink: true,
   });
-  if (response.response === 1) return true;
+  if (response.response === 1) return 'discard';
+  if (canRecover && response.response === 3) return 'recover';
   if (response.response !== 0 || !await saveDocument(source, copy)) return false;
   // An edit can arrive while an asynchronous write is finishing.
-  if (!await requestEditor(source, 'finish')) return false;
-  return !source.dirty || prepareLeave(source);
+  if (!await requestEditor(source, finish)) return false;
+  return source.dirty ? prepareLeave(source, recoverUntitled) : 'clean';
 }
 
 async function openablePath(path: string, catalog: boolean) {
@@ -378,22 +408,86 @@ async function leavePane({ id, source }: LivePane, onLeave: () => Promise<boolea
   return leaveDocuments([source], onLeave);
 }
 
-async function leaveDocuments(sources: BoardFile[], onLeave: () => boolean | Promise<boolean>): Promise<boolean> {
+interface PreparedLeave {
+  decision: LeaveDecision;
+  generation: number;
+  activityVersion: number;
+}
+
+async function leaveDocuments(
+  sources: BoardFile[],
+  onLeave: (prepared: ReadonlyMap<BoardFile, PreparedLeave>) => boolean | Promise<boolean>,
+  closingWorkspace = false,
+): Promise<boolean> {
+  const target = window;
   const resumeAutosave = sources.map(source => source.pauseAutosave());
+  let left = false;
   try {
+    const prepared = new Map<BoardFile, PreparedLeave>();
     for (const source of sources) {
-      if (!await prepareLeave(source)) return false;
+      const decision = await prepareLeave(source, closingWorkspace);
+      if (!decision) return false;
+      const { generation, activityVersion } = source.snapshot();
+      prepared.set(source, { decision, generation, activityVersion });
     }
-    return await onLeave();
+    left = await onLeave(prepared);
+    return left;
   } finally {
-    for (const resume of resumeAutosave) resume();
+    // A successful window close releases its bindings asynchronously. Keep
+    // autosave paused until then so a discarded edit cannot reach disk.
+    if (!left || !closingWorkspace) {
+      for (const resume of resumeAutosave) resume();
+      if (target && !target.isDestroyed()) target.webContents.send(ipc.workspaceCaptureCancelled);
+    }
   }
+}
+
+async function leaveWorkspace(target: BrowserWindow, close: () => boolean) {
+  // A window closed before the renderer has mounted cannot replace the prior session.
+  if (!workspaceWasReady) return close();
+  return leaveDocuments(documents.all(), async prepared => {
+    const source = documents.active() ?? documents.all()[0];
+    if (!source) return false;
+    const result = await requestRenderer(source, 'capture-workspace');
+    const layout = result?.allowed === true && checkedWorkspaceLayout(result.workspace);
+    if (!layout || layout.panes.length !== documents.size ||
+        layout.panes.some(pane => documents.pane(pane.id)?.token !== pane.document)) {
+      throw new Error('Couldn’t capture the current workspace. Finish arranging your panes and close again.');
+    }
+    const saved = new Map<BoardFile, WorkspaceDocument>();
+    const retained = [];
+    for (const pane of layout.panes) {
+      const document = documents.pane(pane.id)!;
+      let entry = saved.get(document);
+      if (!entry) {
+        const choice = prepared.get(document);
+        const { generation, activityVersion, board } = document.snapshot();
+        if (choice?.generation !== generation || choice.activityVersion !== activityVersion) {
+          throw new Error('A board changed while closing the workspace. Close again to review its latest edits.');
+        }
+        if (document.currentPath) entry = { id: pane.id, path: document.currentPath };
+        else if (choice.decision === 'recover') {
+          const journal = document.history!;
+          const history = journal.prepareRecovery(board);
+          entry = { id: history.document, board, history };
+          retained.push({ journal, history });
+        } else entry = { id: pane.id };
+        saved.set(document, entry);
+      }
+      pane.document = entry.id;
+    }
+    const { x, y, width: w, height: h } = target.getNormalBounds();
+    saveWorkspace(app.getPath('userData'), { version: 1, layout, documents: [...saved.values()], bounds: { x, y, w, h } });
+    for (const { journal, history } of retained) journal.retainForWorkspace(history);
+    return close();
+  }, true);
 }
 
 async function closeWindow(target: BrowserWindow) {
   if (target !== window || target.isDestroyed() || closingWindow) return false;
-  return leaveDocuments(documents.all(), () => {
+  return leaveWorkspace(target, () => {
     closingWindow = true;
+    chat.reset();
     target.close();
     return true;
   });
@@ -402,7 +496,7 @@ async function closeWindow(target: BrowserWindow) {
 function menuAction(action: FileAction) {
   return () => {
     const target = window;
-    if (!target) return;
+    if (!target || editingTitle) return;
     if (action === 'close') {
       void enqueue(() => closeWindow(target));
       return;
@@ -428,27 +522,6 @@ function sendEdit(action: NativeEdit['action']) {
   }
 }
 
-const appearanceLabels: Record<Appearance, string> = { system: 'System', light: 'Light', dark: 'Dark' };
-
-function selectAppearance(choice: Appearance) {
-  if (choice === appearance) return;
-  try {
-    writeAppearance(app.getPath('userData'), choice);
-  } catch (error) {
-    // Electron checks the clicked radio item before calling its handler.
-    const previous = Menu.getApplicationMenu()?.getMenuItemById(`appearance-${appearance}`);
-    if (previous) previous.checked = true;
-    dialog.showErrorBox('Couldn’t save appearance', errorMessage(error));
-    return;
-  }
-  appearance = choice;
-  nativeTheme.themeSource = choice;
-}
-
-function windowBackground() {
-  return nativeTheme.shouldUseDarkColors ? '#101011' : '#f9fafb';
-}
-
 function installMenu() {
   const template: MenuItemConstructorOptions[] = [
     {
@@ -472,21 +545,12 @@ function installMenu() {
         { label: 'Redo', accelerator: 'CommandOrControl+Shift+Z', click: () => sendEdit('redo') },
         { type: 'separator' },
         ...workspaceShell.clipboardItems(), { role: 'selectAll' },
-        { type: 'separator' }, workspaceShell.treeItem(),
+        ...workspaceShell.objectItems(),
       ],
     },
     {
       label: 'View',
-      submenu: [...workspaceShell.viewItems(), { type: 'separator' }, {
-        label: 'Appearance',
-        submenu: (['system', 'light', 'dark'] as const).map((choice): MenuItemConstructorOptions => ({
-          id: `appearance-${choice}`,
-          label: appearanceLabels[choice],
-          type: 'radio',
-          checked: choice === appearance,
-          click: () => selectAppearance(choice),
-        })),
-      }],
+      submenu: workspaceShell.viewItems(),
     },
   ];
   if (process.platform === 'darwin') template.unshift({
@@ -500,16 +564,115 @@ function installMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-function createWindow() {
+async function restoreWorkspace(target: BrowserWindow, saved: ReturnType<typeof readWorkspace>) {
+  const reopened = saved.session && await reopenWorkspace(saved.session, path => openablePath(path, false), publish);
+  if (target !== window || target.isDestroyed()) throw new Error('Whiteboard renderer unavailable.');
+  const notices = [...saved.notices, ...(reopened?.notices ?? [])];
+  const layout: WorkspaceStart['layout'] = reopened?.layout ?? {
+    root: firstPane, active: initialPaneId, panes: [{ id: initialPaneId, document: initialPaneId, kind: 'board' as const }],
+  };
+  const sources = reopened?.layout ? reopened.sources : new Map([[initialPaneId, new BoardFile(null, publish)]]);
+  for (const pane of layout.panes) {
+    const source = sources.get(pane.document)!;
+    pane.document = source.token;
+    bindDocument(pane.id, source);
+  }
+
+  // Launch file arguments and early Finder events are explicit opens. Prefer the
+  // requested board's existing view or a new leaf so recovery stays accessible.
+  for (const path of pendingOpens.splice(0)) {
+    try {
+      const absolute = await openablePath(path, false);
+      if (target !== window || target.isDestroyed()) throw new Error('Whiteboard renderer unavailable.');
+      const existing = await documents.findPath(absolute);
+      const view = existing && layout.panes.find(pane => pane.document === existing.token && pane.kind === 'board');
+      if (view) { layout.active = view.id; continue; }
+      const blank = !reopened?.layout && layout.panes.length === 1 && !documents.pane(initialPaneId)?.currentPath;
+      const id = blank ? initialPaneId : randomUUID();
+      const targets = [layout.active, ...leafIds(layout.root)];
+      const root = blank ? layout.root : targets.reduce<WorkspaceStart['layout']['root'] | null>((tree, target) =>
+        tree ?? splitPane(layout.root, target, id, 'right') ?? splitPane(layout.root, target, id, 'bottom'), null);
+      if (!root) {
+        pendingOpens.push(path);
+        continue;
+      }
+      const source = existing ?? new BoardFile(await readBoardFile(absolute), publish);
+      if (target !== window || target.isDestroyed()) throw new Error('Whiteboard renderer unavailable.');
+      bindDocument(id, source);
+      const pane = { id, document: source.token, kind: 'board' as const };
+      if (blank) layout.panes = [pane];
+      else layout.panes.push(pane);
+      layout.root = root;
+      layout.active = id;
+    } catch (error) {
+      notices.push(`Couldn’t open “${basename(path)}”. ${errorMessage(error)}`);
+    }
+  }
+  if (target !== window || target.isDestroyed()) throw new Error('Whiteboard renderer unavailable.');
+  currentLayout = layout;
+  startupNotices = notices;
+}
+
+function workspaceView(layout: WorkspaceLayout, notices: string[]): WorkspaceStart {
+  const versions: WorkspaceStart['versions'] = [];
+  for (const pane of layout.panes) {
+    if (pane.kind !== 'version' || !pane.version) continue;
+    const source = documents.pane(pane.id)!;
+    try {
+      const history = source.history!.scope(pane.ownerPath ?? []).flush();
+      const marker = history.version(pane.version.id);
+      if (!marker || marker.frame !== pane.version.frame) throw new Error('Version unavailable.');
+      versions.push({ pane: pane.id, name: marker.name, board: history.preview(marker.id) });
+      pane.version = { id: marker.id, frame: marker.frame };
+    } catch {
+      notices.push(`A version of “${source.snapshot().filename ?? 'Untitled'}” is no longer available.`);
+      pane.kind = pane.ownerPath ? 'subwindow' : 'board';
+      delete pane.version;
+      delete pane.camera;
+      delete pane.selection;
+    }
+  }
+  for (const pane of layout.panes) {
+    if (pane.kind !== 'subwindow') continue;
+    const boards = layout.panes.filter(view => view.document === pane.document &&
+      view.kind !== 'chat' && view.kind !== 'graph' && view.kind !== 'version');
+    pane.source = boards.find(view => view.id === pane.source)?.id ?? boards[0]?.id;
+  }
+  const active = layout.panes.find(pane => pane.id === layout.active)!;
+  documents.focus(active.id);
+  if (active.kind === 'version') documents.focus(null);
+  updateWindowTitle();
+  return { layout, states: documents.all().map(state), versions, notices };
+}
+
+function createWindow(coldLaunch = false) {
   rendererReady = false;
+  workspaceWasReady = false;
+  startup = undefined;
+  currentLayout = undefined;
+  startupNotices = [];
+  editingTitle = false;
   closingWindow = false;
+  savedWorkspace = readWorkspace(app.getPath('userData'));
+  const bounds = savedWorkspace.session?.bounds;
+  let geometry = {};
+  const { workArea } = bounds
+    ? screen.getDisplayMatching({ x: bounds.x, y: bounds.y, width: bounds.w, height: bounds.h })
+    : screen.getPrimaryDisplay();
+  if (coldLaunch) {
+    geometry = workArea;
+  } else if (bounds) {
+    const { x, y, w, h } = clampWorkspaceBounds(bounds, { x: workArea.x, y: workArea.y, w: workArea.width, h: workArea.height });
+    geometry = { x, y, width: w, height: h };
+  }
   const target = new BrowserWindow({
     ...workspaceWindowOptions,
     width: 1080,
     minWidth: 580,
     height: 760,
+    ...geometry,
     show: false,
-    backgroundColor: windowBackground(),
+    backgroundColor: '#0F0F11',
     title: 'Untitled',
     webPreferences: {
       preload: MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY,
@@ -520,7 +683,6 @@ function createWindow() {
   });
   window = target;
   workspaceShell.attachShortcuts(target, menuAction('new'));
-  bindDocument(initialPaneId, new BoardFile(null, publish));
 
   target.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   target.webContents.on('will-navigate', (event) => event.preventDefault());
@@ -529,10 +691,14 @@ function createWindow() {
     target.webContents.setBackgroundThrottling(false);
   } else target.once('ready-to-show', () => target.show());
   target.on('page-title-updated', (event) => event.preventDefault());
-  target.webContents.on('render-process-gone', () => {
+  const rendererGone = () => {
     rendererReady = false;
+    editingTitle = false;
     releaseEditorRequests();
-  });
+    if (workspaceWasReady && !closingWindow && !quitting) chat.reset();
+  };
+  target.webContents.on('did-navigate', rendererGone);
+  target.webContents.on('render-process-gone', rendererGone);
   target.on('focus', () => {
     for (const source of documents.all()) void source.observe();
   });
@@ -550,41 +716,44 @@ function createWindow() {
   void target.loadURL(MAIN_WINDOW_WEBPACK_ENTRY);
 }
 
-ipcMain.handle(ipc.setTreeLayout, (event, mode: unknown) => {
-  if (!trusted(event)) throw new Error('Whiteboard renderer unavailable.');
-  if (mode === layoutMode) return;
-  layoutMode = saveLayoutMode(app.getPath('userData'), mode);
-  for (const source of documents.all()) publish(source);
-});
 function historyDocument(event: IpcMainInvokeEvent, token: unknown) {
   const source = trusted(event) && documents.document(token);
   if (!source || !source.history) throw new Error('This board is no longer open.');
   return source as BoardFile & { history: HistorySession };
 }
 
-ipcMain.handle(historyIpc.list, (event, token: unknown) => historyDocument(event, token).history.flush().list());
-ipcMain.handle(historyIpc.preview, (event, token: unknown, id: number) => {
+function historyScope(source: { history: HistorySession }, path: unknown) {
+  if (!isChatBoardPath(path)) throw new Error('Invalid whiteboard path.');
+  return source.history.scope(path);
+}
+
+ipcMain.handle(historyIpc.list, (event, token: unknown, path: unknown = []) =>
+  historyScope(historyDocument(event, token), path).flush().list());
+ipcMain.handle(historyIpc.preview, (event, token: unknown, id: number, path: unknown = []) => {
   if (!Number.isSafeInteger(id)) throw new Error('Invalid version.');
-  return historyDocument(event, token).history.flush().preview(id);
+  return historyScope(historyDocument(event, token), path).flush().preview(id);
 });
-ipcMain.handle(historyIpc.name, (event, token: unknown, name: string) => {
+ipcMain.handle(historyIpc.name, (event, token: unknown, name: string, path: unknown = []) => {
   const source = historyDocument(event, token);
+  const history = historyScope(source, path);
   return queueFileAction(async () => {
     if (!await requestEditor(source, 'finish')) throw new Error('Finish the current board action first.');
-    source.history.flush().named(name);
+    history.flush().named(name);
     publish(source);
   });
 });
 
-async function applyHistory(source: BoardFile & { history: HistorySession }, action: HistoryStep | 'restore', id?: number) {
+async function applyHistory(source: BoardFile & { history: HistorySession }, path: string[], action: HistoryStep | 'restore', id?: number) {
   if (!await requestEditor(source, 'finish')) return false;
   await source.observe();
   if (source.blocksCodexEdits) throw new Error('Finish the current action or resolve the file conflict first.');
-  const { generation, revision } = source.snapshot();
-  const target = action === 'restore' ? source.history.flush().preview(id!) : source.history.prepare(action);
+  const { board, generation, revision } = source.snapshot();
+  const history = source.history.scope(path);
+  const target = action === 'restore' ? history.flush().preview(id!) : history.prepare(action);
   if (!target) return false;
   try {
-    const applied = await requestEditor(source, { action: 'apply-history', board: target, generation, revision });
+    const applied = await requestEditor(source, { action: 'apply-history', path,
+      board: boardAtPath(setBoardAtPath(board, path, target), path), generation, revision });
     if (source.history.error) throw new Error(source.history.error);
     if (!applied) throw new Error('The board changed during the history action. Try again.');
     return true;
@@ -597,22 +766,63 @@ function queueFileAction<T>(operation: () => Promise<T>) {
   actionQueue = result.then(() => {}, () => {});
   return result;
 }
-ipcMain.handle(historyIpc.step, (event, token: unknown, direction: HistoryStep) => {
+ipcMain.handle(historyIpc.step, (event, token: unknown, direction: HistoryStep, path: unknown = []) => {
   const source = historyDocument(event, token);
+  if (!isChatBoardPath(path)) throw new Error('Invalid whiteboard path.');
   if (direction !== 'undo' && direction !== 'redo') throw new Error('Unknown history action.');
-  return queueFileAction(() => applyHistory(source, direction));
+  return queueFileAction(() => applyHistory(source, path, direction));
 });
-ipcMain.handle(historyIpc.restore, (event, token: unknown, id: number) => {
+ipcMain.handle(historyIpc.restore, (event, token: unknown, id: number, path: unknown = []) => {
   const source = historyDocument(event, token);
+  if (!isChatBoardPath(path)) throw new Error('Invalid whiteboard path.');
   if (!Number.isSafeInteger(id)) throw new Error('Invalid version.');
-  return queueFileAction(() => applyHistory(source, 'restore', id));
+  return queueFileAction(() => applyHistory(source, path, 'restore', id));
 });
-ipcMain.handle(ipc.start, (event) => {
-  const source = trusted(event) && documents.pane(initialPaneId);
+ipcMain.handle(ipc.start, async (event) => {
+  const target = window;
+  if (!target || !trusted(event)) throw new Error('Whiteboard renderer unavailable.');
+  await (startup ??= restoreWorkspace(target, savedWorkspace));
+  const source = target === window && (documents.active() ?? replacementPane()?.source);
   if (!source) throw new Error('Whiteboard renderer unavailable.');
-  rendererReady = true;
-  setImmediate(drainOpenEvents);
   return state(source);
+});
+ipcMain.handle(ipc.startWorkspace, async (event) => {
+  const target = window;
+  if (!target || !trusted(event)) throw new Error('Whiteboard renderer unavailable.');
+  await (startup ??= restoreWorkspace(target, savedWorkspace));
+  // An interrupted attach or close may still be unwinding on the file queue.
+  if (!rendererReady) await actionQueue;
+  if (target !== window || !trusted(event) || !currentLayout) throw new Error('Whiteboard renderer unavailable.');
+  const bindings = new Map([...documents.entries()].map(([id, source]) => [id, source.token]));
+  const layout = workspaceForBindings(currentLayout, bindings);
+  if (!layout) throw new Error('Whiteboard renderer unavailable.');
+  if (!rendererReady) {
+    // A replacement can temporarily bind one extra pane before its old leaf closes.
+    const placed = new Set(layout.panes.map(pane => pane.id));
+    for (const id of bindings.keys()) if (!placed.has(id)) documents.close(id);
+    for (const source of documents.all()) source.detachEditor();
+  }
+  const result = workspaceView(layout, startupNotices.splice(0));
+  currentLayout = result.layout;
+  return result;
+});
+ipcMain.on(ipc.rememberWorkspace, (event, value: unknown, beforeUnload: unknown) => {
+  if (beforeUnload === true) event.returnValue = null;
+  if (!trusted(event) || !rendererReady || closingWindow || quitting) return;
+  const layout = checkedWorkspaceLayout(value);
+  if (layout && layout.panes.length === documents.size &&
+      layout.panes.every(pane => documents.pane(pane.id)?.token === pane.document)) currentLayout = layout;
+});
+ipcMain.handle(ipc.workspaceReady, async (event) => {
+  const target = window;
+  if (!target || !trusted(event) || !startup) throw new Error('Whiteboard renderer unavailable.');
+  await startup;
+  if (target !== window || !trusted(event) || rendererReady) return;
+  rendererReady = true;
+  workspaceWasReady = true;
+  editingTitle = false;
+  for (const source of documents.all()) publish(source);
+  setImmediate(drainOpenEvents);
 });
 ipcMain.handle(ipc.action, (event, action: FileAction, token: string) => {
   if (!trusted(event) || !fileActions.includes(action)) return;
@@ -620,6 +830,28 @@ ipcMain.handle(ipc.action, (event, action: FileAction, token: string) => {
   if (!source || ((action === 'save' || action === 'save-as') && documents.focusedPaneId === null)) return;
   const pane = replacementPane();
   return enqueue(() => perform(action, source, pane));
+});
+ipcMain.on(ipc.titleEditing, (event, editing: unknown) => {
+  if (trusted(event) && rendererReady && typeof editing === 'boolean') editingTitle = editing;
+});
+ipcMain.handle(ipc.rename, (event, paneId: unknown, token: unknown, name: unknown) => {
+  const source = trusted(event) && rendererReady && isPaneId(paneId) && documents.pane(paneId);
+  if (!source || source.token !== token) throw new Error('This whiteboard is no longer open in this pane.');
+  const filename = whiteboardFilename(name);
+  const previous = source.currentPath;
+  return queueFileAction(async () => {
+    if (documents.pane(paneId) !== source || source.currentPath !== previous) {
+      throw new Error('This whiteboard changed before it could be renamed.');
+    }
+    if (!await requestEditor(source, 'finish')) throw new Error('Finish the current board action before renaming.');
+    if (!previous) return chooseDestination(source, false, filename);
+    const destination = join(dirname(previous), filename);
+    if (destination === previous) return true;
+    if (await documents.findPath(destination, source)) throw new Error('A whiteboard with this name is already open.');
+    await source.renameTo(filename);
+    await library.renamed(previous, destination);
+    return true;
+  });
 });
 ipcMain.on(ipc.focusPane, (event, paneId: unknown) => {
   event.returnValue = null;
@@ -680,7 +912,7 @@ ipcMain.on(ipc.editorResult, (event, result: EditorResult) => {
   const request = editorRequests.get(result.id);
   if (!request || request.token !== result.token) return;
   editorRequests.delete(result.id);
-  request.resolve(result.allowed === true);
+  request.resolve(result);
 });
 ipcMain.on(ipc.nativeEdit, (event, action: 'undo' | 'redo') => {
   if (!trusted(event)) return;
@@ -695,8 +927,8 @@ app.on('open-file', (event, path) => {
   drainOpenEvents();
 });
 app.whenReady().then(() => {
-  layoutMode = readLayoutMode(app.getPath('userData'));
-  const host = { layoutMode: () => layoutMode, userData: app.getPath('userData'), window: () => window, trusted };
+  nativeTheme.themeSource = 'dark';
+  const host = { userData: app.getPath('userData'), window: () => window, trusted };
   const models = createModelPreferences(host.userData);
   ipcMain.handle(modelIpc.list, event => {
     if (!trusted(event)) throw new Error('Whiteboard renderer unavailable.');
@@ -707,6 +939,7 @@ app.whenReady().then(() => {
     models.select(choice);
   });
   initBoardClipboard({ trusted });
+  initChatInstructions(host);
   workspaceShell = initWorkspaceShell({ ...host, refreshMenu: installMenu });
   library = initBoardLibrary({
     ...host,
@@ -725,42 +958,40 @@ app.whenReady().then(() => {
   chat = initCodexChat({
     modelChoice: models.current,
     ...host,
+    trusted: event => !closingWindow && !quitting && trusted(event),
     document: (token?: string) => {
       const source = token === undefined ? documents.active() : documents.document(token);
       if (!source) return null;
       const { board, generation, revision } = source.snapshot();
       return { token: source.token, board, generation, revision, blocked: source.blocksCodexEdits, path: source.currentPath };
     },
-    applyEdit: (base, board, signal) => queueFileAction(async () => {
+    applyEdit: (base, board, signal, path) => queueFileAction(async () => {
       const source = documents.document(base.token);
       if (!source || signal.aborted) return false;
       await source.observe();
       const { revision, generation } = source.snapshot();
       if (signal.aborted || source.blocksCodexEdits ||
           revision !== base.revision || generation !== base.generation) return false;
-      return requestEditor(source, { action: 'apply-codex', revision, generation, board });
+      return requestEditor(source, { action: 'apply-codex', path, revision, generation, board });
     }),
   });
-  appearance = readAppearance(host.userData);
-  nativeTheme.themeSource = appearance;
-  nativeTheme.on('updated', () => {
-    if (window && !window.isDestroyed()) window.setBackgroundColor(windowBackground());
-  });
   installMenu();
-  const checkpointTimer = setInterval(() => {
+  const checkpoint = () => {
     for (const source of documents.all()) {
       if (!source.history || source.history.error) continue;
-      try { if (source.history.flush().checkpointIfDue()) publish(source); }
+      try { if (source.history.checkpointIfDue()) publish(source); }
       catch (error) { source.reportSaveError(error); }
     }
-  }, 60_000);
+  };
+  const checkpointTimer = setInterval(checkpoint, 60_000);
   checkpointTimer.unref();
+  powerMonitor.on('resume', checkpoint);
   initialized = true;
-  if (!window) createWindow();
   const argv = process.argv.slice(app.isPackaged ? 1 : 2);
   for (const arg of argv) {
     if (!arg.startsWith('-') && extname(arg).toLowerCase() === '.whiteboard') pendingOpens.push(resolve(arg));
   }
+  if (!window) createWindow(true);
   drainOpenEvents();
 });
 app.on('activate', () => {
@@ -778,9 +1009,11 @@ app.on('before-quit', (event) => {
   event.preventDefault();
   if (quitRequested) return;
   quitRequested = true;
+  const target = window;
   void enqueue(async () => {
     try {
-      await leaveDocuments(documents.all(), () => {
+      if (target !== window || target.isDestroyed()) { app.quit(); return; }
+      await leaveWorkspace(target, () => {
         quitting = true;
         chat.reset();
         app.quit();

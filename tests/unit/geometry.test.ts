@@ -44,35 +44,6 @@ describe('center-line clipping', () => {
     expect(clipArrow(a, { ...a, x: 101 })).not.toBeNull();
   });
 
-  it('leaves the full exterior margin along an oblique shaft and around a corner', () => {
-    const square = { x: 0, y: 0, w: 40, h: 40 };
-    const diagonal = { ...square, x: 150, y: 150 };
-    const offset = { startClearance: 9, endClearance: 9 };
-    const oblique = clipArrow(a, b, offset)!;
-    expect(oblique.start).toEqual({ x: 109, y: 34.75 });
-    expect(oblique.end.x).toBeCloseTo(191);
-    expect(oblique.end.y).toBeCloseTo(55.25);
-
-    function cornerDistance(point: Point, corner: number) {
-      return Math.hypot(point.x - corner, point.y - corner);
-    }
-    const corner = clipArrow(square, diagonal, offset)!;
-    expect(corner.start.x).toBeCloseTo(corner.start.y);
-    expect(corner.end.x).toBeCloseTo(corner.end.y);
-    expect(cornerDistance(corner.start, 40)).toBeCloseTo(9);
-    expect(cornerDistance(corner.end, 150)).toBeCloseTo(9);
-  });
-
-  it('shares the available clearance across nearby endpoints while retaining a shaft', () => {
-    const close = { ...a, x: 101 };
-    const both = clipArrow(a, close, { startClearance: 9, endClearance: 9 })!;
-    expect(both.start.x).toBeCloseTo(100.25);
-    expect(both.end.x).toBeCloseTo(100.75);
-    const sourceOnly = clipArrow(a, close, { startClearance: 9 })!;
-    expect(sourceOnly.start.x).toBeCloseTo(100.5);
-    expect(sourceOnly.end.x).toBeCloseTo(101);
-  });
-
   it.each([[1, 1], [10, 10], [30, 10.5], [100, 10.5]])(
     'uses a 60° chevron and clamps its arms for a %dpx shaft',
     (shaft, arm) => {
@@ -93,7 +64,9 @@ describe('viewport math', () => {
     const anchor = worldToScreen(arrow.end, camera);
     const zoomed = zoomAt(camera, anchor, 100);
     expect(zoomed.scale).toBe(4);
-    expect(zoomAt(camera, anchor, 0).scale).toBe(0.1);
+    const overview = zoomAt(camera, anchor, 0);
+    expect(overview.scale).toBe(0.05);
+    expect(worldToScreen(arrow.end, overview)).toEqual(anchor);
     expect(worldToScreen(arrow.end, zoomed)).toEqual(anchor);
     expect(worldToScreen(arrow.start, zoomed)).not.toEqual(worldToScreen(arrow.start, camera));
     expect(screenToWorld(worldToScreen(arrow.start, zoomed), zoomed)).toEqual(arrow.start);
@@ -104,6 +77,7 @@ describe('viewport math', () => {
     const viewport = { w: 396, h: 210 };
     const camera = fitCamera([a, b], viewport);
     expect(camera).toEqual({ x: 48, y: 60, scale: 1 });
+    expect(fitCamera([a, { ...b, x: 30_000 }], viewport).scale).toBe(0.05);
     expect(fitCamera([], viewport)).toEqual({ x: 0, y: 0, scale: 1 });
   });
 

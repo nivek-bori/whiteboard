@@ -1,27 +1,20 @@
 .wb-selection-inspector {
-  --wb-inspector-contrast: light-dark(#fff, hsl(245 12% 23%));
-  --wb-inspector-hover: light-dark(rgb(0 0 0 / 4.3%), rgb(255 255 255 / 5%));
-  --wb-inspector-selected: light-dark(rgb(0 0 0 / 5.5%), rgb(255 255 255 / 7%));
+  --wb-inspector-contrast: hsl(245 12% 23%);
+  --wb-inspector-hover: rgb(255 255 255 / 5%);
+  --wb-inspector-selected: var(--wb-panel-pressed);
   position: absolute;
   z-index: 2;
   top: 54px;
   right: 14px;
-  width: 148px;
+  width: calc(148px * .98);
   max-width: calc(100% - 28px);
   max-height: calc(100% - 124px);
   overflow: auto;
   scrollbar-width: none;
   border-radius: 9px;
-  background: light-dark(hsl(0 0% 99%), hsl(235 6.8% 13.5%));
-  box-shadow: 0 0 2px rgb(0 0 0 / 16%), 0 2px 3px rgb(0 0 0 / 24%),
-    0 2px 6px rgb(0 0 0 / 10%), inset 0 0 0 1px var(--wb-inspector-contrast);
-}
-
-@media (prefers-color-scheme: dark) {
-  .wb-selection-inspector {
-    box-shadow: 0 1px 3px rgb(0 0 0 / 66.6%), 0 2px 6px rgb(0 0 0 / 33%),
-      inset 0 0 0 1px var(--wb-inspector-contrast);
-  }
+  background: var(--wb-panel-surface);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 66.6%), 0 2px 6px rgb(0 0 0 / 33%),
+    inset 0 0 0 1px var(--wb-inspector-contrast);
 }
 
 .wb-style-options {
@@ -31,7 +24,7 @@
 }
 
 .wb-style-options + .wb-style-options {
-  border-top: 1px solid light-dark(hsl(0 0% 91%), hsl(240 9% 22%));
+  border-top: 1px solid hsl(240 9% 22%);
 }
 
 .wb-selection-inspector .wb-style-option,
@@ -40,7 +33,7 @@
   height: 36px;
   padding: 0;
   background: transparent;
-  color: light-dark(hsl(0 0% 18%), hsl(0 0% 85%));
+  color: hsl(0 0% 85%);
 }
 
 .wb-selection-inspector .wb-style-option::before {
@@ -60,7 +53,7 @@
 
 .wb-selection-inspector .wb-style-option:focus-visible {
   border-radius: 10px;
-  outline: 2px solid light-dark(hsl(219 65% 50%), hsl(217 76% 80%));
+  outline: 2px solid hsl(217 76% 80%);
   outline-offset: -3px;
 }
 
@@ -83,5 +76,3 @@
   stroke-width: 3.2;
   stroke-linecap: round;
 }
-
-.wb-style-options.wb-font-options { grid-template-columns: repeat(5, minmax(0, 1fr)); }

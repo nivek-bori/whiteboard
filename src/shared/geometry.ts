@@ -25,9 +25,9 @@ export interface Camera extends Point {
   scale: number;
 }
 
-export const TREE_ARROW_CLEARANCE = 9;
 export const ARROW_OBSTACLE_PADDING = 4;
-export const MIN_CAMERA_SCALE = 0.1;
+export const MIN_CAMERA_SCALE = 0.05;
+export const MAX_CAMERA_SCALE = 4;
 
 // World-space width, including the one-screen-pixel overview floor.
 export function arrowStrokeWidth(scale: number): number {
@@ -35,8 +35,6 @@ export function arrowStrokeWidth(scale: number): number {
 }
 
 interface ArrowClipping {
-  startClearance?: number;
-  endClearance?: number;
   minimumArm?: number;
   standardArm?: number;
 }
@@ -45,27 +43,7 @@ function rayExit(w: number, h: number, absX: number, absY: number): number {
   return Math.min(absX === 0 ? Infinity : (w / 2) / absX, absY === 0 ? Infinity : (h / 2) / absY);
 }
 
-function clearanceFraction(rect: Rect, absX: number, absY: number, edge: number, gap: number): number {
-  if (gap === 0) return 0;
-  // The first outer face gives an exact gap unless the ray has passed a corner.
-  const upper = rayExit(rect.w + 2 * gap, rect.h + 2 * gap, absX, absY);
-  if (upper * absX <= rect.w / 2 || upper * absY <= rect.h / 2) return upper - edge;
-
-  // Solve the ray-circle exit from the point at which both faces have been passed.
-  const cornerEntry = Math.max((rect.w / 2) / absX, (rect.h / 2) / absY);
-  const x = Math.max(0, cornerEntry * absX - rect.w / 2);
-  const y = Math.max(0, cornerEntry * absY - rect.h / 2);
-  const remaining = gap * gap - x * x - y * y;
-  if (remaining <= 0) return cornerEntry - edge;
-  const projection = x * absX + y * absY;
-  const rayLengthSquared = absX * absX + absY * absY;
-  const exit = remaining / (projection + Math.sqrt(projection * projection + rayLengthSquared * remaining));
-  return cornerEntry + exit - edge;
-}
-
-export function clipArrowShaft(
-  a: Rect, b: Rect, startClearance: number, endClearance: number, retainHalf = true,
-): ArrowShaft | null {
+export function clipArrowShaft(a: Rect, b: Rect): ArrowShaft | null {
   const ax = a.x + a.w / 2;
   const ay = a.y + a.h / 2;
   const bx = b.x + b.w / 2;
@@ -80,22 +58,15 @@ export function clipArrowShaft(
   const tB = rayExit(b.w, b.h, absX, absY);
   if (tA + tB >= 1) return null;
 
-  const gapA = clearanceFraction(a, absX, absY, tA, startClearance);
-  const gapB = clearanceFraction(b, absX, absY, tB, endClearance);
-  // Retain at least half of the visible shaft when endpoints are close.
-  const gapScale = retainHalf ? Math.min(1, (1 - tA - tB) / (2 * (gapA + gapB))) : 1;
-  const startFraction = tA + gapA * gapScale;
-  const endFraction = tB + gapB * gapScale;
-  if (startFraction + endFraction >= 1) return null;
-  const start = { x: ax + startFraction * dx, y: ay + startFraction * dy };
-  const end = { x: bx - endFraction * dx, y: by - endFraction * dy };
+  const start = { x: ax + tA * dx, y: ay + tA * dy };
+  const end = { x: bx - tB * dx, y: by - tB * dy };
   return { start, end };
 }
 
 export function clipArrow(a: Rect, b: Rect, {
-  startClearance = 0, endClearance = 0, minimumArm = 0, standardArm = 10.5,
+  minimumArm = 0, standardArm = 10.5,
 }: ArrowClipping = {}): ArrowGeometry | null {
-  const shaft = clipArrowShaft(a, b, startClearance, endClearance);
+  const shaft = clipArrowShaft(a, b);
   return shaft && arrowhead(shaft, minimumArm, standardArm);
 }
 
@@ -175,11 +146,8 @@ export function arrowPath(arrow: ArrowGeometry): string {
   return `${shaftPath(arrow)} M ${left.x} ${left.y} L ${end.x} ${end.y} L ${right.x} ${right.y}`;
 }
 
-export function clipArrowToPoint(source: Rect, cursor: Point, startClearance: number): Point | null {
-  const shaft = clipArrowShaft(source, { ...cursor, w: 0, h: 0 }, startClearance, 0);
-  if (shaft) return shaft.start;
-  // Preserve the free preview within an ungrouped source during an invalid drag.
-  return startClearance === 0 ? { x: source.x + source.w / 2, y: source.y + source.h / 2 } : null;
+export function clipArrowToPoint(source: Rect, cursor: Point): Point | null {
+  return clipArrowShaft(source, { ...cursor, w: 0, h: 0 })?.start ?? null;
 }
 
 export function segmentIntersectsRect(start: Point, end: Point, rect: Rect, padding = 0): boolean {
@@ -202,8 +170,8 @@ export function screenToWorld(point: Point, camera: Camera): Point {
   return { x: (point.x - camera.x) / camera.scale, y: (point.y - camera.y) / camera.scale };
 }
 
-function clampZoom(zoom: number): number {
-  return Math.max(MIN_CAMERA_SCALE, Math.min(4, zoom));
+export function clampZoom(zoom: number): number {
+  return Math.max(MIN_CAMERA_SCALE, Math.min(MAX_CAMERA_SCALE, zoom));
 }
 
 export function zoomAt(camera: Camera, screenPoint: Point, zoom: number): Camera {
@@ -216,7 +184,7 @@ export function zoomAt(camera: Camera, screenPoint: Point, zoom: number): Camera
   };
 }
 
-export function fitCamera(rectangles: readonly Rect[], viewport: { w: number; h: number }, maxScale = 4): Camera {
+export function fitCamera(rectangles: readonly Rect[], viewport: { w: number; h: number }, maxScale = MAX_CAMERA_SCALE): Camera {
   if (rectangles.length === 0) return { x: 0, y: 0, scale: 1 };
 
   let left = Infinity;

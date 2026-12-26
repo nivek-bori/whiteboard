@@ -3,10 +3,30 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { initBoardClipboard } from '../../src/main/board-clipboard';
 import { emptyBoard, validateBoard, type Board } from '../../src/shared/board';
 import {
-  boardClipboardChannels as channels, copyFragment, encodeFragment, pasteFragment, pasteText,
-  plainCopyText, readClipboardText,
+  boardClipboardChannels as channels, copyFragment, decodeRichClipboard, duplicateSelection, encodeFragment,
+  encodeRichSelection, pasteFragment, pasteText, plainCopyText, readClipboardText, richClipboardType,
 } from '../../src/shared/board-clipboard';
 import type { Rect } from '../../src/shared/geometry';
+import { insertMarkdown, type FormattedText } from '../../src/shared/markdown-paste';
+
+it('turns newly pasted dash pairs into em dashes without adding substitution metadata to the board', () => {
+  const result = pasteText(emptyBoard(), '**a--b**', { x: 0, y: 0 });
+  expect(result.ids).toHaveLength(1);
+  expect(result.board.boxes[result.ids[0]]).toMatchObject({ text: 'a—b', formats: [{ start: 0, end: 3, bold: true }] });
+  expect(() => validateBoard(result.board)).not.toThrow();
+  const duplicate = pasteFragment(emptyBoard(), {
+    schemaVersion: 1, boxes: { original: { x: 0, y: 0, text: 'Old--label' } }, arrows: {},
+  }, { x: 0, y: 0 });
+  expect(duplicate.board.boxes[duplicate.ids[0]].text).toBe('Old--label');
+});
+
+it('creates a list label from Markdown while preserving literal fences and inline marks', () => {
+  const result = pasteText(emptyBoard(), '- **Parent**\n  - [ ] Child\n```\n- literal\n```', { x: 0, y: 0 });
+  expect(result.board.boxes[result.ids[0]]).toMatchObject({
+    text: '• Parent\n  ☐ Child\n```\n- literal\n```', formats: [{ start: 2, end: 8, bold: true }],
+  });
+  expect(() => validateBoard(result.board)).not.toThrow();
+});
 
 vi.mock('electron', () => ({
   ipcMain: { handle: vi.fn() },
@@ -61,6 +81,78 @@ describe('canvas clipboard data', () => {
     expect(plainCopyText(board, ['edge'], bounds)).toBe('');
   });
 
+  it('encodes only the selected range of a label, with its marks, for the private rich format', () => {
+    const contents: FormattedText = { text: 'a🧪bc def', formats: [
+      { start: 0, end: 3, bold: true }, { start: 3, end: 7, italic: true, underline: true },
+    ] };
+    expect(encodeRichSelection(contents, { start: 1, end: 5 })).toEqual({
+      text: '🧪bc',
+      rich: JSON.stringify({ text: '🧪bc', formats: [{ start: 0, end: 2, bold: true }, { start: 2, end: 4, italic: true, underline: true }] }),
+    });
+    expect(encodeRichSelection(contents, { start: 7, end: 8 })).toEqual({ text: 'e' });
+    expect(encodeRichSelection({ text: 'plain' }, { start: 0, end: 5 })).toEqual({ text: 'plain' });
+    for (const range of [{ start: 2, end: 2 }, { start: 3, end: 2 }, { start: -1, end: 2 }, { start: 0, end: 99 }, { start: 0.5, end: 2 }]) {
+      expect(encodeRichSelection(contents, range)).toBeNull();
+    }
+  });
+
+  it('accepts a private rich payload only when it describes the plain text beside it', () => {
+    const payload = (value: unknown) => JSON.stringify(value);
+    const valid = payload({ text: 'bold it', formats: [{ start: 0, end: 4, bold: true }, { start: 5, end: 7, italic: true, extra: 1 }] });
+    expect(decodeRichClipboard(valid, 'bold it')).toEqual({ text: 'bold it', formats: [
+      { start: 0, end: 4, bold: true }, { start: 5, end: 7, italic: true },
+    ] });
+    expect(decodeRichClipboard(valid, 'different')).toBeNull();
+    const rejected = [
+      '', 'not json', '[]', 'null', payload({ text: 'bold it' }), payload({ text: 'bold it', formats: [] }),
+      payload({ text: 'bold it', formats: [{ start: 0, end: 4 }] }),
+      payload({ text: 'bold it', formats: [{ start: 0, end: 4, bold: 'yes' }] }),
+      payload({ text: 'bold it', formats: [{ start: 3, end: 5, bold: true }, { start: 4, end: 6, bold: true }] }),
+      payload({ text: 'bold it', formats: [{ start: 5, end: 99, bold: true }] }),
+      payload({ text: 'bold it', formats: [{ start: 2, end: 2, bold: true }] }),
+      payload({ text: 'bold it', formats: [null] }),
+      payload({ text: 7, formats: [] }),
+    ];
+    for (const bad of rejected) expect(decodeRichClipboard(bad, 'bold it')).toBeNull();
+    expect(decodeRichClipboard(payload({ text: '🧪x', formats: [{ start: 1, end: 3, bold: true }] }), '🧪x')).toBeNull();
+    expect(richClipboardType).toBe('application/x-whiteboard-rich+json');
+  });
+
+  it('normalizes both clipboard representations and remaps UTF-16 runs across line endings', () => {
+    const contents: FormattedText = { text: 'xA\r\n🧪\rB\r\nC', formats: [
+      { start: 1, end: 3, bold: true }, { start: 3, end: 4, underline: true },
+      { start: 4, end: 6, italic: true }, { start: 7, end: 11, bold: true },
+    ] };
+    const text = 'A\n🧪\nB\nC';
+    const formats = [{ start: 0, end: 2, bold: true }, { start: 2, end: 4, italic: true }, { start: 5, end: 8, bold: true }];
+    const copied = encodeRichSelection(contents, { start: 1, end: contents.text.length })!;
+    expect(copied.text).toBe(text);
+    expect(JSON.parse(copied.rich!)).toEqual({ text, formats });
+    expect(decodeRichClipboard(copied.rich!, text.replaceAll('\n', '\r\n'))).toEqual({ text, formats });
+
+    const legacy = JSON.stringify({ text: contents.text.slice(1), formats: contents.formats!.map(run => ({
+      ...run, start: run.start - 1, end: run.end - 1,
+    })) });
+    expect(decodeRichClipboard(legacy, text)).toEqual({ text, formats });
+    expect(decodeRichClipboard(legacy, text.replace('C', 'D'))).toBeNull();
+  });
+
+  it('inserts a decoded rich payload with its own marks instead of converting Markdown', () => {
+    const source = '**X** y';
+    const current: FormattedText = { text: 'abc', formats: [{ start: 0, end: 3, bold: true, underline: true }] };
+    const range = { start: 1, end: 2 };
+    const formatted = decodeRichClipboard(JSON.stringify({ text: source, formats: [{ start: 0, end: 5, italic: true }] }), source)!;
+    expect(insertMarkdown(current, range, source, formatted, 'preserve')).toEqual({
+      text: 'a**X** yc', range: { start: 8, end: 8 }, formats: [
+        { start: 0, end: 1, bold: true, underline: true }, { start: 1, end: 6, italic: true },
+        { start: 8, end: 9, bold: true, underline: true },
+      ],
+    });
+    expect(insertMarkdown(current, range, source)).toMatchObject({
+      text: 'aX yc', formats: [{ start: 0, end: 5, bold: true, underline: true }],
+    });
+  });
+
   it('reanchors as a cohort and remaps tree, box and arrow IDs', () => {
     const fragment = copyFragment(board, ['edge', 'bottom'], bounds)!;
     const pasted = pasteFragment(board, fragment, { x: 200, y: 300 });
@@ -79,11 +171,133 @@ describe('canvas clipboard data', () => {
     expect(new Set([...pasted.ids, ...pasteFragment(pasted.board, fragment, { x: 10, y: 10 }).ids]).size).toBe(10);
   });
 
-  it('fits at document limits without distorting box offsets or group anchors', () => {
+  it('clones and remaps tree offsets without translating their vectors', () => {
+    const source: Board = { ...board, trees: { group: { ...board.trees!.group,
+      offsets: { right: { x: 25, y: -11 }, left: { x: -3, y: 4 } },
+    } } };
+    const fragment = copyFragment(source, ['edge', 'bottom'], bounds)!;
+    expect(fragment.trees!.group.offsets).toEqual(source.trees!.group.offsets);
+    expect(fragment.trees!.group.offsets).not.toBe(source.trees!.group.offsets);
+    expect(fragment.trees!.group.offsets!.right).not.toBe(source.trees!.group.offsets!.right);
+    const pasted = pasteFragment(emptyBoard(), fragment, { x: 500, y: 700 });
+    const tree = Object.values(pasted.board.trees!)[0];
+    const [right, left, bottom] = tree.members;
+    expect(tree.offsets).toEqual({ [right]: { x: 25, y: -11 }, [left]: { x: -3, y: 4 } });
+    expect(tree.offsets![right]).not.toBe(fragment.trees!.group.offsets!.right);
+    expect(tree.offsets![bottom]).toBeUndefined();
+    validateBoard(pasted.board);
+    expect(copyFragment(source, ['edge'], bounds)!.trees).toBeUndefined();
+  });
+
+  it.each(['tree', 'graph'] as const)('copies and duplicates explicit %s groups and nested Graphs', (layout) => {
+    const group = { ...board.trees!.group, layout };
+    const graph: Board = {
+      ...board,
+      arrows: { ...board.arrows, back: { from: 'right', to: 'left' } },
+      trees: { group: { ...group, layout: 'graph' } },
+    };
+    const source: Board = {
+      ...board,
+      boxes: { ...board.boxes, right: { ...board.boxes.right, subboard: graph } },
+      arrows: layout === 'graph' ? graph.arrows : board.arrows,
+      trees: { group },
+    };
+    const selection = ['edge', 'bottom'];
+    const fragment = copyFragment(source, selection, bounds)!;
+    const decoded = readClipboardText(encodeFragment(fragment));
+    if (decoded.kind !== 'fragment') throw new Error('Expected a clipboard fragment.');
+    const pasted = pasteFragment(emptyBoard(), decoded.board, { x: 200, y: 300 });
+    const duplicate = duplicateSelection(source, selection, bounds);
+    for (const result of [pasted, duplicate]) {
+      const copied = Object.values(result.board.trees!).find(({ members }) => members.every(id => result.ids.includes(id)))!;
+      expect(copied.layout).toBe(layout);
+      expect(result.board.boxes[copied.members[0]].subboard).toEqual(graph);
+      expect(result.ids.filter(id => id in result.board.arrows)).toHaveLength(layout === 'graph' ? 3 : 2);
+    }
+  });
+
+  it('duplicates an entire measured tree without accessing the system clipboard', () => {
+    const source: Board = {
+      ...board,
+      boxes: {
+        ...board.boxes,
+        right: { ...board.boxes.right, aiProtected: true, formats: [{ start: 0, end: 5, bold: true }] },
+      },
+      arrows: { ...board.arrows, edge: { ...board.arrows.edge, aiProtected: true } },
+      trees: { group: { ...board.trees!.group, offsets: { right: { x: 4, y: -3 } } } },
+    };
+    const result = duplicateSelection(source, ['edge', 'bottom'], bounds, { x: 30, y: 20 });
+    const [bottom, left, right, edge, child] = result.ids;
+    expect(result.ids).toHaveLength(5);
+    expect(result.board.boxes[right]).toMatchObject({
+      x: 130, y: 30, width: 40, aiProtected: true, formats: source.boxes.right.formats,
+    });
+    expect(result.board.boxes[right].formats).not.toBe(source.boxes.right.formats);
+    expect(result.board.boxes[left]).toMatchObject({ x: 20, y: 33 });
+    expect(result.board.arrows[edge]).toEqual({ from: left, to: right, aiProtected: true });
+    expect(result.board.arrows[child]).toEqual({ from: left, to: bottom });
+    const [, duplicate] = Object.values(result.board.trees!);
+    expect(duplicate).toEqual({ x: 10, y: -30, members: [right, left, bottom], offsets: { [right]: { x: 4, y: -3 } } });
+    expect(Object.keys(source.boxes)).toHaveLength(4);
+    expect(clipboard.read).not.toHaveBeenCalled();
+    expect(clipboard.write).not.toHaveBeenCalled();
+    const fragment = copyFragment(source, ['edge'], bounds)!;
+    expect(readClipboardText(encodeFragment(fragment))).toEqual({ kind: 'fragment', board: fragment });
+    expect(duplicateSelection(source, [], bounds)).toEqual({ board: source, ids: [] });
+    const partial = duplicateSelection(source, ['right'], bounds);
+    expect(partial.board.trees).toBe(source.trees);
+    expect(partial.ids).toHaveLength(1);
+    expect(partial.board.boxes[partial.ids[0]]).toMatchObject({ x: 124, y: 34 });
+  });
+
+  it('reflects the default displacement at the coordinate limits', () => {
+    const source: Board = { schemaVersion: 1, boxes: { boundary: { x: 1_000_000, y: 1_000_000, text: 'Box' } }, arrows: {} };
+    const result = duplicateSelection(source, ['boundary'], new Map());
+    expect(result.board.boxes[result.ids[0]]).toMatchObject({ x: 999_976, y: 999_976 });
+  });
+
+  it('reflects a supplied displacement when only the opposite direction has enough room', () => {
+    const source: Board = {
+      schemaVersion: 1,
+      boxes: { boundary: { x: 1_000_000, y: 999_990, text: 'Box' } },
+      arrows: {},
+    };
+    const result = duplicateSelection(source, ['boundary'], new Map(), { x: 37.5, y: 37.5 });
+    expect(result.board.boxes[result.ids[0]]).toMatchObject({ x: 999_962.5, y: 999_952.5 });
+  });
+
+  it('keeps box travel independent of a legacy anchor at the document limit', () => {
+    const source: Board = {
+      ...board,
+      trees: { group: { ...board.trees!.group, x: 1_000_000 } },
+    };
+    const result = duplicateSelection(source, ['edge', 'bottom'], bounds, { x: 37.5, y: 37.5 });
+    const [, tree] = Object.values(result.board.trees!);
+    expect(tree).toMatchObject({ x: 1_000_000, y: -12.5 });
+    expect(tree.members.map(id => result.board.boxes[id])).toMatchObject([
+      { x: 137.5, y: 47.5 }, { x: 27.5, y: 50.5 }, { x: 37.5, y: 112.5 },
+    ]);
+  });
+
+  it('uses available group travel when neither direction can fit the full displacement', () => {
+    const source: Board = {
+      schemaVersion: 1,
+      boxes: {
+        low: { x: -999_992, y: 0, text: 'Low' },
+        high: { x: 999_998, y: 0, text: 'High' },
+      },
+      arrows: {},
+    };
+    const result = duplicateSelection(source, ['low', 'high'], new Map(), { x: 24, y: 0 });
+    const positions = result.ids.map(id => result.board.boxes[id].x).sort((first, second) => first - second);
+    expect(positions).toEqual([-1_000_000, 999_990]);
+  });
+
+  it('fits at document limits without distorting box spacing', () => {
     const fragment = copyFragment(board, ['edge', 'bottom'], bounds)!;
     const pasted = pasteFragment(emptyBoard(), fragment, { x: 1_000_000, y: -1_000_000 });
     const positions = Object.values(pasted.board.boxes).map(({ x, y }) => [x, y]);
-    expect(positions).toEqual([[999_900, -999_875], [999_890, -999_937], [1_000_000, -999_940]]);
+    expect(positions).toEqual([[999_900, -999_935], [999_890, -999_997], [1_000_000, -1_000_000]]);
     expect(Object.values(pasted.board.trees!)[0]).toMatchObject({ x: 999_880, y: -1_000_000 });
     expect(() => validateBoard(pasted.board)).not.toThrow();
   });
@@ -96,6 +310,13 @@ describe('canvas clipboard data', () => {
       expect(pasteText(board, invalid, { x: 0, y: 0 }).board).toBe(board);
     }
     expect(pasteText(board, '🧪'.repeat(32768), { x: 0, y: 0 }).ids).toHaveLength(1);
+  });
+
+  it('pastes Markdown as stored text and supported format runs', () => {
+    const result = pasteText(board, '**🧪** _label_ ~~literal~~', { x: 12, y: -24 });
+    expect(result.board.boxes[result.ids[0]]).toMatchObject({ x: 12, y: -24, text: '🧪 label ~~literal~~', formats: [
+      { start: 0, end: 2, bold: true }, { start: 3, end: 8, italic: true },
+    ] });
   });
 
   it('recognizes branded JSON without converting invalid fragments into text', () => {
@@ -137,20 +358,36 @@ describe('main clipboard bridge with a synthetic Electron pasteboard', () => {
     initBoardClipboard({ trusted: (event) => event === trustedEvent });
   });
 
-  it('commits two representations as one item, or only text for Plain Copy', async () => {
-    expect(await invoke(channels.write, board, 'unused')).toBe(true);
+  it('commits the fragment and clean plain text as one item', async () => {
+    const text = plainCopyText(board, ['bottom', 'right', 'left'], bounds);
+    expect(await invoke(channels.write, board, text)).toBe(true);
     expect(clipboard.write).toHaveBeenCalledTimes(1);
     const [item] = vi.mocked(clipboard.write).mock.calls[0][0];
     expect(item.types).toEqual([nativeType, 'text/plain']);
     const native = await (await item.getType(nativeType)).text();
-    expect(await (await item.getType('text/plain')).text()).toBe(native);
+    expect(await (await item.getType('text/plain')).text()).toBe('Left\n\nSecond paragraph\nRight\nBottom');
     expect(JSON.parse(native)).toEqual({ format: 'whiteboard-fragment', version: 1, board });
+    expect(readClipboardText(native, true)).toEqual({ kind: 'fragment', board });
 
     expect(await invoke(channels.write, null, 'First\nSecond')).toBe(true);
     expect(clipboard.write).toHaveBeenCalledTimes(2);
     const [plain] = vi.mocked(clipboard.write).mock.calls[1][0];
     expect(plain.types).toEqual(['text/plain']);
     expect(await (await plain.getType('text/plain')).text()).toBe('First\nSecond');
+  });
+
+  it('writes only the fragment when the selection has no text', async () => {
+    const arrows = copyFragment(board, ['edge'], bounds)!;
+    expect(plainCopyText(board, ['edge'], bounds)).toBe('');
+    expect(await invoke(channels.write, arrows, plainCopyText(board, ['edge'], bounds))).toBe(true);
+    const [item] = vi.mocked(clipboard.write).mock.calls[0][0];
+    expect(item.types).toEqual([nativeType]);
+    expect(readClipboardText(await (await item.getType(nativeType)).text(), true)).toEqual({ kind: 'fragment', board: arrows });
+  });
+
+  it('still pastes a fragment found as plain text, as agents and older builds write it', async () => {
+    setMockClipboard({ 'text/plain': encodeFragment(board) });
+    expect(await invoke(channels.read)).toEqual({ kind: 'fragment', board });
   });
 
   it('prefers the native format and returns empty for malformed or unsupported data', async () => {
@@ -187,7 +424,7 @@ describe('main clipboard bridge with a synthetic Electron pasteboard', () => {
   });
 });
 
-it('copies the effective positions of a tree extending beyond the coordinate range as a single translated cohort', () => {
+it('copies measured positions beyond the coordinate range as a single translated cohort', () => {
   const board: Board = {
     schemaVersion:1,
     boxes:{a:{x:0,y:1_000_000,text:'Parent'},b:{x:0,y:1_000_000,text:'Child'}},
@@ -198,7 +435,7 @@ it('copies the effective positions of a tree extending beyond the coordinate ran
   const piece=copyFragment(board,['a','b'],bounds)!;
   expect(readClipboardText(encodeFragment(piece))).toMatchObject({kind:'fragment'});
   expect(piece.boxes.b.y-piece.boxes.a.y).toBe(68);
-  expect(piece.trees!.t.y).toBe(piece.boxes.a.y);
+  expect(piece.trees!.t.y).toBe(1_000_000);
   expect(board.trees!.t.y).toBe(1_000_000);
   const pasted=pasteFragment(emptyBoard(),piece,{x:10,y:100}).board;
   expect(Object.values(pasted.boxes).map(box=>box.y).sort((a,b)=>a-b)).toEqual([100,168]);

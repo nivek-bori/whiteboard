@@ -3,8 +3,12 @@ export const workspaceShellChannels = {
   getShortcuts: 'workspace-shell:get-shortcuts',
   setShortcut: 'workspace-shell:set-shortcut',
   shortcutsChanged: 'workspace-shell:shortcuts-changed',
+  shortcutConsumed: 'workspace-shell:shortcut-consumed',
   setShortcutRecording: 'workspace-shell:set-shortcut-recording',
   nativeEdit: 'workspace-shell:native-edit',
+  setZen: 'workspace-shell:set-zen',
+  setTypewriter: 'workspace-shell:set-typewriter',
+  setTextWidthState: 'workspace-shell:set-text-width-state',
 } as const;
 
 export const shortcutNames = {
@@ -12,57 +16,87 @@ export const shortcutNames = {
   sidebar: 'Toggle Sidebar',
   switcher: 'Switch Whiteboard',
   chat: 'Open Chat',
+  'add-chat-context': 'Add to Chat Context',
   history: 'Version History',
   'name-version': 'Name Version',
-  tree: 'Tree / Untree',
   'local-graph': 'Local Graph',
   'model-picker': 'Choose Model',
   'zoom-in': 'Zoom In',
   'zoom-out': 'Zoom Out',
+  zen: 'Zen Mode',
   copy: 'Copy',
-  'plain-copy': 'Plain Copy',
   cut: 'Cut',
   paste: 'Paste',
+  duplicate: 'Duplicate',
 } as const;
 
 export type ShortcutAction = keyof typeof shortcutNames;
 export type WorkspaceShortcuts = Record<ShortcutAction, string>;
-export type WorkspaceToggle = Exclude<ShortcutAction, 'new'> | 'settings' | 'native-edit' | 'close-pane';
+export type WorkspaceToggle = Exclude<ShortcutAction, 'new'> | 'settings' | 'native-edit' | 'close-pane' | 'prohibit-ai' | 'allow-ai'
+  | 'typewriter' | 'fixed-width' | 'flexible-width';
+export type TextWidthState = 'fixed' | 'flexible' | 'mixed' | null;
+
+export function getTextWidthState(boxes: readonly { width?: number }[]): TextWidthState {
+  if (!boxes.length) return null;
+  const fixed = boxes[0].width !== undefined;
+  if (boxes.some(({ width }) => (width !== undefined) !== fixed)) return 'mixed';
+  return fixed ? 'fixed' : 'flexible';
+}
 export type ChatShortcutResult = { ok: true } | { ok: false; error: string };
-export const clipboardActions = ['copy', 'plain-copy', 'cut', 'paste'] as const;
+export const clipboardActions = ['copy', 'cut', 'paste'] as const;
 export type ClipboardAction = (typeof clipboardActions)[number];
-export type NativeEditAction = Exclude<ClipboardAction, 'plain-copy'>;
+export type NativeEditAction = ClipboardAction;
 
 export const shortcutActions = Object.keys(shortcutNames) as ShortcutAction[];
 export const defaultShortcuts: Readonly<WorkspaceShortcuts> = {
   new: 'CommandOrControl+N',
   sidebar: 'Control+S',
   switcher: 'CommandOrControl+K',
-  chat: 'CommandOrControl+Shift+J',
+  chat: 'Control+C',
+  'add-chat-context': 'CommandOrControl+Control+Shift+C',
   history: 'CommandOrControl+Shift+H',
   'name-version': 'CommandOrControl+Alt+N',
-  tree: 'CommandOrControl+T',
   'local-graph': 'CommandOrControl+L',
   'model-picker': 'CommandOrControl+/',
   'zoom-in': 'CommandOrControl+=',
   'zoom-out': 'CommandOrControl+-',
+  zen: 'CommandOrControl+.',
   copy: 'CommandOrControl+C',
-  'plain-copy': 'CommandOrControl+Shift+C',
   cut: 'CommandOrControl+X',
   paste: 'CommandOrControl+V',
+  duplicate: 'CommandOrControl+D',
 };
 export function defaultWorkspaceShortcuts(isMac: boolean): Readonly<WorkspaceShortcuts> {
-  return isMac ? defaultShortcuts : { ...defaultShortcuts, sidebar: 'CommandOrControl+Alt+S' };
+  return isMac ? defaultShortcuts : {
+    ...defaultShortcuts, chat: 'CommandOrControl+Shift+J', sidebar: 'CommandOrControl+Alt+S', 'add-chat-context': 'CommandOrControl+Alt+Shift+C',
+  };
 }
 export const settingsShortcut = 'CommandOrControl+,';
 
+export const shortcutGroups: readonly { title: string; actions: readonly ShortcutAction[] }[] = [
+  { title: 'Workspace', actions: ['new', 'sidebar', 'switcher', 'history', 'name-version'] },
+  { title: 'View', actions: ['zoom-in', 'zoom-out', 'local-graph', 'zen'] },
+  { title: 'Edit', actions: ['copy', 'cut', 'paste', 'duplicate'] },
+  { title: 'AI', actions: ['chat', 'add-chat-context', 'model-picker'] },
+];
+
+export function matchesSettingsQuery(query: string, texts: readonly string[]): boolean {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const haystack = texts.join('\n').toLowerCase();
+  return words.every((word) => haystack.includes(word));
+}
+
 export interface WorkspaceShellBridge {
   onToggle(callback: (value: WorkspaceToggle, nativeEdit?: NativeEditAction) => void): () => void;
+  onShortcutConsumed(callback: () => void): () => void;
   getShortcuts(): Promise<WorkspaceShortcuts>;
   setShortcut(action: ShortcutAction, accelerator: string): Promise<ChatShortcutResult>;
   onShortcuts(callback: (shortcuts: WorkspaceShortcuts) => void): () => void;
   setShortcutRecording(recording: boolean): Promise<void>;
   nativeEdit(action: NativeEditAction): Promise<void>;
+  setZen(zen: boolean): Promise<void>;
+  setTypewriter(enabled: boolean): Promise<void>;
+  setTextWidthState(state: TextWidthState): Promise<void>;
 }
 
 declare global {
@@ -74,6 +108,10 @@ declare global {
 const modifiers = ['CommandOrControl', 'Control', 'Alt', 'Shift'] as const;
 const primary = 'CommandOrControl+';
 const zoomInAlias = primary + 'Plus';
+export function isPaneShortcut(chord: string): boolean {
+  return /^CommandOrControl\+[1-9]$/.test(chord);
+}
+
 const nativeEditChords = new Map<string, NativeEditAction>([
   [defaultShortcuts.copy, 'copy'],
   [defaultShortcuts.cut, 'cut'],
@@ -100,7 +138,7 @@ const reservedShortcuts = new Map([
   [primary + 'W', 'Close'],
   [primary + 'Z', 'Undo'],
   [primary + 'Shift+Z', 'Redo'],
-  ['Control+Z', 'Undo'],
+  ['Control+Z', 'Fit Selection'],
   ['Control+Shift+Z', 'Redo'],
   [primary + 'Control+Z', 'Undo'],
   [primary + 'Control+Shift+Z', 'Redo'],
@@ -136,14 +174,15 @@ export function validateShortcut(
   action: ShortcutAction, value: unknown, shortcuts: Readonly<WorkspaceShortcuts>, isMac: boolean,
 ): ChatShortcutResult {
   if (typeof value !== 'string' || value.length > 40 ||
-    !/^(?:CommandOrControl\+)?(?:Control\+)?(?:Alt\+)?(?:Shift\+)?(?:[A-Z0-9=,\/\-]|Plus)$/.test(value) ||
+    !/^(?:CommandOrControl\+)?(?:Control\+)?(?:Alt\+)?(?:Shift\+)?(?:[A-Z0-9=,.\/\-]|Plus)$/.test(value) ||
     !/^(?:CommandOrControl|Control|Alt)\+/.test(value) ||
     (!isMac && value.split('+').includes('Control'))) {
     const modifierHint = isMac ? 'Command, Control, or Option' : 'Ctrl or Alt';
-    return { ok: false, error: `Use ${modifierHint} with a letter, number, +, =, −, comma, or slash.` };
+    return { ok: false, error: `Use ${modifierHint} with a letter, number, +, =, −, comma, period, or slash.` };
   }
   const nativeEdit = nativeEditForChord(value);
-  const reservedFor = nativeEdit && !isClipboardAction(action) ? shortcutNames[nativeEdit] : reservedShortcuts.get(value);
+  const reservedFor = isMac && isPaneShortcut(value) ? 'Switch Pane' :
+    nativeEdit && !isClipboardAction(action) ? shortcutNames[nativeEdit] : reservedShortcuts.get(value);
   if (reservedFor) return { ok: false, error: `That shortcut is reserved for ${reservedFor}.` };
 
   const conflict = shortcutActions.find((other) => other !== action && (
@@ -154,14 +193,14 @@ export function validateShortcut(
 
 type ShortcutKey = Pick<KeyboardEvent, 'key' | 'code' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>;
 
-const punctuationKeys: Record<string, string> = { Equal: '=', Minus: '-', Comma: ',', Slash: '/' };
+const punctuationKeys: Record<string, string> = { Equal: '=', Minus: '-', Comma: ',', Period: '.', Slash: '/' };
 
 export function shortcutFromKey(event: ShortcutKey, isMac: boolean): string {
   const fallback = /^(?:Key|Digit)([A-Z0-9])$/.exec(event.code)?.[1];
   let key = event.key.toUpperCase();
   // Option and Shift can change the glyph delivered for a physical key.
   if (key === '+') key = 'Plus';
-  else if ((event.altKey || event.shiftKey) && !/^[A-Z0-9=,\/\-]$/.test(key)) {
+  else if ((event.altKey || event.shiftKey) && !/^[A-Z0-9=,.\/\-]$/.test(key)) {
     key = fallback ?? punctuationKeys[event.code] ?? key;
   }
   const active = [isMac ? event.metaKey : event.ctrlKey, isMac && event.ctrlKey, event.altKey, event.shiftKey && key !== 'Plus'];

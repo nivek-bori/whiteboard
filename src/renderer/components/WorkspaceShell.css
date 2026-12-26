@@ -1,16 +1,60 @@
+@property --wb-title-fill {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #0f0f11;
+}
+
+.workspace-root {
+  --wb-header-height: 40px;
+  --wb-title-fade-height: 12px;
+}
+
+.wb-workspace-header,
+.pane-caption {
+  --wb-title-fill: var(--wb-black);
+  --wb-title-available: max(0px, calc(100% - 2 * var(--wb-title-clearance)));
+  background-color: var(--wb-title-fill);
+}
+
+.wb-workspace-header:hover,
+.pane-caption:hover {
+  --wb-title-fill: #18181a;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .wb-workspace-header,
+  .pane-caption { transition: --wb-title-fill 80ms ease-out; }
+}
+
+.wb-workspace-header::after,
+.pane-caption::after {
+  position: absolute;
+  inset: 100% 0 auto;
+  height: var(--wb-title-fade-height);
+  background: linear-gradient(var(--wb-title-fill),
+    color-mix(in srgb, var(--wb-title-fill) 84%, transparent) 25%,
+    color-mix(in srgb, var(--wb-title-fill) 50%, transparent) 50%,
+    color-mix(in srgb, var(--wb-title-fill) 16%, transparent) 75%,
+    transparent);
+  pointer-events: none;
+  content: '';
+}
+
 .wb-workspace-header {
+  /* Symmetric clearance keeps the title centered alongside the window controls. */
+  --wb-title-clearance: 112px;
   position: absolute;
   inset: 0 0 auto;
-  height: 40px;
+  height: var(--wb-header-height);
   pointer-events: none;
   user-select: none;
-  color: var(--wb-ink);
+  color: var(--wb-white);
   font: 13px/1.25 system-ui, sans-serif;
 }
 
 .wb-workspace-drag {
   position: absolute;
-  inset: 0 112px auto 82px;
+  inset: 0 var(--wb-title-clearance) auto 82px;
   height: 36px;
   pointer-events: auto;
   app-region: drag;
@@ -19,33 +63,101 @@
 
 .wb-workspace-filename {
   position: absolute;
-  top: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  max-width: max(0px, calc(100% - 224px));
+  inset: 12px 0 auto;
+  display: flex;
+  justify-content: center;
+  font-weight: 500;
+}
+
+.wb-board-title-text {
+  display: block;
+  min-width: 0;
+  max-width: min(var(--wb-title-available), max(20%, var(--wb-title-minimum, 0px)));
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  color: color-mix(in srgb, var(--wb-ink) 74%, var(--wb-canvas));
-  text-shadow: 0 0 4px var(--wb-canvas), 0 0 8px var(--wb-canvas);
-  font-weight: 500;
+}
+
+.wb-board-title-measure {
+  position: fixed;
+  width: max-content;
+  visibility: hidden;
+}
+
+.wb-board-title-button,
+.wb-board-title-input {
+  box-sizing: border-box;
+  pointer-events: auto;
+  app-region: no-drag;
+  -webkit-app-region: no-drag;
+  font: inherit;
+  color: inherit;
+}
+
+.wb-board-title-button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: inherit;
+}
+
+.wb-workspace-filename:has(.wb-board-title-button) { cursor: text; }
+
+.wb-board-title-input {
+  width: auto;
+  field-sizing: content;
+  min-width: min(160px, var(--wb-title-available));
+  max-width: min(60%, var(--wb-title-available));
+  border: 1px solid var(--wb-selection);
+  border-radius: 4px;
+  padding: 2px 5px;
+  background: var(--wb-title-fill);
+  text-align: center;
+  outline: none;
+}
+
+.wb-workspace-filename:has(.wb-board-title-input) {
+  top: 9px;
+}
+
+.wb-board-title-button:focus-visible {
+  outline: 1px solid var(--wb-selection);
+  outline-offset: -1px;
+  border-radius: 3px;
+}
+
+.wb-workspace-native-controls,
+.wb-workspace-actions {
+  background: #000;
+  border-radius: 7px;
+}
+
+.wb-workspace-native-controls {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 82px;
+  height: 36px;
+  border-radius: 0 0 7px 0;
+  pointer-events: none;
 }
 
 .wb-workspace-actions {
   position: absolute;
-  top: 5px;
-  right: 12px;
+  top: 0;
+  right: 0;
   display: flex;
   gap: 2px;
   pointer-events: auto;
   app-region: no-drag;
   -webkit-app-region: no-drag;
-  padding: 2px;
+  padding: 7px 14px 3px 2px;
+  border-radius: 0 0 0 7px;
 }
 
 .wb-workspace-actions button {
   appearance: none;
-  color: var(--wb-ink);
+  color: inherit;
   cursor: pointer;
   display: grid;
   place-items: center;
@@ -59,7 +171,7 @@
 
 .wb-workspace-actions button:enabled:hover,
 .wb-workspace-actions button:enabled[aria-expanded='true'] {
-  background: var(--wb-hover);
+  background: #36363b;
 }
 
 .wb-workspace-actions button:disabled {
@@ -78,7 +190,7 @@
   border-radius: 7px;
   padding: 7px 12px;
   background: var(--wb-primary-fill, #006ce5);
-  color: #fff;
+  color: var(--wb-white);
   font-weight: 600;
   cursor: pointer;
 }
@@ -100,3 +212,11 @@
   opacity: .5;
   cursor: default;
 }
+
+/* The hidden inspector still supplies the dwell area's bounds. */
+.workspace-root[data-zen] .wb-canvas-shell:not([data-inspector-revealed]) [data-selection-inspector] {
+  visibility: hidden;
+}
+
+.workspace-root[data-zen] .wb-workspace-filename,
+.workspace-root[data-zen] .pane-leaf .pane-caption { display: none; }

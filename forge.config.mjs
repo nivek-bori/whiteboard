@@ -47,7 +47,7 @@ export default {
     renderer: {
       config: {
         devtool: 'source-map', resolve,
-        module: { rules: [ts, { test: /\.css$/, use: ['style-loader', 'css-loader'] }, { test: /\.ttf$/, type: 'asset/inline' }] },
+        module: { rules: [ts, { test: /\.css$/, use: ['style-loader', 'css-loader'] }, { test: /\.(ttf|woff2)$/, type: 'asset/inline' }] },
       },
       entryPoints: [{
         html: './src/index.html', js: './src/renderer/index.tsx', name: 'main_window',

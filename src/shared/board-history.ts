@@ -10,11 +10,11 @@ export interface BoardVersion {
   time: number;
 }
 export interface HistoryBridge {
-  list(token: string): Promise<BoardVersion[]>;
-  name(token: string, name: string): Promise<void>;
-  preview(token: string, id: number): Promise<Board>;
-  restore(token: string, id: number): Promise<boolean>;
-  step(token: string, action: HistoryStep): Promise<boolean>;
+  list(token: string, path?: readonly string[]): Promise<BoardVersion[]>;
+  name(token: string, name: string, path?: readonly string[]): Promise<void>;
+  preview(token: string, id: number, path?: readonly string[]): Promise<Board>;
+  restore(token: string, id: number, path?: readonly string[]): Promise<boolean>;
+  step(token: string, action: HistoryStep, path?: readonly string[]): Promise<boolean>;
 }
 export const historyIpc = {
   list: 'board-history:list', name: 'board-history:name', preview: 'board-history:preview',

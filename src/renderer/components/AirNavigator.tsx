@@ -1,19 +1,21 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
+import { flushSync } from 'react-dom';
 import type { BoardVersion } from '../../shared/board-history';
 import { searchBoardCatalog, type BoardCatalog, type BoardCatalogEntry } from '../../shared/board-library';
 import {
-  aimAir, airArc, airEmphasis, boundIndex, selectedAirIndex, stepAir, stillAir,
-  visibleAirRows, wheelAir, wheelQuietMs, type AirMotion,
+  aimAir, airArc, boundIndex, selectedAirIndex, stepAir, stillAir, wheelAir, type AirMotion,
 } from './air-motion';
+import { airPresentation, airRowGeometry, keepsAirMotion, sameAirPresentation } from './air-frame';
 import './air-navigator.css';
 
-export type AirItem = { kind: 'file'; entry: BoardCatalogEntry } | { kind: 'version'; entry: BoardVersion; token: string };
+export type AirItem = { kind: 'file'; entry: BoardCatalogEntry } | { kind: 'version'; entry: BoardVersion; token: string; ownerPath: string[] };
 type AirView = 'switcher' | 'history';
 
 interface AirNavigatorProps {
   view: AirView;
   token: string;
+  ownerPath: string[];
   sequence: number;
   inactive: boolean;
   onSelect(view: AirView): void;
@@ -26,12 +28,60 @@ interface AirNavigatorProps {
 
 interface AirRow { key: string; title: string; subtitle: string; item: AirItem }
 interface AirGesture { cancel(): void }
+type AirArc = ReturnType<typeof airArc>;
+interface AirViewport { rows: AirRow[]; arc: AirArc; view: AirView; scope: string }
 const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const normalizeSearch = (value: string) => value.trim().normalize('NFC').toLowerCase();
 
 function message(error: unknown, fallback: string) {
   const text = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
   return text.replace(/^Error invoking remote method .*?: Error: /, '') || fallback;
+}
+
+function queueListing<T>(load: () => Promise<T>, accept: (listing: T) => void, fail: (error: unknown) => void) {
+  let active = true;
+  let running = false;
+  let queued = false;
+  async function drain() {
+    running = true;
+    do {
+      queued = false;
+      try {
+        const listing = await load();
+        if (active) accept(listing);
+      } catch (error) {
+        if (active) fail(error);
+      }
+    } while (active && queued);
+    running = false;
+  }
+  return {
+    refresh() {
+      if (!active) return;
+      if (running) queued = true;
+      else void drain();
+    },
+    dispose() { active = false; },
+  };
+}
+
+function sameCatalog(a: BoardCatalog | undefined, b: BoardCatalog) {
+  return a === b || !!a && a.entries.length === b.entries.length &&
+    a.unavailableFolders.length === b.unavailableFolders.length &&
+    b.unavailableFolders.every((folder, index) => folder === a.unavailableFolders[index]) &&
+    b.entries.every((entry, index) => {
+      const previous = a.entries[index];
+      return entry === previous || entry.path === previous.path && entry.filename === previous.filename &&
+        entry.displayPath === previous.displayPath && entry.current === previous.current && entry.folder === previous.folder;
+    });
+}
+
+function sameVersions(a: BoardVersion[], b: BoardVersion[]) {
+  return a === b || a.length === b.length && b.every((entry, index) => {
+    const previous = a[index];
+    return entry === previous || entry.id === previous.id && entry.frame === previous.frame &&
+      entry.name === previous.name && entry.kind === previous.kind && entry.time === previous.time;
+  });
 }
 
 const icons = {
@@ -46,31 +96,39 @@ function Icon({ name }: { name: keyof typeof icons }) {
 
 export function AirNavigator(props: AirNavigatorProps) {
   const { view, token, sequence, inactive, onSelect, onDismiss } = props;
+  const scope = JSON.stringify([token, props.ownerPath]);
   const latest = useRef(props);
   latest.current = props;
   const dialog = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const results = useRef<HTMLDivElement>(null);
   const mounted = useRef(false);
   const pending = useRef(false);
   const gesture = useRef<AirGesture | null>(null);
   const listId = useId();
   const [catalog, setCatalog] = useState<BoardCatalog>();
   const [catalogError, setCatalogError] = useState('');
-  const [history, setHistory] = useState<{ token: string; entries: BoardVersion[] }>();
+  const [history, setHistory] = useState<{ scope: string; ownerPath: string[]; entries: BoardVersion[] }>();
+  const lastHistory = useRef<typeof history>(undefined);
+  const refreshHistory = useRef<() => void>(undefined);
   const [historyError, setHistoryError] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [frozen, setFrozen] = useState<AirRow[]>();
+  const [frozen, setFrozen] = useState<Pick<AirViewport, 'rows' | 'view' | 'scope'>>();
   const [queries, setQueries] = useState<Record<AirView, string>>({ switcher: '', history: '' });
   const [composition, setComposition] = useState<string>();
   const selected = useRef<Partial<Record<AirView, string>>>({});
   const motion = useRef<AirMotion>(stillAir(0));
-  const [painted, setPainted] = useState(motion.current);
   const frame = useRef(0);
+  const steppedAt = useRef(0);
   const reduced = useRef(false);
-  const wheel = useRef({ target: 0, at: -Infinity });
   const [arc, setArc] = useState(() => airArc(800, 600));
+  const [presentation, setPresentation] = useState(() => airPresentation(stillAir(0), 0, arc.slots));
+  const committed = useRef(presentation);
+  const viewport = useRef<AirViewport>({ rows: [], arc, view, scope });
+  const painted = useRef<{ rows: AirRow[]; arc: AirArc; position: number }>(undefined);
+  const rowStyles = useRef(new WeakMap<Element, ReturnType<typeof airRowGeometry>>());
 
   const stopAnimation = useCallback(() => {
     cancelAnimationFrame(frame.current);
@@ -89,7 +147,15 @@ export function AirNavigator(props: AirNavigatorProps) {
   useLayoutEffect(() => {
     const root = dialog.current;
     if (!root) return;
-    const measure = () => setArc(airArc(root.clientWidth, root.clientHeight));
+    let width = -1;
+    let height = -1;
+    const measure = () => {
+      const { clientWidth, clientHeight } = root;
+      if (width === clientWidth && height === clientHeight) return;
+      width = clientWidth;
+      height = clientHeight;
+      setArc(airArc(width, height));
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(root);
@@ -97,28 +163,29 @@ export function AirNavigator(props: AirNavigatorProps) {
   }, []);
 
   useEffect(() => {
-    let active = true;
-    let request = 0;
-    async function refresh() {
-      const revision = ++request;
-      try {
-        const catalog = await window.boardLibrary.list();
-        if (active && revision === request) {
-          // Refocusing the window or finishing an autosave can repeat the
-          // same listing during a gesture. Preserve row identity and momentum.
-          setCatalog(previous => previous && JSON.stringify(previous) === JSON.stringify(catalog)
-            ? previous : catalog);
-          setCatalogError('');
-        }
-      } catch (e) {
-        if (active && revision === request) setCatalogError(message(e, 'Couldn’t load whiteboards.'));
+    let snapshot: BoardCatalog | undefined;
+    let error = '';
+    const { refresh, dispose } = queueListing(() => window.boardLibrary.list(), listing => {
+      if (!sameCatalog(snapshot, listing)) {
+        snapshot = listing;
+        setCatalog(listing);
       }
-    }
+      if (error) {
+        error = '';
+        setCatalogError('');
+      }
+    }, cause => {
+      const next = message(cause, 'Couldn’t load whiteboards.');
+      if (next !== error) {
+        error = next;
+        setCatalogError(next);
+      }
+    });
     const unsubscribe = window.boardLibrary.onRefresh(refresh);
     window.addEventListener('focus', refresh);
     void refresh();
     return () => {
-      active = false;
+      dispose();
       unsubscribe();
       window.removeEventListener('focus', refresh);
     };
@@ -126,78 +193,152 @@ export function AirNavigator(props: AirNavigatorProps) {
 
   useEffect(() => {
     if (view !== 'history' || !token) return;
-    let active = true;
+    let error = '';
     setHistoryError('');
-    void window.boardHistory.list(token).then(entries => {
-      if (active) setHistory(previous => previous?.token === token &&
-        JSON.stringify(previous.entries) === JSON.stringify(entries) ? previous : {token,entries});
-    }).catch(e => {
-      if (active) setHistoryError(message(e, 'Couldn’t load version history.'));
+    const { ownerPath } = latest.current;
+    const { refresh, dispose } = queueListing(() => window.boardHistory.list(token, ownerPath), entries => {
+      const previous = lastHistory.current;
+      if (previous?.scope !== scope || !sameVersions(previous.entries, entries)) {
+        const snapshot = { scope, ownerPath, entries };
+        lastHistory.current = snapshot;
+        setHistory(snapshot);
+      }
+      if (error) {
+        error = '';
+        setHistoryError('');
+      }
+    }, cause => {
+      const next = message(cause, 'Couldn’t load version history.');
+      if (next !== error) {
+        error = next;
+        setHistoryError(next);
+      }
     });
-    return () => { active = false; };
-  }, [view, token, sequence]);
+    refreshHistory.current = refresh;
+    return () => { dispose(); refreshHistory.current = undefined; };
+  }, [view, token, scope]);
+
+  useEffect(() => {
+    refreshHistory.current?.();
+  }, [view, scope, sequence]);
 
   const query = queries[view];
   const files = useMemo(() => searchBoardCatalog(catalog?.entries ?? [], queries.switcher).map((entry): AirRow => ({
-    key: entry.path, title: entry.filename, subtitle: entry.displayPath ?? entry.path, item: { kind: 'file', entry },
+    key: entry.path, title: entry.filename.replace(/\.whiteboard$/i, ""), subtitle: entry.displayPath ?? entry.path, item: { kind: 'file', entry },
   })), [catalog, queries.switcher]);
+  const versionRows = useMemo(() => {
+    if (history?.scope !== scope) return [];
+    return history.entries.map(entry => {
+      const subtitle = dates.format(entry.time);
+      const row: AirRow = { key: `${scope}:${entry.id}`, title: entry.name, subtitle,
+        item: { kind: 'version', entry, token, ownerPath: history.ownerPath } };
+      return { row, search: normalizeSearch(`${entry.name} ${subtitle}`) };
+    });
+  }, [history, token, scope]);
   const versions = useMemo(() => {
     const term = normalizeSearch(queries.history);
-    return (history?.token === token ? history.entries : []).flatMap((entry): AirRow[] => {
-      const subtitle = dates.format(entry.time);
-      if (!normalizeSearch(`${entry.name} ${subtitle}`).includes(term)) return [];
-      return [{ key: `${token}:${entry.id}`, title: entry.name, subtitle, item: { kind: 'version', entry, token } }];
-    });
-  }, [queries.history, history, token]);
-  const rows = frozen ?? (view === 'switcher' ? files : versions);
+    return versionRows.filter(entry => entry.search.includes(term)).map(entry => entry.row);
+  }, [queries.history, versionRows]);
+  const rows = frozen?.view === view && frozen.scope === scope ? frozen.rows : view === 'switcher' ? files : versions;
 
-  const paint = useCallback((next: AirMotion) => {
+  const paint = useCallback((next: AirMotion, sync = false) => {
     motion.current = next;
-    setPainted(next);
+    const { rows, arc } = viewport.current;
+    const layout = airPresentation(next, rows.length, arc.slots);
+    if (!sameAirPresentation(layout, committed.current)) {
+      // Commit a row-window or selection change before the browser can hit-test
+      // these coordinates. The layout effect paints newly mounted rows.
+      if (sync) flushSync(() => setPresentation(layout));
+      else setPresentation(layout);
+      return;
+    }
+    const previous = painted.current;
+    if (previous?.position === next.position && previous.arc === arc && previous.rows === rows) return;
+    const buttons = results.current?.children;
+    if (!buttons) return;
+
+    for (let slot = 0; slot < buttons.length; slot++) {
+      const button = buttons[slot] as HTMLButtonElement;
+      const geometry = airRowGeometry(next.position, layout.start + slot, arc);
+      const prior = rowStyles.current.get(button);
+      if (prior?.x !== geometry.x) button.style.setProperty('--air-x', `${geometry.x}px`);
+      if (prior?.y !== geometry.y) button.style.setProperty('--air-y', `${geometry.y}px`);
+      if (prior?.emphasis !== geometry.emphasis) button.style.setProperty('--air-emphasis', String(geometry.emphasis));
+      if (prior?.opacity !== geometry.opacity) button.style.opacity = String(geometry.opacity);
+      if ((prior?.interactive ?? true) !== geometry.interactive) button.style.pointerEvents = geometry.interactive ? '' : 'none';
+      rowStyles.current.set(button, geometry);
+    }
+    painted.current = { position: next.position, arc, rows };
   }, []);
 
-  const selectImmediately = useCallback((index: number) => {
+  const selectImmediately = useCallback((position: number) => {
     stopAnimation();
-    selected.current[view] = rows[index]?.key;
-    paint(stillAir(index));
-  }, [paint, rows, stopAnimation, view]);
+    const { rows, view } = viewport.current;
+    const next = stillAir(position);
+    selected.current[view] = rows[selectedAirIndex(next)]?.key;
+    paint(next);
+  }, [paint, stopAnimation]);
 
   useLayoutEffect(() => {
-    const index = rows.findIndex(row => row.key === selected.current[view]);
-    selectImmediately(Math.max(0, index));
-    wheel.current.at = -Infinity;
-  }, [rows, view, selectImmediately]);
+    const previous = viewport.current;
+    viewport.current = { rows, view, scope, arc };
+    if (committed.current.start !== presentation.start || committed.current.end !== presentation.end) {
+      painted.current = undefined;
+    }
+    committed.current = presentation;
+    const key = selected.current[view];
+    if (previous.view !== view || (view === 'history' && previous.scope !== scope) ||
+        (previous.rows !== rows && (key === undefined || !keepsAirMotion(motion.current, previous.rows, rows)))) {
+      selectImmediately(Math.max(0, rows.findIndex(row => row.key === key)));
+    } else {
+      paint(motion.current);
+    }
+  }, [arc, paint, presentation, rows, selectImmediately, scope, view]);
 
   useLayoutEffect(() => {
     gesture.current?.cancel();
     if (inactive) {
       stopAnimation();
-      paint(stillAir(selectedAirIndex(motion.current)));
+      const current = motion.current;
+      paint(stillAir(current.phase === 'selection' ? current.target : current.position));
     } else input.current?.focus({ preventScroll: true });
     setComposition(undefined);
-  }, [view, token, inactive, paint, stopAnimation]);
+  }, [view, scope, inactive, paint, stopAnimation]);
 
-  useLayoutEffect(() => { setError(''); }, [view, token]);
+  useLayoutEffect(() => { setError(''); }, [view, token, scope]);
 
-  const animate = useCallback(() => {
-    if (frame.current || gesture.current) return;
-    let last = performance.now();
-    function tick(now: number) {
-      const next = stepAir(motion.current, (now - last) / 1000, now, rows.length);
-      last = now;
-      selected.current[view] = rows[selectedAirIndex(next)]?.key;
-      paint(next);
-      frame.current = next.phase === 'idle' ? 0 : requestAnimationFrame(tick);
+  const animate = useCallback((start = performance.now()) => {
+    if (frame.current || gesture.current || motion.current.phase === 'idle') return;
+    if (reduced.current) {
+      selectImmediately(boundIndex(motion.current.target, viewport.current.rows.length));
+      return;
+    }
+    steppedAt.current = start;
+    function tick() {
+      const now = performance.now();
+      const currentFrame = frame.current;
+      const { rows, view } = viewport.current;
+      const previous = motion.current;
+      const next = stepAir(previous, (now - steppedAt.current) / 1000, rows.length);
+      steppedAt.current = now;
+      if (next !== previous) {
+        const index = selectedAirIndex(next);
+        if (index !== selectedAirIndex(previous)) selected.current[view] = rows[index]?.key;
+        paint(next, true);
+      }
+      if (frame.current === currentFrame) {
+        frame.current = motion.current.phase === 'idle' ? 0 : requestAnimationFrame(tick);
+      }
     }
     frame.current = requestAnimationFrame(tick);
-  }, [paint, rows, view]);
+  }, [paint, selectImmediately]);
 
   useLayoutEffect(() => {
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
     function update() {
       reduced.current = preference.matches;
       if (preference.matches && motion.current.phase !== 'idle' && !gesture.current) {
-        selectImmediately(boundIndex(Math.round(motion.current.target), rows.length));
+        selectImmediately(boundIndex(motion.current.target, rows.length));
       }
     }
     update();
@@ -211,33 +352,37 @@ export function AirNavigator(props: AirNavigatorProps) {
     function scroll(event: WheelEvent) {
       event.stopPropagation();
       event.preventDefault();
-      if (pending.current || gesture.current || rows.length < 2 || event.ctrlKey ||
-          !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+      const { rows, view } = viewport.current;
+      const wheelDelta = event.shiftKey && Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+      if (pending.current || gesture.current || rows.length < 2 ||
+          !wheelDelta || (!event.shiftKey && Math.abs(event.deltaX) > Math.abs(event.deltaY))) return;
       const now = performance.now();
-      const delta = event.deltaMode === 1 ? event.deltaY / 3 : event.deltaMode === 2 ? event.deltaY * 3 : event.deltaY / 100;
-      if (reduced.current) {
-        const previous = now - wheel.current.at >= wheelQuietMs ? motion.current.position : wheel.current.target;
-        const target = boundIndex(previous + delta, rows.length);
-        wheel.current = { target, at: now };
-        const index = Math.round(target);
-        if (index !== motion.current.position) selectImmediately(index);
-      } else {
-        const next = wheelAir(motion.current, delta, rows.length, now);
-        if (next === motion.current) return;
-        motion.current = next;
-        animate();
-      }
+      const delta = event.deltaMode === 1 ? wheelDelta / 3 : event.deltaMode === 2 ? wheelDelta * 3 : wheelDelta / 100;
+      const previous = motion.current;
+      // Apply the elapsed time to the old wheel target before changing it.
+      const current = frame.current && previous.phase === 'wheel'
+        ? stepAir(previous, (now - steppedAt.current) / 1000, rows.length)
+        : previous;
+      const next = wheelAir(current, delta, rows.length, reduced.current);
+      if (next === previous) return;
+      steppedAt.current = now;
+      selected.current[view] = rows[selectedAirIndex(next)]?.key;
+      paint(next, true);
+      if (next.phase === 'idle') stopAnimation();
+      else animate(now);
     }
     root.addEventListener('wheel', scroll, { passive: false });
     return () => root.removeEventListener('wheel', scroll);
-  }, [animate, inactive, rows.length, selectImmediately]);
+  }, [animate, inactive, paint, stopAnimation]);
 
   function select(index: number) {
     index = boundIndex(index, rows.length);
     selected.current[view] = rows[index]?.key;
     if (reduced.current || Math.abs(index - motion.current.position) < .002) selectImmediately(index);
     else {
-      motion.current = aimAir(motion.current, index);
+      const next = aimAir(motion.current, index);
+      if (next === motion.current) return;
+      paint(next);
       animate();
     }
   }
@@ -288,7 +433,7 @@ export function AirNavigator(props: AirNavigatorProps) {
     const listeners = new AbortController();
     let dragging = false;
     stopAnimation();
-    setFrozen(rows);
+    setFrozen({ rows, view, scope });
 
     function release() {
       gesture.current = null;
@@ -336,14 +481,18 @@ export function AirNavigator(props: AirNavigatorProps) {
       if (event.pointerId === pointerId) cancel();
     }
 
-    const options = { signal: listeners.signal };
+    function loseCapture(event: PointerEvent) {
+      if (event.target === root && event.buttons === 0) cancelPointer(event);
+    }
+
+    const options = { capture: true, signal: listeners.signal };
     gesture.current = { cancel };
     input.current?.focus({ preventScroll: true });
     window.addEventListener('pointermove', move, options);
     window.addEventListener('pointerup', up, options);
     window.addEventListener('pointercancel', cancelPointer, options);
     window.addEventListener('blur', cancel, options);
-    root.addEventListener('lostpointercapture', cancelPointer, options);
+    root.addEventListener('lostpointercapture', loseCapture, options);
   }
 
   function updateQuery(value: string) {
@@ -367,10 +516,9 @@ export function AirNavigator(props: AirNavigatorProps) {
     const source = event.target as HTMLElement;
     const editor = input.current;
     const index = selectedAirIndex(motion.current);
-    const move = motion.current.phase === 'selection' ? motion.current.target : index;
     const destinations: Record<string, number> = {
-      ArrowUp: move - 1, ArrowDown: move + 1, Home: 0, End: rows.length - 1,
-      PageUp: move - arc.slots, PageDown: move + arc.slots,
+      ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: rows.length - 1,
+      PageUp: index - arc.slots, PageDown: index + arc.slots,
     };
     if (!event.shiftKey && Object.hasOwn(destinations, key) && !(source === editor && (key === 'Home' || key === 'End'))) {
       consume();
@@ -388,24 +536,27 @@ export function AirNavigator(props: AirNavigatorProps) {
   }
 
   const isFiles = view === 'switcher';
-  const loading = isFiles ? !catalog : !!token && history?.token !== token;
+  const loading = isFiles ? !catalog : !!token && history?.scope !== scope;
   const loadError = isFiles ? catalogError : historyError;
-  const totalCount = isFiles ? catalog?.entries.length : history?.token === token ? history.entries.length : 0;
+  const totalCount = isFiles ? catalog?.entries.length : history?.scope === scope ? history.entries.length : 0;
   const searchLabel = isFiles ? 'Search whiteboards' : 'Search versions';
-  const activeIndex = rows.length ? boundIndex(selectedAirIndex(painted), rows.length) : -1;
-  const visible = visibleAirRows(painted.position, rows.length, arc.slots);
-  const activeId = visible.some(row => row.index === activeIndex) ? `${listId}-${activeIndex}` : undefined;
-  const variables = {
+  const activeIndex = rows.length ? boundIndex(presentation.activeIndex, rows.length) : -1;
+  const visible = rows.slice(presentation.start, presentation.end);
+  const activeId = activeIndex >= presentation.start && activeIndex < presentation.start + visible.length
+    ? `${listId}-${activeIndex}` : undefined;
+  const digits = Math.max(2, String(totalCount ?? 0).length);
+  const variables = useMemo(() => ({
     '--air-left': `${arc.left}px`, '--air-top': `${arc.top}px`, '--air-tools-top': `${arc.toolsTop}px`,
     '--air-height': `${arc.trackHeight}px`, '--air-footer-bottom': `${arc.footerBottom}px`,
     '--air-row-width': `${arc.rowWidth}px`, '--air-row-height': `${arc.rowHeight}px`,
     '--air-center-x': `${arc.center.x}px`, '--air-center-y': `${arc.top + arc.center.y}px`,
-    '--air-confirm-from': `${arc.confirmFrom}px`, '--air-digits': Math.max(2, String(totalCount ?? 0).length),
-  } as CSSProperties;
+    '--air-confirm-from': `${arc.confirmFrom}px`, '--air-tools-width': `${arc.toolsWidth}px`, '--air-fade': `${arc.fade}px`,
+    '--air-digits': digits,
+  } as CSSProperties), [arc, digits]);
 
   return <section ref={dialog} role="dialog" aria-label={isFiles ? 'Whiteboards' : 'Version History'}
     className={`air-navigator${dragging ? ' air-navigator--dragging' : ''}`} style={variables} inert={inactive}
-    data-workspace-controls data-air-moving={painted.phase !== 'idle'} onKeyDown={handleKey}>
+    data-workspace-controls data-air-moving={presentation.moving} onKeyDown={handleKey}>
     <div className="air-navigator-backdrop" aria-hidden="true" />
     {activeIndex >= 0 && <div className="air-navigator-confirm-area" aria-hidden="true"
       onClick={() => activate(selectedAirIndex(motion.current))} />}
@@ -427,17 +578,13 @@ export function AirNavigator(props: AirNavigatorProps) {
       </label>
     </header>
     <svg className="air-navigator-track" aria-hidden="true"><path d={arc.path} /></svg>
-    <div id={listId} className="air-navigator-results" role="listbox" aria-label="Results" aria-busy={loading && !loadError}>
-      {visible.map(({ index, offset, opacity }) => {
-        const row = rows[index];
-        const { x, y } = arc.point(offset);
-        const emphasis = airEmphasis(painted.position, painted.velocity, index);
+    <div ref={results} id={listId} className="air-navigator-results" role="listbox" aria-label="Results" aria-busy={loading && !loadError}>
+      {visible.map((row, slot) => {
+        const index = presentation.start + slot;
         return <button key={row.key} id={`${listId}-${index}`} type="button" role="option" data-air-result={index}
           className="air-navigator-result" tabIndex={-1} aria-selected={index === activeIndex} aria-posinset={index + 1}
           aria-setsize={rows.length} aria-label={`${row.title}, ${row.subtitle}`} title={row.subtitle}
-          onPointerDown={event => hold(event, row, index)} onClick={event => { if (event.detail === 0) pick(index); }}
-          style={{ '--air-x': `${x}px`, '--air-y': `${y}px`, '--air-emphasis': emphasis,
-            opacity, pointerEvents: opacity > .3 ? undefined : 'none' } as CSSProperties}>
+          onPointerDown={event => hold(event, row, index)} onClick={event => { if (event.detail === 0) pick(index); }}>
           <span className="air-navigator-dot" aria-hidden="true" />
           <span className="air-navigator-number" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
           <span className="air-navigator-copy">

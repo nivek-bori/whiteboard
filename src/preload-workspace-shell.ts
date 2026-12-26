@@ -11,11 +11,15 @@ function subscribe<T extends unknown[]>(channel: string, callback: (...args: T) 
 
 const bridge: WorkspaceShellBridge = {
   onToggle: (callback) => subscribe(workspaceShellChannels.toggle, callback),
+  onShortcutConsumed: (callback) => subscribe(workspaceShellChannels.shortcutConsumed, callback),
   getShortcuts: () => ipcRenderer.invoke(workspaceShellChannels.getShortcuts),
   setShortcut: (action, accelerator) => ipcRenderer.invoke(workspaceShellChannels.setShortcut, action, accelerator),
   onShortcuts: (callback) => subscribe(workspaceShellChannels.shortcutsChanged, callback),
   setShortcutRecording: (recording) => ipcRenderer.invoke(workspaceShellChannels.setShortcutRecording, recording),
   nativeEdit: (action) => ipcRenderer.invoke(workspaceShellChannels.nativeEdit, action),
+  setZen: (zen) => ipcRenderer.invoke(workspaceShellChannels.setZen, zen),
+  setTypewriter: (enabled) => ipcRenderer.invoke(workspaceShellChannels.setTypewriter, enabled),
+  setTextWidthState: (state) => ipcRenderer.invoke(workspaceShellChannels.setTextWidthState, state),
 };
 
 contextBridge.exposeInMainWorld('workspaceShell', bridge);

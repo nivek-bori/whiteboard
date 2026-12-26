@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { CodexConnection, CodexReply, CodexSendOptions } from '../../shared/codex-chat';
+import { chatScopeKey, type CodexConnection, type CodexReply, type CodexSendOptions } from '../../shared/codex-chat';
 
 type CheckAction = 'connect' | 'chooseBinary';
 
@@ -35,10 +35,11 @@ export function useCodexConnection(token: string | undefined, visible: boolean) 
   }, [visible, status, check]);
 
   async function send(source: string, message: string, options?: CodexSendOptions): Promise<CodexReply> {
-    if (status?.state !== 'ready' || checkingRef.current || sends.current.has(source)) {
+    const key = chatScopeKey(source, options?.boardPath);
+    if (status?.state !== 'ready' || checkingRef.current || sends.current.has(key)) {
       return { kind: 'error', detail: 'Check the Codex connection and try again.' };
     }
-    sends.current.add(source);
+    sends.current.add(key);
     setSending(true);
     try {
       let reply: CodexReply;
@@ -52,7 +53,7 @@ export function useCodexConnection(token: string | undefined, visible: boolean) 
       }
       return reply;
     } finally {
-      sends.current.delete(source);
+      sends.current.delete(key);
       setSending(sends.current.size > 0);
     }
   }

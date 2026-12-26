@@ -118,7 +118,7 @@ test('tree router shares bends between pointer previews and canvas selection', a
   await page.getByTestId('canvas').dispatchEvent('wheel', {
     ctrlKey: true, deltaY: 500, clientX: target.x, clientY: target.y, bubbles: true, cancelable: true,
   });
-  await expect(page.getByRole('button', { name: 'Zoom 10%' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Zoom 5%' })).toBeVisible();
   await verifyStroke(arrow, wall);
   await expect(blocked).toHaveAttribute('data-blocked-count', '1');
 });

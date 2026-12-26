@@ -1,13 +1,18 @@
-import type { TreeLayoutChange, TreeLayoutMode } from './tree-layout-mode';
 import type { Board } from './board';
+import type { WorkspaceLayout, WorkspaceStart } from './workspace-session';
 
 export const ipc = {
   start: 'boards:start',
-  setTreeLayout: 'boards:set-tree-layout',
+  startWorkspace: 'boards:start-workspace',
+  workspaceReady: 'boards:workspace-ready',
+  rememberWorkspace: 'boards:remember-workspace',
+  workspaceCaptureCancelled: 'boards:workspace-capture-cancelled',
   state: 'boards:state',
   update: 'boards:update',
   reload: 'boards:reload',
   action: 'boards:action',
+  rename: 'boards:rename',
+  titleEditing: 'boards:title-editing',
   editor: 'boards:editor',
   editorResult: 'boards:editor-result',
   edit: 'boards:edit',
@@ -39,7 +44,6 @@ export interface WindowState extends DocumentState {
   sequence: number;
   canUndo: boolean;
   historyFrame?: number;
-  layoutMode: TreeLayoutMode;
 }
 
 export const initialPaneId = 'main';
@@ -65,6 +69,9 @@ export interface EditorUpdate {
   activityVersion: number;
   active: boolean;
   board?: Board;
+  /** Save grouped box coordinates without creating a history edit. */
+  /** Updates carry a newer board. A matching finish can omit the board at the current generation. */
+  textEdit?: { id: string; phase: 'update' | 'finish' };
 }
 
 export interface ReloadResponse extends EditorUpdate {
@@ -72,21 +79,28 @@ export interface ReloadResponse extends EditorUpdate {
 }
 
 export type EditorCommand =
-  | { action: 'finish' | 'allow-use-disk' }
-  | { action: 'apply-codex' | 'apply-history'; revision: number; generation: number; board: Board };
+  | { action: 'finish' }
+  | { action: 'allow-use-disk' }
+  | { action: 'apply-codex' | 'apply-history'; path: string[]; revision: number; generation: number; board: Board };
 
-export type EditorRequest = EditorCommand & { id: number; token: string; expiresAt: number };
+export type EditorRequest = (EditorCommand | { action: 'capture-workspace' }) & { id: number; token: string; expiresAt: number };
 
 export interface EditorResult {
   id: number;
   token: string;
   allowed: boolean;
+  workspace?: WorkspaceLayout;
 }
 
 export interface BoardBridge {
   start(): Promise<WindowState>;
-  setTreeLayout(change: TreeLayoutChange): Promise<void>;
+  startWorkspace(): Promise<WorkspaceStart>;
+  workspaceReady(): Promise<void>;
+  rememberWorkspace(layout: WorkspaceLayout, beforeUnload?: boolean): void;
+  onWorkspaceCaptureCancelled(callback: () => void): () => void;
   action(action: FileAction, token: string): Promise<void | boolean>;
+  rename(paneId: string, token: string, name: string): Promise<boolean>;
+  setTitleEditing(editing: boolean): void;
   update(update: EditorUpdate): void;
   acknowledgeReload(response: ReloadResponse): void;
   editorResult(result: EditorResult): void;

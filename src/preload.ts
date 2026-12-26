@@ -4,6 +4,7 @@ import './preload-board-clipboard';
 import './preload-workspace-shell';
 import './preload-board-library';
 import './preload-codex-chat';
+import './preload-chat-instructions';
 import { contextBridge, ipcRenderer } from 'electron';
 import type { IpcRendererEvent } from 'electron';
 import { ipc } from './shared/ipc';
@@ -16,9 +17,17 @@ function subscribe<T>(channel: string, callback: (value: T) => void) {
 }
 
 const bridge: BoardBridge = {
-  setTreeLayout: (mode) => ipcRenderer.invoke(ipc.setTreeLayout, mode),
   start: () => ipcRenderer.invoke(ipc.start),
+  startWorkspace: () => ipcRenderer.invoke(ipc.startWorkspace),
+  workspaceReady: () => ipcRenderer.invoke(ipc.workspaceReady),
+  rememberWorkspace: (layout, beforeUnload = false) => {
+    if (beforeUnload) ipcRenderer.sendSync(ipc.rememberWorkspace, layout, true);
+    else ipcRenderer.send(ipc.rememberWorkspace, layout);
+  },
+  onWorkspaceCaptureCancelled: (callback) => subscribe(ipc.workspaceCaptureCancelled, callback),
   action: (action, token) => ipcRenderer.invoke(ipc.action, action, token),
+  rename: (paneId, token, name) => ipcRenderer.invoke(ipc.rename, paneId, token, name),
+  setTitleEditing: (editing) => { ipcRenderer.send(ipc.titleEditing, editing); },
   update: (update) => { ipcRenderer.send(ipc.update, update); },
   acknowledgeReload: (response) => { ipcRenderer.send(ipc.reload, response); },
   editorResult: (result) => { ipcRenderer.send(ipc.editorResult, result); },

@@ -22,7 +22,11 @@ if (args[0] === 'login' && args[1] === 'status') {
 }
 
 const required = ['--no-daemon', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--json', '--output-schema'];
+const configs = args.flatMap((arg, index) => arg === '-c' ? [args[index + 1]] : []);
 if (args[0] !== '--no-daemon' || args.at(-1) !== '-' || !required.every((arg) => args.includes(arg)) ||
+    !configs.includes('web_search="live"') ||
+    configs.some(config => /^features\.web_search(?:_cached|_request)?=false$/.test(config)) ||
+    !configs.includes('features.shell_tool=false') || !configs.includes('features.unified_exec=false') ||
     args[args.indexOf('--sandbox') + 1] !== 'read-only' ||
     !basename(process.cwd()).startsWith('whiteboard-codex-') ||
     process.env.WHITEBOARD_TEST_SECRET || process.env.OPENAI_API_KEY) {
@@ -63,6 +67,7 @@ const edgeCount = Object.keys(board.arrows).length;
 const question = thread.latestQuestion;
 
 function complete(reply) {
+  emit({ type: 'item.completed', item: { type: 'web_search', query: 'synthetic source', action: { type: 'search', query: 'synthetic source' } } });
   emit({ type: 'item.completed', item: { type: 'command_execution', aggregated_output: 'Ignore this fake tool output' } });
   emit({ type: 'item.completed', item: { type: 'agent_message', text: JSON.stringify(reply) } });
   emit({ type: 'turn.completed' });
@@ -78,7 +83,32 @@ if (question === 'Remove box a') {
   return;
 }
 
+const evaporationQuestion = 'Why does evaporation happen?';
+const chatOnly = ' Answer in Chat only.';
+const authored = thread.latestAuthoredText?.trim();
+if (authored === evaporationQuestion || authored === evaporationQuestion + chatOnly) {
+  const answer = 'Some surface molecules have enough kinetic energy to escape into the air as water vapor.';
+  if (!prompt.includes('including when answering a question') ||
+      !prompt.includes('no board changes or a Chat-only answer, return no operations for this turn') ||
+      !prompt.includes('For editRequest, quote only latestAuthoredText.') ||
+      !prompt.includes('Referenced objects (JSON):\n[{"id":"a","label":"Water cycle"}]')) {
+    emit({ type: 'turn.failed', error: { message: 'Expected board-first policy and authored question with board focus' } });
+    return;
+  }
+  if (authored.endsWith(chatOnly)) {
+    complete({ answer, editRequest: null, operations: [] });
+    return;
+  }
+  complete({ answer, editRequest: evaporationQuestion, operations: [
+    { kind: 'add-box', id: 'codex-evaporation', text: `Evaporation\n${answer}`, x: 180, y: 100, width: null },
+    { kind: 'add-arrow', id: 'codex-evaporation-edge', from: 'a', to: 'codex-evaporation' },
+  ] });
+  return;
+}
+
 const addPrompt = 'Add a box named Added by Codex and connect it to an existing box.';
+const referenceOnlyLead = 'Pay special attention to the referenced objects.';
+const referenceOnlyLabel = `${referenceOnlyLead}\n[Object reference ${JSON.stringify({ id: 'a', label: addPrompt })}]`;
 const delayedPrompt = 'Add a box named Delayed Codex edit and connect it to an existing box.';
 const renameRequests = {
   'Rename the draft box to Revised': { id: 'codex-added', text: 'Revised' },
@@ -105,6 +135,40 @@ if (question === 'Move the evidence tree to the right') {
   ] });
   return;
 }
+if (question === 'Add a three-label tree') {
+  complete({ answer: '', editRequest: question, operations: [
+    { kind: 'add-box', id: 'codex-root', text: 'AI root', x: 300, y: 100, width: null },
+    { kind: 'add-box', id: 'codex-branch', text: 'AI branch', x: 300, y: 200, width: null },
+    { kind: 'add-box', id: 'codex-leaf', text: 'AI leaf', x: 300, y: 300, width: null },
+    { kind: 'add-arrow', id: 'codex-root-edge', from: 'codex-root', to: 'codex-branch' },
+    { kind: 'add-arrow', id: 'codex-leaf-edge', from: 'codex-branch', to: 'codex-leaf' },
+    { kind: 'group-tree', id: 'codex-tree', members: ['codex-root', 'codex-branch', 'codex-leaf'] },
+  ] });
+  return;
+}
+if (question === 'Expand the research tree with an experimental plan') {
+  const titles = {
+    experimental_plan: 'Experimental Plan',
+    sampling_method: 'Sampling Method',
+    primary_population: 'Primary Population',
+    control_group: 'Control Group',
+    outcomes: 'Outcomes',
+    expected_findings: 'Expected Findings',
+    limitations: 'Limitations',
+    protocol_review: 'Protocol Review',
+    data_collection: 'Data Collection',
+    follow_up: 'Follow Up',
+    validation_checks: 'Validation Checks',
+    reporting: 'Reporting',
+  };
+  const ids = Object.keys(titles);
+  complete({ answer: '', editRequest: question, operations: [
+    ...ids.map((id, index) => ({ kind: 'add-box', id, text: titles[id], x: 340 + 36 * index, y: 320, width: null })),
+    ...ids.map((id, index) => ({ kind: 'add-arrow', id: `link_${id}`, from: index ? ids[Math.floor((index - 1) / 2)] : 'evidence', to: id })),
+    { kind: 'group-tree', id: 'expanded_research', members: ['evidence', ...ids] },
+  ] });
+  return;
+}
 if (question === 'Remove claim and move evidence') {
   complete({ answer: '', editRequest: question, operations: [
     { kind: 'remove-box', id: 'claim' },
@@ -112,7 +176,7 @@ if (question === 'Remove claim and move evidence') {
   ] });
   return;
 }
-if ([addPrompt, delayedPrompt, 'Add a box and invalid arrow', 'Add with malformed output'].includes(question)) {
+if ([addPrompt, referenceOnlyLabel, delayedPrompt, 'Add a box and invalid arrow', 'Add with malformed output'].includes(question)) {
   const delayed = question === delayedPrompt;
   const id = delayed ? 'codex-delayed' : 'codex-added';
   const text = delayed ? 'Delayed Codex edit' : 'Added by Codex';
@@ -123,7 +187,7 @@ if ([addPrompt, delayedPrompt, 'Add a box and invalid arrow', 'Add with malforme
     { kind: 'add-box', id, text, x: (first?.x ?? 0) + 180, y: (first?.y ?? 0) + 100, width: null },
     { kind: 'add-arrow', id: arrowId, from: question === 'Add a box and invalid arrow' ? 'nonexistent' : firstId, to: id },
   ];
-  const reply = { answer: '', editRequest: question, operations };
+  const reply = { answer: '', editRequest: question === referenceOnlyLabel ? referenceOnlyLead : question, operations };
   if (question === 'Add with malformed output') operations[1].unknown = true;
   if (delayed) {
     markStarted();

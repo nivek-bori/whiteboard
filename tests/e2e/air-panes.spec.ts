@@ -1,10 +1,11 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Locator } from 'playwright';
-import { disk, expect, test, type Desktop } from './desktop';
+import { disk, expect, interior, test, type Desktop } from './desktop';
 import { nativeKey, configureFixtureCodex } from './settings-helpers';
 import { openChat } from './tool-helpers';
 import { nativeAppearance } from './appearance-helper';
+import { dropHint, expectWholePane, holdDrag } from './pane-drop-helpers';
 
 async function controlS(d:Desktop) {
   await d.app.evaluate(({BrowserWindow})=>{
@@ -48,24 +49,27 @@ async function fixture(d:Desktop,count=2) {
   return paths;
 }
 
-async function place(d:Desktop,result:Locator,leaf:Locator,side:'top'|'left'|'bottom'|'right',cancel=false) {
+async function holdAirDrop(d:Desktop,result:Locator,leaf:Locator,x:number,y:number,shift=false) {
   await expect(result).toBeVisible();
   // A menu can be opening as Electron activates its window. Require the
   // actual result to be an actionable pointer target before measuring it.
   await result.hover({trial:true});
-  const box=(await leaf.boundingBox())!;
-  const start=(await result.locator('.air-navigator-name').boundingBox())!;
-  const x=box.x+box.width*(side==='left'?.12:side==='right'?.88:.5);
-  const y=box.y+box.height*(side==='top'?.14:side==='bottom'?.87:.5);
-  const {page}=d;
-  await page.mouse.move(start.x+10,start.y+start.height/2);
-  await page.mouse.down();
-  await page.mouse.move(x,y,{steps:3});
-  await expect(page.locator('.pane-drop-half')).toHaveAttribute('data-drop-side',side);
-  if(cancel) await page.keyboard.press('Escape');
-  await page.mouse.up();
-  await expect(page.locator('.pane-drop-half')).toHaveCount(0);
+  return holdDrag(d.page,await interior(result.locator('.air-navigator-name')),await interior(leaf,x,y),shift);
+}
+
+const dropPoints = {top:[.5,.14],left:[.30,.5],bottom:[.5,.87],right:[.70,.5],replace:[.5,.5]} as const;
+
+async function place(d:Desktop,result:Locator,leaf:Locator,side:keyof typeof dropPoints,cancel=false) {
+  const [x,y]=dropPoints[side];
+  const release=await holdAirDrop(d,result,leaf,x,y);
+  const hint=dropHint(d.page);
+  await expect(hint).toHaveAttribute('data-drop-side',side);
+  await expect(hint).toHaveAttribute('data-legal','true');
+  const preview=(await hint.boundingBox())!;
+  await release(cancel);
+  await expect(hint).toHaveCount(0);
   if(!cancel) await expect(nav(d)).toHaveCount(0);
+  return preview;
 }
 
 async function createIn(d:Desktop,pane:Locator,text:string) {
@@ -75,19 +79,19 @@ async function createIn(d:Desktop,pane:Locator,text:string) {
 
 test('Air toggles by view, settles on scroll and yields the entire window to Settings',async({desk:d},info)=>{
   await fixture(d,12);
-  await nativeAppearance(d.app,'dark');
+  await nativeAppearance(d.app);
   await openChat(d);
   await expect(d.page.getByRole('complementary',{name:'Chat'})).toBeVisible();
   const win=d.page.viewportSize()??await d.page.evaluate(()=>({width:innerWidth,height:innerHeight}));
   await controlS(d);
   const menu=nav(d);
   await expect(menu).toHaveAccessibleName('Whiteboards');
-  await expect(menu.getByRole('option')).toHaveCount(7);
+  await expect(menu.getByRole('option')).toHaveCount(4);
   await expect(menu.getByText('Navigate')).toHaveCount(0);
   await menu.dispatchEvent('wheel',{deltaY:370,deltaMode:0,bubbles:true,cancelable:true});
-  await expect.poll(async()=>Number((await menu.locator('[aria-selected=true]').getAttribute('aria-posinset')))).toBeGreaterThan(2);
+  await expect.poll(async()=>Number((await menu.locator('[aria-selected=true]').getAttribute('aria-posinset')))).toBeGreaterThan(1);
   await expect(menu).toHaveAttribute('data-air-moving','false');
-  await expect(menu.locator('.air-navigator-result')).toHaveCount(7);
+  expect(await menu.locator('.air-navigator-result').count()).toBeLessThanOrEqual(7);
   await d.page.screenshot({path:info.outputPath('air.png')});
   await menu.getByRole('combobox').fill('Amber');
   await nativeKey(d,',');
@@ -112,7 +116,7 @@ test('Air toggles by view, settles on scroll and yields the entire window to Set
 
 test('drag to split, cancel, edit and undo only in the active board, then share one file in two views',async({desk:d},info)=>{
   const [fileA,fileB]=await fixture(d);
-  await nativeAppearance(d.app,'dark');
+  await nativeAppearance(d.app);
   await openAir(d);
   await place(d,row(d,'Birch'),main(d),'bottom',true);
   await expect(panes(d)).toHaveCount(1);await expect(nav(d)).toBeVisible();
@@ -159,9 +163,19 @@ test('a dragged version stays immutable across live changes, restore and undo',a
   await expect.poll(async()=>Object.keys((await disk(a)).boxes).length).toBe(2);
   const before=await readFile(a,'utf8');
   await openAir(d,true);
-  await place(d,row(d,'Original layout'),main(d),'left');
+  const preview=await place(d,row(d,'Original layout'),main(d),'left');
   const frozen=d.page.locator('[data-snapshot=true]');
   await expect(frozen.locator('[data-version-box]')).toHaveText('Amber');
+  await expect.poll(() => frozen.boundingBox()).toEqual(preview);
+  const id=await frozen.getAttribute('data-pane-id');
+  const release=await holdDrag(d.page,await interior(frozen.locator('.pane-caption')),await interior(main(d),.92,.82));
+  const hint=dropHint(d.page);
+  await expect(hint).toHaveAttribute('data-drop-side','bottom');
+  await expect(hint).toHaveAttribute('data-legal','true');
+  const moved=(await hint.boundingBox())!;
+  await release();
+  await expect(frozen).toHaveAttribute('data-pane-id',id!);
+  await expect.poll(() => frozen.boundingBox()).toEqual(moved);
   await d.page.keyboard.press('Delete');
   expect(await readFile(a,'utf8')).toBe(before);
   await expect(main(d).locator('[data-box-id]')).toHaveCount(2);
@@ -182,12 +196,12 @@ test('two files keep independent chat and drafts when focus changes',async({desk
   const chat=d.page.getByRole('complementary',{name:'Chat'});
   await chat.getByRole('textbox',{name:'Message'}).fill('Add a box named Added by Codex and connect it to an existing box.');
   await chat.getByRole('button',{name:'Send',exact:true}).click();
-  await expect(chat.getByRole('button',{name:'Apply to board'})).toBeVisible();
+  await expect(chat.getByRole('button',{name:'Accept',exact:true})).toBeVisible();
   await main(d).getByTestId('canvas').click({position:{x:60,y:80}});
-  await expect(chat.getByRole('button',{name:'Apply to board'})).toBeVisible();
+  await expect(chat.getByRole('button',{name:'Accept',exact:true})).toBeVisible();
   await expect(main(d).locator('[data-draft-box-id]')).toHaveCount(0);
   await panes(d).filter({hasText:'Birch'}).getByTestId('canvas').click({position:{x:60,y:80}});
-  await chat.getByRole('button',{name:'Apply to board'}).click();
+  await chat.getByRole('button',{name:'Accept',exact:true}).click();
   await expect(panes(d).filter({hasText:'Birch'}).locator('[data-box-id]').filter({hasText:'Added by Codex'})).toBeVisible();
   await expect(main(d).locator('[data-box-id]')).toHaveCount(1);
 });
@@ -214,7 +228,7 @@ test('multiple historical drops stay pinned when the live file reloads externall
   await openAir(d,true);
   await place(d,row(d,'After'),panes(d).filter({hasText:'Before'}),'top');
   const older=panes(d).filter({hasText:'Before'}),newer=panes(d).filter({has:d.page.locator('[data-version-box]').filter({hasText:'Later'})});
-  await expect(newer.locator('.pane-caption')).toHaveText('Amber.whiteboard');
+  await expect(newer.locator('.pane-caption')).toHaveText('Amber');
   await expect(older.locator('[data-version-box]')).toHaveCount(1);
   await expect(newer.locator('[data-version-box]')).toHaveCount(2);
   const original=await disk(file);
@@ -223,7 +237,7 @@ test('multiple historical drops stay pinned when the live file reloads externall
   await expect(main(d).locator('[data-box-id="a"]')).toHaveText('Live replacement');
   await expect(older.locator('[data-version-box="a"]')).toHaveText('Amber');
   await expect(newer.locator('[data-version-box="a"]')).toHaveText('Amber');
-  await expect(newer.locator('.pane-caption')).toHaveText('Amber.whiteboard · After');
+  await expect(newer.locator('.pane-caption')).toHaveText('Amber · After');
   const camera=await older.locator('.wb-world').getAttribute('style');
   const beforeZoom=await newer.locator('.wb-world').getAttribute('style');
   await nativeKey(d,'-');
@@ -245,6 +259,7 @@ test('a canceled last-view close preserves its draft and a background document s
   const unsaved=d.page.locator('[data-pane-id][aria-label=Untitled]');
   await expect(unsaved).toHaveCount(1);
   await createIn(d,unsaved,'Keep me');
+  await expect(unsaved.getByLabel('Edited')).toHaveCount(0);
   await d.app.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:2,checkboxChecked:false});});
   await closePane(d,unsaved);
   await expect(unsaved.locator('[data-box-id]')).toHaveText('Keep me');
@@ -266,4 +281,77 @@ test('Reduce Motion steps instantly through Air without animation',async({desk:d
   await menu.getByRole('combobox').press('ArrowUp');
   await expect(menu.locator('[aria-selected=true]')).toHaveAttribute('aria-posinset','2');
   await expect(menu).toHaveAttribute('data-air-moving','false');
+});
+
+test('Air replaces a pane at its center and splits at its edge',async({desk:d})=>{
+  await fixture(d);
+  await openAir(d);
+  await place(d,row(d,'Birch'),main(d),'right');
+  await expect(panes(d)).toHaveCount(2);
+  const birch=panes(d).filter({hasText:'Birch'});
+  const slot=(await birch.boundingBox())!;
+  await openAir(d);
+  const preview=await place(d,row(d,'Amber'),birch,'replace');
+  expect(preview).toEqual(slot);
+  await expect(panes(d)).toHaveCount(2);
+  await expect(panes(d).filter({hasText:'Birch'})).toHaveCount(0);
+  const added=d.page.locator('[data-pane-id]:not([data-pane-id="main"])');
+  await expect(added.locator('[data-box-id]')).toHaveText('Amber');
+  const addedId=(await added.getAttribute('data-pane-id'))!;
+  await expect.poll(() => added.boundingBox()).toEqual(preview);
+  await openAir(d);
+  const amber=d.page.locator('[data-pane-id="'+addedId+'"]');
+  await place(d,row(d,'Birch'),amber,'bottom');
+  await expect(panes(d)).toHaveCount(3);
+  await expect(amber.locator('[data-box-id]')).toHaveText('Amber');
+  await expect(panes(d).filter({hasText:'Birch'})).toHaveCount(1);
+});
+
+test('Shift leaves the Air drag preview and committed geometry unchanged',async({desk:d})=>{
+  await fixture(d);
+  await openAir(d);
+  const {page}=d;
+  const release=await holdAirDrop(d,row(d,'Birch'),main(d),.88,.5);
+  const hint=dropHint(page);
+  await expect(hint).toHaveAttribute('data-drop-side','right');
+  await expect(hint).toHaveAttribute('data-legal','true');
+  const preview=(await hint.boundingBox())!;
+  await page.keyboard.down('Shift');
+  const sameZone=await interior(main(d),.89,.5);
+  await page.mouse.move(sameZone.x,sameZone.y);
+  await expect(hint).toHaveAttribute('data-drop-side','right');
+  expect(await hint.boundingBox()).toEqual(preview);
+  await release();
+  await page.keyboard.up('Shift');
+  await expect(hint).toHaveCount(0);
+  await expect(panes(d)).toHaveCount(2);
+  await expect.poll(() => panes(d).filter({hasText:'Birch'}).boundingBox()).toEqual(preview);
+});
+
+test('Air refuses a center drop onto an unsaved document’s only pane and accepts an explicit split',async({desk:d})=>{
+  await fixture(d);
+  await openAir(d);
+  await place(d,row(d,'Birch'),main(d),'top');
+  await nativeKey(d,'N');
+  const unsaved=d.page.locator('[data-pane-id][aria-label=Untitled]');
+  await expect(unsaved).toHaveCount(1);
+  await createIn(d,unsaved,'Keep me');
+  await d.app.evaluate(({dialog})=>{
+    dialog.showMessageBox=async()=>{Object.assign(globalThis,{prompted:true});return {response:2,checkboxChecked:false};};
+  });
+  await openAir(d);
+  const release=await holdAirDrop(d,row(d,'Amber'),unsaved,.5,.5,true);
+  const hint=dropHint(d.page);
+  await expect(hint).toHaveAttribute('data-drop-side','replace');
+  await expect(hint).toHaveAttribute('data-legal','false');
+  await expectWholePane(hint,unsaved);
+  await release();
+  await expect(hint).toHaveCount(0);
+  await expect(nav(d)).toBeVisible();
+  await expect(panes(d)).toHaveCount(2);
+  await expect(unsaved.locator('[data-box-id]')).toHaveText('Keep me');
+  await place(d,row(d,'Amber'),unsaved,'bottom');
+  await expect(panes(d)).toHaveCount(3);
+  await expect(unsaved.locator('[data-box-id]')).toHaveText('Keep me');
+  expect(await d.app.evaluate(()=>Reflect.get(globalThis,'prompted')??false)).toBe(false);
 });

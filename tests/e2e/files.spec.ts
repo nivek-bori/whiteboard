@@ -1,6 +1,7 @@
 import { copyFile, readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { test, expect, disk, replaceFile, templateFile, interior } from './desktop';
+import { editorText } from './text-editor-helpers';
 
 test('external agent replacements update the open graph twice, preserving its camera and valid file', async({desk}) => {
   const file=path.join(desk.dir,'review.whiteboard');
@@ -66,7 +67,7 @@ test('live external change during typing keeps draft text in a copy and preserve
   await replaceFile(file,bytes);
   const saveCopy=desk.page.getByRole('button',{name:/save (my |a )?copy/i});
   await expect(saveCopy).toBeVisible();
-  await expect(desk.draft).toHaveValue('My uncommitted draft');
+  await expect.poll(() => editorText(desk.draft)).toBe('My uncommitted draft');
   await desk.chooseSave(copy); await saveCopy.click();
   await expect.poll(async()=>{try{return (await disk(copy)).boxes.claim.text;} catch{return null;}}).toBe('My uncommitted draft');
   expect(await readFile(file,'utf8')).toBe(bytes);
@@ -87,7 +88,7 @@ test('Use Disk Version honors cancel and then opens the confirmed external versi
       dialog.showMessageBox=async()=>({response,checkboxChecked:false});
     },choice);
     await useDisk.click();
-    if(choice===1) { await expect(desk.draft).toHaveValue('Keep until confirmed'); await expect(useDisk).toBeVisible(); }
+    if(choice===1) { await expect.poll(() => editorText(desk.draft)).toBe('Keep until confirmed'); await expect(useDisk).toBeVisible(); }
   }
   await expect(desk.box('From disk')).toHaveCount(1); await expect(desk.draft).toHaveCount(0);
   expect(await disk(file)).toEqual(graph);

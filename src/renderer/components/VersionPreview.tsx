@@ -1,14 +1,19 @@
 import { type Ref, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { Board } from '../../shared/board';
-import type { TreeLayoutMode } from '../../shared/tree-layout-mode';
 import { arrowPath, arrowStrokeWidth, fitCamera, zoomAt, type Camera } from '../../shared/geometry';
-import { measureBoxes, positionBoxes, type BoxLayoutCache, type PositionedBox } from '../editor/layout';
+import { measureBoxes, type BoxLayoutCache, type PositionedBox } from '../editor/layout';
+import { attachMiddlePan, navigateCamera, wheelNavigation } from '../editor/navigation';
 import { getArrowRoutes, initialCamera } from '../editor/viewport';
 import { RichLabel } from './RichLabel';
+import type { PaneViewState } from '../../shared/workspace-session';
 
-export interface VersionHandle { zoomStep(direction:'in'|'out'):void; focus():void }
-export function VersionPreview({board, layoutMode, onExit, onRestore, busy, ref}: {
-  board: Board; layoutMode: TreeLayoutMode; onExit?(): void;
+export interface VersionHandle {
+  zoomStep(direction:'in'|'out'):void; focus():void;
+  getViewState(): PaneViewState; restoreViewState(state: PaneViewState): void;
+}
+export function VersionPreview({board, versionTitle, onExit, onRestore, busy, ref}: {
+  board: Board; versionTitle?: string; onExit?(): void;
   onRestore?(): void; busy?:boolean; ref?:Ref<VersionHandle>;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -16,7 +21,17 @@ export function VersionPreview({board, layoutMode, onExit, onRestore, busy, ref}
   const cache = useRef<BoxLayoutCache>(new Map());
   const [boxes,setBoxes] = useState<PositionedBox[]>([]);
   const [camera,setCamera] = useState<Camera>(initialCamera);
+  const cameraRef = useRef(camera);
+  const restored = useRef(false);
+  cameraRef.current = camera;
   useImperativeHandle(ref, () => ({
+    getViewState: () => ({ camera: { ...cameraRef.current } }),
+    restoreViewState(state) {
+      if (!state.camera) return;
+      restored.current = true;
+      cameraRef.current = { ...state.camera };
+      setCamera(cameraRef.current);
+    },
     focus() { host.current?.focus({preventScroll:true}); },
     zoomStep(direction) {
       const el = host.current;
@@ -29,9 +44,9 @@ export function VersionPreview({board, layoutMode, onExit, onRestore, busy, ref}
     let active = true;
     const fit = () => {
       if (!active || !mirror.current) return;
-      const measured = positionBoxes(board,measureBoxes(board,mirror.current,cache.current),layoutMode);
+      const measured = measureBoxes(board,mirror.current,cache.current);
       setBoxes(measured);
-      setCamera(fitCamera(measured.map(n=>n.rect),{w:el.clientWidth,h:el.clientHeight},1.5));
+      if (!restored.current) setCamera(fitCamera(measured.map(n=>n.rect),{w:el.clientWidth,h:el.clientHeight},1.5));
     };
     fit();
     void document.fonts.ready.then(() => {
@@ -40,21 +55,42 @@ export function VersionPreview({board, layoutMode, onExit, onRestore, busy, ref}
       fit();
     });
     let width=el.clientWidth, height=el.clientHeight;
+    let top=el.getBoundingClientRect().top;
+    let zen=!!el.closest('.workspace-root')?.hasAttribute('data-zen');
     const observer = new ResizeObserver(()=>{
       const dx=el.clientWidth-width, dy=el.clientHeight-height;
-      if (dx || dy) setCamera(c=>({...c,x:c.x+dx/2,y:c.y+dy/2}));
+      const nextTop=el.getBoundingClientRect().top;
+      const nextZen=!!el.closest('.workspace-root')?.hasAttribute('data-zen');
+      if (nextZen !== zen) flushSync(()=>setCamera(c=>({...c,y:c.y+top-nextTop})));
+      else if (dx || dy) setCamera(c=>({...c,x:c.x+dx/2,y:c.y+dy/2}));
       width=el.clientWidth; height=el.clientHeight;
+      top=nextTop;
+      zen=nextZen;
     });
     observer.observe(el);
-    const wheel = (e:WheelEvent) => {
-      e.preventDefault();
+    return () => { active=false; observer.disconnect(); };
+  },[board]);
+
+  useLayoutEffect(() => {
+    const el = host.current;
+    if (!el) return;
+    const detachPan = attachMiddlePan(el, (dx, dy) => {
+      if (!dx && !dy) return;
+      restored.current = true;
+      setCamera(c => ({ ...c, x: c.x + dx, y: c.y + dy }));
+    });
+    const wheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const navigation = wheelNavigation(event, el);
+      if (!navigation) return;
       const rect = el.getBoundingClientRect();
-      setCamera(c => e.ctrlKey ? zoomAt(c,{x:e.clientX-rect.left,y:e.clientY-rect.top},c.scale*Math.exp(-e.deltaY/100))
-        : {...c,x:c.x-e.deltaX,y:c.y-e.deltaY});
+      const anchor = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+      restored.current = true;
+      setCamera(c => navigateCamera(c, anchor, navigation));
     };
-    el.addEventListener('wheel',wheel,{passive:false});
-    return () => { active=false; observer.disconnect(); el.removeEventListener('wheel',wheel); };
-  },[board,layoutMode]);
+    el.addEventListener('wheel', wheel, { passive: false });
+    return () => { detachPan(); el.removeEventListener('wheel', wheel); };
+  }, []);
   const paths = useMemo(()=>getArrowRoutes(board,boxes,camera.scale).arrows,[board,boxes,camera.scale]);
   return <div className="version-preview" ref={host} tabIndex={-1} role="region" aria-label="Version preview" data-workspace-controls>
     <div ref={mirror} className="wb-text wb-measure"/>
@@ -71,7 +107,10 @@ export function VersionPreview({board, layoutMode, onExit, onRestore, busy, ref}
     </div>
     {(onExit || onRestore) && <div className="version-actions">
       {onExit && <button className="return-current" disabled={busy} onClick={onExit}>Return to current board</button>}
-      {onRestore && <button className="wb-primary-button" disabled={busy} onClick={onRestore}>Restore Version</button>}
+      {onRestore && <div className="version-restore-action">
+        <button className="wb-primary-button" disabled={busy} onClick={onRestore}>Restore Version</button>
+        {versionTitle && <span className="version-restore-title" title={versionTitle}>{versionTitle}</span>}
+      </div>}
     </div>}
   </div>;
 }

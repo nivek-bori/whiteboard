@@ -1,5 +1,5 @@
 import { hasOwn, type Board } from '../../shared/board';
-import { colors, defaultColor, defaultFont, fonts, type BoardColor, type BoardFont, type BoardStyle } from '../../shared/board-style';
+import { colors, defaultColor, fonts, selectableFont, selectableFonts, type BoardColor, type BoardStyle, type SelectableFont } from '../../shared/board-style';
 import { fontGlyphs } from '../assets/selection-inspector-font-glyphs';
 import './selection-inspector.css';
 
@@ -16,16 +16,16 @@ function shared<T>(values: T[]): T | undefined {
 
 export function SelectionInspector({ board, selection, creation, onStyle }: InspectorProps) {
   const selectedColors: BoardColor[] = [];
-  const selectedFonts: BoardFont[] = [];
+  const selectedFonts: SelectableFont[] = [];
   if (creation) {
     selectedColors.push(creation.style.color ?? defaultColor);
-    if (creation.tool === 'text') selectedFonts.push(creation.style.font ?? defaultFont);
+    if (creation.tool === 'text') selectedFonts.push(selectableFont(creation.style.font));
   }
   for (const id of selection) {
     if (hasOwn(board.boxes, id)) {
       const box = board.boxes[id];
       selectedColors.push(box.color ?? defaultColor);
-      selectedFonts.push(box.font ?? defaultFont);
+      selectedFonts.push(selectableFont(box.font));
     } else if (hasOwn(board.arrows, id)) {
       selectedColors.push(board.arrows[id].color ?? defaultColor);
     }
@@ -53,13 +53,13 @@ export function SelectionInspector({ board, selection, creation, onStyle }: Insp
       </div>
       {selectedFonts.length > 0 && (
         <div className="wb-style-options wb-font-options" role="group" aria-label={font === undefined ? 'Font, mixed' : 'Font'}>
-          {(Object.keys(fonts) as BoardFont[]).map((value) => (
+          {selectableFonts.map((value) => (
             <button type="button" key={value} className="wb-style-option" data-board-font={value}
               aria-label={fonts[value]} title={`Font — ${fonts[value]}`} aria-pressed={font === value}
               onClick={(event) => onStyle({ font: value }, event.detail > 0)}>
               <svg className="wb-style-font-glyph" aria-hidden="true" viewBox="0 0 30 30">
-                {value === 'times'
-                  ? <text x="1" y="23" fontSize="25" fontFamily="Times New Roman, Times, serif">Aa</text>
+                {value === 'serif'
+                  ? <text x="0" y="23.5" fontSize="24.5" fontFamily="'Whiteboard Serif', serif">Aa</text>
                   : <path d={fontGlyphs[value]} />}
               </svg>
             </button>

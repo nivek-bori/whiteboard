@@ -1,0 +1,72 @@
+import { copyFile } from 'node:fs/promises';
+import path from 'node:path';
+import { disk, expect, interior, templateFile, test } from './desktop';
+import { configureFixtureCodex } from './settings-helpers';
+import { openChat } from './tool-helpers';
+
+for (const [key, name] of [['t', 'Text'], ['a', 'Arrow']] as const) {
+  test(`accepted AI objects can be selected and deleted after using the ${name} tool`, async ({ desk }) => {
+    const file = path.join(desk.dir, 'Accepted from ' + name + '.whiteboard');
+    await copyFile(templateFile, file);
+    await desk.open(file);
+    await expect(desk.boxes).toHaveCount(2);
+    await configureFixtureCodex(desk);
+    await desk.page.getByTestId('canvas').focus();
+    await desk.tool(key);
+    await expect(desk.page.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true');
+    const chat = await openChat(desk);
+    await chat.getByRole('textbox', { name: 'Message' }).fill('Add a box named Added by Codex and connect it to an existing box.');
+    await chat.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(desk.page.locator('[data-draft-box-id="codex-added"]')).toBeVisible();
+    await chat.getByRole('button', { name: 'Accept', exact: true }).click();
+    const added = desk.page.locator('[data-box-id="codex-added"]');
+    await expect(added).toBeVisible();
+    await desk.page.getByRole('button', { name: /^Zoom \d+%$/ }).click();
+    await desk.page.getByRole('button', { name: 'Fit', exact: true }).click();
+    await added.click();
+    await desk.tool('Backspace');
+    await expect(added).toHaveCount(0);
+    await expect.poll(async () => (await disk(file)).boxes['codex-added']).toBeUndefined();
+    await expect(desk.page.getByRole('button', { name: 'Select', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await desk.tool('Meta+z');
+    await expect(added).toBeVisible();
+  });
+}
+
+test('Accept restores selection mode in the chat source when the same board has two views', async ({ desk }) => {
+  const file = path.join(desk.dir, 'Two views.whiteboard');
+  await copyFile(templateFile, file);
+  await desk.open(file);
+  await expect(desk.boxes).toHaveCount(2);
+  await configureFixtureCodex(desk);
+  const { page } = desk;
+  await page.getByRole('button', { name: 'Switch Whiteboard', exact: true }).click();
+  const row = page.getByRole('option').filter({ hasText: 'Two views.whiteboard' });
+  await expect(row).toHaveCount(1);
+  const from = await interior(row);
+  const target = await interior(page.locator('[data-pane-id="main"]'), .88, .5);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.keyboard.down('Shift');
+  await page.mouse.move(target.x, target.y, { steps: 6 });
+  await expect(page.locator('.pane-drop-half')).toHaveAttribute('data-drop-side', 'right');
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+  await expect(page.locator('[data-kind="board"]')).toHaveCount(2);
+  const sourceId = await page.locator('[data-kind="board"][data-active="true"]').getAttribute('data-pane-id');
+  expect(sourceId).not.toBe('main');
+  const source = page.locator(`[data-pane-id="${sourceId}"]`);
+  await source.getByRole('button', { name: 'Text', exact: true }).click();
+  const chat = await openChat(desk);
+  await chat.getByRole('textbox', { name: 'Message' }).fill('Add a box named Added by Codex and connect it to an existing box.');
+  await chat.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(source.locator('[data-draft-box-id="codex-added"]')).toBeVisible();
+  await chat.getByRole('button', { name: 'Accept', exact: true }).click();
+  await expect(source.getByRole('button', { name: 'Select', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await source.getByRole('button', { name: /^Zoom \d+%$/ }).click();
+  await source.getByRole('button', { name: 'Fit', exact: true }).click();
+  await source.locator('[data-box-id="codex-added"]').click();
+  await desk.tool('Backspace');
+  await expect(page.locator('[data-box-id="codex-added"]')).toHaveCount(0);
+  await expect.poll(async () => (await disk(file)).boxes['codex-added']).toBeUndefined();
+});

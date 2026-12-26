@@ -1,10 +1,8 @@
 import { writeRichText } from './rich-text';
-import type { TreeLayoutMode } from '../../shared/tree-layout-mode';
 import type { Board, Box } from '../../shared/board';
 import { defaultFont, type BoardFont } from '../../shared/board-style';
 import { orderedBoxes } from '../../shared/commands';
 import type { Rect } from '../../shared/geometry';
-import { layoutTrees } from '../../shared/trees';
 
 export const BOX_COORDINATE_LIMIT = 1_000_000;
 export const MIN_BOX_WIDTH = 16;
@@ -54,12 +52,6 @@ export function measureBoxes(
 
 export function boxBounds(boxes: readonly PositionedBox[]): ReadonlyMap<string, Rect> {
   return new Map(boxes.map(({ id, rect }) => [id, rect]));
-}
-
-export function positionBoxes(board: Board, boxes: PositionedBox[], mode?: TreeLayoutMode): PositionedBox[] {
-  if (!board.trees) return boxes;
-  const { positions } = layoutTrees(board, boxBounds(boxes), mode);
-  return boxes.map((box) => ({ ...box, rect: positions.get(box.id) ?? box.rect }));
 }
 
 export function isValidDraftLength(text: string): boolean {

@@ -31,6 +31,7 @@ export class PaneDocuments {
   get replacementPaneId() { return this.lastLive; }
   get size() { return this.panes.size; }
 
+  entries() { return this.panes.entries(); }
   pane(id: string) { return this.panes.get(id); }
   active() { return this.focused === null ? undefined : this.pane(this.focused); }
   all() { return [...new Set(this.panes.values())]; }

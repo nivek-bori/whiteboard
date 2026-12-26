@@ -1,15 +1,15 @@
-import type { TreeLayoutMode } from '../shared/tree-layout-mode';
+import { assertAiEditAllowed } from '../shared/ai-protection';
 import Ajv from 'ajv';
 import { parseTree, type Node, type ParseError } from 'jsonc-parser';
-import { hasOwn, serializeBoard, validateBoard, type Board } from '../shared/board';
+import { emptyBoard, hasOwn, serializeBoard, SUBBOARD_MAX_DEPTH, validateBoard, type Board } from '../shared/board';
+import { maxCodexAnswerLength } from '../shared/codex-chat';
 import { colors, fonts, type BoardColor, type BoardFont } from '../shared/board-style';
 import { marks, type Mark } from '../shared/inline-format';
 import { formatTextRange, replaceTextRange } from './codex-rich-edit';
-import { canTreeConnect, groupNodes, ungroupNodes } from '../shared/trees';
-import { estimateBoardLayout } from '../shared/estimated-bounds';
-import { addBox, canConnect, connect, removeEntity, updateBox } from '../shared/commands';
+import { addBox, connect, redirectArrow, removeEntity, updateBox } from '../shared/commands';
+import { setSubboard } from '../shared/subboard';
 
-type Operation =
+type Operation = { boardPath?: string[] } & (
   | { kind: 'add-box'; id: string; text: string; x: number; y: number; width: number | null }
   | { kind: 'update-box'; id: string; text: string | null; width: number | null }
   | { kind: 'style-box'; id: string; font: BoardFont | null; color: BoardColor | null }
@@ -21,8 +21,7 @@ type Operation =
   | { kind: 'move-box'; id: string; x: number; y: number }
   | { kind: 'remove-box'; id: string }
   | { kind: 'add-arrow' | 'redirect-arrow'; id: string; from: string; to: string }
-  | { kind: 'remove-arrow' | 'ungroup-node'; id: string }
-  | { kind: 'group-tree'; id: string; members: string[] };
+  | { kind: 'remove-arrow'; id: string });
 
 export interface CodexProposal {
   answer: string;
@@ -31,20 +30,24 @@ export interface CodexProposal {
 }
 
 export const maxCodexOperations = 32;
-export const maxCodexAnswerLength = 32_768;
 
 const string = { type: 'string' };
 const number = { type: 'number' };
 const nullableString = { type: ['string', 'null'] };
 const nullableNumber = { type: ['number', 'null'] };
 const endpointFields = { from: string, to: string };
+const entityIdPattern = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 
 function requiredObject(properties: Record<string, unknown>) {
   return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false };
 }
 
 function operation(kind: Operation['kind'], fields: Record<string, unknown> = {}) {
-  return requiredObject({ kind: { type: 'string', enum: [kind] }, id: string, ...fields });
+  return requiredObject({
+    kind: { type: 'string', enum: [kind] }, id: string,
+    boardPath: { type: 'array', items: { type: 'string', pattern: entityIdPattern.source }, maxItems: SUBBOARD_MAX_DEPTH },
+    ...fields,
+  });
 }
 
 export const codexReplySchema = requiredObject({
@@ -73,8 +76,6 @@ export const codexReplySchema = requiredObject({
         operation('add-arrow', endpointFields),
         operation('redirect-arrow', endpointFields),
         operation('remove-arrow'),
-        operation('group-tree', { members: { type: 'array', items: string } }),
-        operation('ungroup-node'),
       ],
     },
   },
@@ -91,7 +92,7 @@ function rejectDuplicateKeys(root: Node) {
       const keys = new Set<string>();
       for (const property of node.children ?? []) {
         const [key, value] = property.children!;
-        if (keys.has(key.value)) throw new Error(invalidReply);
+        if (keys.has(key.value) || key.value === '__proto__') throw new Error(invalidReply);
         keys.add(key.value);
         pending.push(value);
       }
@@ -101,6 +102,21 @@ function rejectDuplicateKeys(root: Node) {
   }
 }
 
+function readBoardPath(edit: Operation): string[] {
+  if (!('boardPath' in edit)) return [];
+  const path = hasOwn(edit, 'boardPath') ? edit.boardPath : undefined;
+  if (!Array.isArray(path) || path.length > SUBBOARD_MAX_DEPTH) {
+    throw new Error(`The board path must be an array with at most ${SUBBOARD_MAX_DEPTH} owner IDs.`);
+  }
+  for (let index = 0; index < path.length; index++) {
+    const id = hasOwn(path, String(index)) ? path[index] : undefined;
+    if (typeof id !== 'string' || !entityIdPattern.test(id)) {
+      throw new Error(`The board path uses an invalid owner ID at position ${index + 1}.`);
+    }
+  }
+  return path;
+}
+
 export function parseCodexProposal(text: string): CodexProposal {
   let value: unknown;
   try {
@@ -108,7 +124,13 @@ export function parseCodexProposal(text: string): CodexProposal {
     const root = parseTree(text, errors, { disallowComments: true });
     if (!root || errors.length) throw new Error(invalidReply);
     rejectDuplicateKeys(root);
-    value = JSON.parse(text);
+    const parsed = JSON.parse(text) as { operations?: unknown } | null;
+    if (Array.isArray(parsed?.operations)) {
+      for (const edit of parsed.operations) {
+        if (edit && typeof edit === 'object' && !Array.isArray(edit) && !('boardPath' in edit)) edit.boardPath = [];
+      }
+    }
+    value = parsed;
   } catch {
     throw new Error(invalidReply);
   }
@@ -120,13 +142,16 @@ export function parseCodexProposal(text: string): CodexProposal {
   if (value.operations.length > maxCodexOperations) {
     throw new Error(`Codex proposed more than ${maxCodexOperations} board operations. Try a smaller edit.`);
   }
+  try {
+    for (const edit of value.operations) readBoardPath(edit);
+  } catch {
+    throw new Error(invalidReply);
+  }
   if (value.answer.length > maxCodexAnswerLength) {
     throw new Error('The Codex reply was too large. Try a more specific message.');
   }
   return value;
 }
-
-const entityIdPattern = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 
 function requireBox(board: Board, id: string) {
   if (!hasOwn(board.boxes, id)) throw new Error(`Box “${id}” does not exist.`);
@@ -142,31 +167,32 @@ function requireUnusedId(board: Board, id: string) {
   }
 }
 
-function addArrow(board: Board, id: string, from: string, to: string, color?: BoardColor): Board {
+function editArrow(
+  board: Board, edit: Extract<Operation, { kind: 'add-arrow' | 'redirect-arrow' }>,
+): Board {
+  const { kind, id, from, to } = edit;
+  const redirect = kind === 'redirect-arrow';
+  if (redirect) requireArrow(board, id);
+  else requireUnusedId(board, id);
+
   if (!entityIdPattern.test(from) || !entityIdPattern.test(to)) {
     throw new Error('Arrow endpoints must be valid box IDs.');
   }
   requireBox(board, from);
   requireBox(board, to);
   if (from === to) throw new Error('An arrow cannot connect a box to itself.');
-  if (!canTreeConnect(board, from, to)) throw new Error('This arrow would make the tree hierarchy invalid.');
-  if (!canConnect(board, from, to)) throw new Error('An arrow already connects these boxes in this direction.');
-  return connect(board, id, from, to, color);
+  if (redirect && board.arrows[id].from === from && board.arrows[id].to === to) return board;
+  if (Object.entries(board.arrows).some(([other, arrow]) => other !== id && arrow.from === from && arrow.to === to)) {
+    throw new Error('An arrow already connects these boxes in this direction.');
+  }
+  return redirect ? redirectArrow(board, id, from, to) : connect(board, id, from, to);
 }
 
-function applyOperation(board: Board, edit: Operation, mode?: TreeLayoutMode): Board {
+function applyOperation(board: Board, edit: Operation): Board {
   const { id } = edit;
   if (!entityIdPattern.test(id)) throw new Error('The operation uses an invalid ID.');
 
   switch (edit.kind) {
-    case 'group-tree':
-      requireUnusedId(board, id);
-      if (!edit.members.length) throw new Error('A tree requires at least one member.');
-      for (const member of edit.members) requireBox(board, member);
-      return groupNodes(board, edit.members, id, estimateBoardLayout(board, mode).bounds);
-    case 'ungroup-node':
-      requireBox(board, id);
-      return ungroupNodes(board, [id], estimateBoardLayout(board, mode).bounds);
     case 'add-box':
       requireUnusedId(board, id);
       return addBox(board, id, {
@@ -211,33 +237,46 @@ function applyOperation(board: Board, edit: Operation, mode?: TreeLayoutMode): B
       requireBox(board, id);
       return removeEntity(board, id);
     case 'add-arrow':
-      requireUnusedId(board, id);
-      return addArrow(board, id, edit.from, edit.to);
-    case 'redirect-arrow': {
-      requireArrow(board, id);
-      const arrow = board.arrows[id];
-      if (arrow.from === edit.from && arrow.to === edit.to) return board;
-      return addArrow(removeEntity(board, id), id, edit.from, edit.to, arrow.color);
-    }
+    case 'redirect-arrow':
+      return editArrow(board, edit);
     case 'remove-arrow':
       requireArrow(board, id);
       return removeEntity(board, id);
   }
 }
 
-export function applyCodexProposal(board: Board, question: string, proposal: CodexProposal, mode?: TreeLayoutMode): Board {
+function applyScopedOperation(board: Board, edit: Operation, path: string[], depth = 0): Board {
+  if (depth === path.length) return applyOperation(board, edit);
+  const id = path[depth];
+  requireBox(board, id);
+  const owner = board.boxes[id];
+  const subboard = owner.subboard ?? emptyBoard();
+  const next = applyScopedOperation(subboard, edit, path, depth + 1);
+  return next === subboard ? board : setSubboard(board, id, next);
+}
+
+export function applyCodexProposal(board: Board, authoredText: string, proposal: CodexProposal): Board {
   if (proposal.operations.length === 0) return board;
-  if (!proposal.editRequest?.trim() || !question.includes(proposal.editRequest)) {
-    throw new Error('Codex proposed board changes without identifying an edit request in your latest message.');
+  if (proposal.operations.length > maxCodexOperations) {
+    throw new Error(`Codex proposed more than ${maxCodexOperations} board operations. Try a smaller edit.`);
+  }
+  if (!proposal.editRequest?.trim() || !authoredText.includes(proposal.editRequest)) {
+    throw new Error('Codex proposed board changes without quoting the request verbatim from your latest message.');
   }
   validateBoard(board);
   let updated = board;
   for (const [index, edit] of proposal.operations.entries()) {
+    let path: string[] = [];
     try {
-      updated = applyOperation(updated, edit, mode);
+      path = readBoardPath(edit);
+      const next = applyScopedOperation(updated, edit, path);
+      validateBoard(next);
+      assertAiEditAllowed(updated, next);
+      updated = next;
     } catch (error) {
       const detail = error instanceof Error ? error.message : 'Invalid operation.';
-      throw new Error(`Codex board operation ${index + 1} (${edit.kind}) is invalid. ${detail}`);
+      const location = path.length ? ` in subboard “${path.join(' / ')}”` : '';
+      throw new Error(`Codex board operation ${index + 1} (${edit.kind})${location} is invalid. ${detail}`);
     }
   }
   if (updated === board || serializeBoard(updated) === serializeBoard(board)) {

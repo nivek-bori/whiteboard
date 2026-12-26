@@ -1,14 +1,15 @@
 export interface AirMotion {
   position: number;
-  velocity: number;
   target: number;
-  phase: 'idle' | 'wheel' | 'inertia' | 'snap' | 'selection';
-  wheelAt: number;
+  phase: 'idle' | 'wheel' | 'selection';
+  segment?: { start: number; velocity: number; elapsed: number; duration: number };
 }
 
-export const wheelQuietMs = 90;
-const maxSpeed = 8;
-const deceleration = 25;
+const wheelLagSeconds = .065;
+const wheelEpsilon = .002;
+const wheelMaxSpeed = 12;
+const radiusWiden = .14;
+const arcScale = .92;
 
 export const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
 export const boundIndex = (index: number, count: number) => clamp(index, 0, Math.max(0, count - 1));
@@ -19,77 +20,84 @@ export function smoothstep(value: number) {
 }
 
 export function stillAir(index: number): AirMotion {
-  return { position: index, target: index, velocity: 0, phase: 'idle', wheelAt: -Infinity };
+  return { position: index, target: index, phase: 'idle' };
 }
 
 export function selectedAirIndex(motion: AirMotion) {
   return Math.round(motion.phase === 'selection' ? motion.target : motion.position);
 }
 
+function sampleSegment({ start, velocity, elapsed, duration }: NonNullable<AirMotion['segment']>, target: number) {
+  const progress = elapsed / duration;
+  const distance = target - start;
+  const carried = velocity * duration;
+  const cubic = 10 * distance - 6 * carried;
+  const quartic = 8 * carried - 15 * distance;
+  const quintic = 6 * distance - 3 * carried;
+  return {
+    position: start + progress * (carried + progress ** 2 * (cubic + progress * (quartic + progress * quintic))),
+    velocity: (carried + progress ** 2 * (3 * cubic + progress * (4 * quartic + progress * 5 * quintic))) / duration,
+  };
+}
+
 export function aimAir(motion: AirMotion, index: number): AirMotion {
-  return { ...motion, target: index, phase: 'selection' };
+  if (motion.phase === 'selection' && motion.target === index) return motion;
+  const start = motion.position;
+  if (start === index) return stillAir(index);
+  const velocity = motion.segment ? sampleSegment(motion.segment, motion.target).velocity : 0;
+  const shortest = (2 / 1.2) * .22;
+  const eased = (2 / 1.2) * clamp(.22 + .18 * Math.abs(index - start), .22, 1.35);
+  const withoutOvershoot = velocity * (index - start) > 0 ? 2.5 * (index - start) / velocity : Infinity;
+  const duration = Math.max(shortest, Math.min(eased, withoutOvershoot));
+  return { position: start, target: index, phase: 'selection', segment: { start, velocity, elapsed: 0, duration } };
 }
 
-export function wheelAir(motion: AirMotion, delta: number, count: number, now: number): AirMotion {
-  const start = motion.phase === 'wheel' ? motion.target : motion.position;
-  const ahead = clamp(start + delta, motion.position - 4, motion.position + 4);
-  const target = boundIndex(ahead, count);
-  if (motion.phase === 'idle' && target === motion.position) return motion;
-  return { ...motion, target, phase: 'wheel', wheelAt: now };
+export function wheelAir(motion: AirMotion, delta: number, count: number, instant = false): AirMotion {
+  const start = boundIndex(motion.position, count);
+  const origin = motion.phase === 'selection' ? start : motion.target;
+  const target = boundIndex(origin + delta, count);
+  const position = instant ? target : start;
+  const phase = position === target ? 'idle' : 'wheel';
+  if (motion.position === position && motion.target === target && motion.phase === phase) return motion;
+  return phase === 'idle' ? stillAir(target) : { position, target, phase };
 }
 
-function boundedStep(motion: AirMotion, position: number, velocity: number, count: number): AirMotion {
-  const bounded = boundIndex(position, count);
-  const outward = (bounded === 0 && velocity < 0) || (bounded === count - 1 && velocity > 0);
-  return { ...motion, position: bounded, velocity: outward ? 0 : velocity };
+/** Integrate a speed-capped exponential follow without frame-size-dependent clipping. */
+function followWheel(position: number, target: number, seconds: number) {
+  const tau = wheelLagSeconds;
+  const speed = wheelMaxSpeed;
+  const distance = Math.abs(target - position);
+  const linearTime = Math.min(seconds, Math.max(0, distance - speed * tau) / speed);
+  const remaining = (distance - speed * linearTime) * Math.exp(-(seconds - linearTime) / tau);
+  return target - Math.sign(target - position) * remaining;
 }
 
-export function stepAir(motion: AirMotion, seconds: number, now: number, count: number): AirMotion {
-  if (motion.phase === 'idle') return motion;
-  const elapsed = clamp(seconds, 0, .064);
-
-  if (motion.phase === 'wheel' && now - motion.wheelAt >= wheelQuietMs) {
-    const { position, target, velocity } = motion;
-    const direction = Math.sign(velocity);
-    const projected = position + direction * velocity ** 2 / (2 * deceleration);
-    const coast = direction * (projected - target) > 0 ? projected : target;
-    const stop = boundIndex(Math.round(coast), count);
-    const distance = direction * (stop - position);
-    motion = { ...motion, target: stop, phase: distance > .18 && Math.abs(velocity) > 1.1 ? 'inertia' : 'snap' };
+export function stepAir(motion: AirMotion, seconds: number, count: number): AirMotion {
+  const target = boundIndex(motion.target, count);
+  const position = boundIndex(motion.position, count);
+  if (target !== motion.target || position !== motion.position) {
+    return stillAir(motion.phase === 'selection' ? target : position);
   }
-
-  if (motion.phase === 'inertia') {
-    const speed = Math.abs(motion.velocity);
-    const direction = Math.sign(motion.velocity);
-    const time = Math.min(elapsed, speed / deceleration);
-    const travel = speed * time - deceleration * time * time / 2;
-    if (travel < direction * (motion.target - motion.position) - .12 && speed > 1.1) {
-      return boundedStep(motion, motion.position + direction * travel, direction * (speed - deceleration * time), count);
+  const dt = Math.max(0, seconds);
+  if (motion.phase === 'wheel') {
+    const next = followWheel(position, target, dt);
+    if (Math.abs(target - next) <= wheelEpsilon) return stillAir(target);
+    return { ...motion, position: next };
+  }
+  const { segment } = motion;
+  if (segment) {
+    const elapsed = segment.elapsed + dt;
+    if (elapsed < segment.duration) {
+      const advanced = { ...segment, elapsed };
+      return { ...motion, position: boundIndex(sampleSegment(advanced, target).position, count), segment: advanced };
     }
-    motion = { ...motion, phase: 'snap' };
+    return stillAir(target);
   }
-
-  // Analytic critically damped spring. The velocity cap limits travel after large inputs.
-  const damping = motion.phase === 'wheel' ? 18 : 14;
-  const distance = motion.position - motion.target;
-  const speedLimit = damping * Math.abs(distance);
-  const speed = !distance || Math.sign(motion.velocity) === Math.sign(distance)
-    ? motion.velocity : clamp(motion.velocity, -speedLimit, speedLimit);
-  const impulse = speed + damping * distance;
-  const decay = Math.exp(-damping * elapsed);
-  const next = motion.target + (distance + impulse * elapsed) * decay;
-  const travel = clamp(next - motion.position, -maxSpeed * elapsed, maxSpeed * elapsed);
-  const velocity = clamp((speed - damping * impulse * elapsed) * decay, -maxSpeed, maxSpeed);
-  const result = boundedStep(motion, motion.position + travel, velocity, count);
-  if (result.phase !== 'wheel' && Math.abs(result.position - result.target) < .002 && Math.abs(result.velocity) < .035) {
-    return stillAir(result.target);
-  }
-  return result;
+  return motion;
 }
 
-export function airEmphasis(position: number, velocity: number, index: number) {
-  const proximity = smoothstep(1 - Math.abs(index - position) / .92);
-  return proximity * (1 - .94 * smoothstep(Math.abs(velocity) / 2.6));
+export function airEmphasis(position: number, index: number) {
+  return smoothstep(1 - Math.abs(index - position) / .92);
 }
 
 export function airArc(width: number, height: number) {
@@ -99,40 +107,42 @@ export function airArc(width: number, height: number) {
   const top = toolsTop + (compact ? 78 : 106);
   const trackHeight = Math.max(1, height - top - footerBottom - (compact ? 39 : 50));
   const slots = clamp(Math.floor(trackHeight / 29), 3, 7);
-  const pitch = Math.min(105, trackHeight / (slots + .35));
   const half = (slots - 1) / 2;
-  const span = pitch * (slots - 1);
-  const angle = Math.PI / 5.2;
   const edge = half + .5;
-  const edgeCosine = Math.cos(edge * angle / half);
-  // An ellipse keeps the row pitch independent of the curve's horizontal reach.
-  const radiusY = span / (2 * Math.sin(angle));
-  const radiusX = Math.min(width * .19, 330) / (1 - edgeCosine);
+  const fullChord = Math.min(trackHeight / 2, 370) * arcScale;
+  const fullReach = Math.min(fullChord * .68, 245 * arcScale);
+  const reach = Math.min(Math.max(1, width) * .28 * arcScale, fullReach);
+  const radius = (fullChord ** 2 + fullReach ** 2) / (2 * fullReach) * (1 + radiusWiden * (1 - reach / fullReach));
+  const chord = Math.min(fullChord, Math.sqrt(reach * (2 * radius - reach)));
+  const angle = 2 * Math.atan(reach / chord);
   function point(offset: number) {
-    const theta = offset * angle / half;
-    return { x: radiusX * (Math.cos(theta) - edgeCosine), y: trackHeight / 2 + radiusY * Math.sin(theta) };
+    const theta = clamp(offset, -edge, edge) * angle / edge;
+    return { x: Math.max(0, reach - radius * (1 - Math.cos(theta))), y: trackHeight / 2 + radius * Math.sin(theta) };
   }
-  const start = point(-edge);
-  const end = point(edge);
+  const start = { x: 0, y: trackHeight / 2 - chord };
+  const end = { x: 0, y: trackHeight / 2 + chord };
   const center = point(0);
   const left = clamp(width * .05, 16, 52);
   const rowWidth = Math.min(640, width * .43);
+  const toolsWidth = Math.max(0, Math.min(430, width - left - clamp(width * .03, 16, 40)));
   return {
-    slots, half, point, start, end, center, toolsTop, footerBottom, top, trackHeight, left, rowWidth,
+    slots, half, point, start, end, center, toolsTop, footerBottom, top, trackHeight, left, rowWidth, radius, toolsWidth,
+    fade: toolsWidth / 2,
     confirmFrom: Math.max(left, center.x) + rowWidth + clamp(width * .027, 12, 32),
-    rowHeight: pitch * .88,
-    path: `M ${start.x} ${start.y} A ${radiusX} ${radiusY} 0 0 1 ${end.x} ${end.y}`,
+    // Preserve hit area by using some of the old 10% clearance between rows.
+    rowHeight: Math.min(92, (point(edge).y - point(edge - 1).y) * (.9 / arcScale)),
+    path: `M ${start.x} ${start.y} A ${radius} ${radius} 0 0 1 ${end.x} ${end.y}`,
   };
 }
 
 export function visibleAirRows(position: number, count: number, slots: number) {
-  const size = Math.min(count, slots);
-  const half = (size - 1) / 2;
-  const leading = clamp(position - half, 0, count - size);
-  const first = Math.round(leading);
-  return Array.from({ length: size }, (_, item) => {
-    const index = first + item;
-    const offset = index - leading - half;
+  const half = (slots - 1) / 2;
+  const first = Math.round(position - half);
+  const start = Math.max(0, first);
+  const end = Math.min(count, first + slots);
+  return Array.from({ length: Math.max(0, end - start) }, (_, item) => {
+    const index = start + item;
+    const offset = index - position;
     return { index, offset, opacity: smoothstep(1 - 2 * (Math.abs(offset) - half)) };
   });
 }

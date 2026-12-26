@@ -1,5 +1,6 @@
 import type { Box } from '../../shared/board';
 import { appendRun, textSegments, type FormatRun, type Marks } from '../../shared/inline-format';
+import { listItems } from '../../shared/list-editing';
 
 export function writeRichText(element: HTMLElement, box: Box, fillTrailingLine = false) {
   const doc = element.ownerDocument;
@@ -19,20 +20,57 @@ export function writeRichText(element: HTMLElement, box: Box, fillTrailingLine =
 }
 
 export type EditorRange = { start: number; end: number };
+type DomPoint = { node: Node; offset: number };
+type ReadInlineAtom = (element: HTMLElement, offset: number) => string | undefined;
+
+const blockTags = /^(DIV|P)$/;
+const lineFillers = new WeakSet<Node>();
+
+function endsInlineLine(root: HTMLElement, node: Node): boolean {
+  for (let current = node; current !== root; current = current.parentNode!) {
+    if (blockTags.test(current.nodeName)) break;
+    const next = current.nextSibling;
+    if (next) return blockTags.test(next.nodeName);
+  }
+  return true;
+}
+
+export function noteNativeLineBreak(root: HTMLElement) {
+  const selection = root.ownerDocument.getSelection();
+  const node = selection?.anchorNode;
+  // Chromium puts the caret before a second LF that holds the empty line open.
+  if (selection?.isCollapsed && selection.anchorOffset === 0 && node?.nodeType === Node.TEXT_NODE &&
+      node.nodeValue === '\n' && root.contains(node) && node.previousSibling?.nodeValue?.endsWith('\n') &&
+      endsInlineLine(root, node)) lineFillers.add(node);
+}
+
+export function writeEditorText(root: HTMLElement, box: Box) {
+  writeRichText(root, box);
+  if (/[\r\n]$/.test(box.text)) root.append(root.ownerDocument.createElement('br'));
+}
 
 /** Read Chromium's native editing DOM as plain text and allowed inline styles.
  * Counting caret offsets during this walk gives DIV/P breaks the same length
  * in chat anchors and stored text, including the browser's empty-line BR. */
-export function readRichText(root: HTMLElement) {
+function scanRichText(root: HTMLElement, requested?: EditorRange, readAtom?: ReadInlineAtom,
+  locate?: (offset: number, node: Node, nodeOffset: number, length: number) => void) {
   let text = '';
+  let bareNewline = false;
   const formats: FormatRun[] = [];
   const selection = root.ownerDocument.getSelection();
   const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
   let start: number | undefined;
   let end: number | undefined;
+  let startPoint: { node: Node; offset: number } | undefined;
+  let endPoint: { node: Node; offset: number } | undefined;
+  const prefer = (point: { node: Node } | undefined, node: Node) => !point ||
+    (point.node !== node && point.node.contains(node) && node.nodeName !== 'BR');
   function boundary(node: Node, offset: number) {
+    locate?.(text.length, node, offset, 0);
     if (range?.startContainer === node && range.startOffset === offset) start = text.length;
     if (range?.endContainer === node && range.endOffset === offset) end = text.length;
+    if (requested?.start === text.length && prefer(startPoint, node)) startPoint = { node, offset };
+    if (requested?.end === text.length && prefer(endPoint, node)) endPoint = { node, offset };
   }
   function append(value: string, style: Marks) {
     const from = text.length;
@@ -41,12 +79,31 @@ export function readRichText(root: HTMLElement) {
   }
   function walk(node: Node, inherited: Marks) {
     if (node.nodeType === Node.TEXT_NODE) {
-      if (range?.startContainer === node) start = text.length + range.startOffset;
-      if (range?.endContainer === node) end = text.length + range.endOffset;
-      append(node.textContent ?? '', inherited);
+      const raw = node.nodeValue ?? '';
+      const filler = lineFillers.has(node) && raw.endsWith('\n') && endsInlineLine(root, node);
+      const value = filler ? raw.slice(0, -1) : raw;
+      locate?.(text.length, node, 0, value.length);
+      if (requested && prefer(startPoint, node) && requested.start >= text.length && requested.start <= text.length + value.length) {
+        startPoint = { node, offset: requested.start - text.length };
+      }
+      if (requested && prefer(endPoint, node) && requested.end >= text.length && requested.end <= text.length + value.length) {
+        endPoint = { node, offset: requested.end - text.length };
+      }
+      if (range?.startContainer === node) start = text.length + Math.min(range.startOffset, value.length);
+      if (range?.endContainer === node) end = text.length + Math.min(range.endOffset, value.length);
+      append(value, inherited);
+      if (raw) bareNewline = !filler && value.endsWith('\n');
       return;
     }
     if (!(node instanceof HTMLElement)) return;
+    const atom = readAtom?.(node, text.length);
+    if (atom !== undefined) {
+      if (range && node.contains(range.startContainer)) start = text.length;
+      append(atom, inherited);
+      if (range && node.contains(range.endContainer)) end = text.length;
+      bareNewline = false;
+      return;
+    }
     const tag = node.tagName;
     const style = { ...inherited };
     if (tag === 'B' || tag === 'STRONG' || node.style.fontWeight === 'bold' || Number(node.style.fontWeight) >= 600) style.bold = true;
@@ -56,13 +113,20 @@ export function readRichText(root: HTMLElement) {
     if (tag === 'U' || node.style.textDecorationLine.includes('underline')) style.underline = true;
     if (tag === 'BR') {
       boundary(node, 0);
-      if (node.nextSibling) append('\n', style);
+      // A line-ending BR keeps Chromium's caret visible. The block boundary
+      // already contributes the newline when another paragraph follows.
+      if (!endsInlineLine(root, node)) append('\n', style);
+      bareNewline = false;
       return;
     }
     let previousBlock = false;
     node.childNodes.forEach((child, index) => {
-      const block = child instanceof HTMLElement && /^(DIV|P)$/.test(child.tagName);
-      if (index > 0 && (block || previousBlock)) append('\n', style);
+      const block = child instanceof HTMLElement && blockTags.test(child.tagName);
+      if (index > 0 && (block || previousBlock)) {
+        // A literal LF without a caret filler already separates these lines.
+        if (!bareNewline) append('\n', style);
+        bareNewline = false;
+      }
       boundary(node, index);
       walk(child, style);
       previousBlock = block;
@@ -71,30 +135,65 @@ export function readRichText(root: HTMLElement) {
   }
   walk(root, {});
   return { text, formats: formats.length ? formats : undefined,
-    range: start === undefined || end === undefined ? null : { start, end } };
+    range: start === undefined || end === undefined ? null : { start, end }, startPoint, endPoint };
 }
 
-/** Initial snapshot contains only text nodes and inline formatting elements. */
-export function selectRichRange(root: HTMLElement, range: EditorRange) {
-  const doc = root.ownerDocument;
-  const domRange = doc.createRange();
-  domRange.selectNodeContents(root);
-  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  let position = 0;
-  let hasStart = false;
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const limit = position + (node.textContent?.length ?? 0);
-    if (!hasStart && range.start <= limit) {
-      domRange.setStart(node, Math.max(0, range.start - position));
-      hasStart = true;
-    }
-    if (range.end <= limit) {
-      domRange.setEnd(node, Math.max(0, range.end - position));
-      break;
-    }
-    position = limit;
+export function readRichText(root: HTMLElement, readAtom?: ReadInlineAtom) {
+  const { text, formats, range } = scanRichText(root, undefined, readAtom);
+  return { text, formats, range };
+}
+
+export function selectRichRange(root: HTMLElement, range: EditorRange, readAtom?: ReadInlineAtom, backward = false) {
+  const { startPoint, endPoint } = scanRichText(root, range, readAtom);
+  const fallback = { node: root, offset: root.childNodes.length };
+  const anchor = (backward ? endPoint : startPoint) ?? fallback;
+  const focus = (backward ? startPoint : endPoint) ?? fallback;
+  root.ownerDocument.getSelection()?.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
+}
+
+export function observeCheckedTodos(root: HTMLElement) {
+  const registry = CSS.highlights;
+  const name = 'wb-checked-todo';
+  const highlight = registry.get(name) ?? new Highlight();
+  registry.set(name, highlight);
+  let ranges: Range[] = [];
+  function clear() {
+    for (const range of ranges) highlight.delete(range);
+    ranges = [];
   }
-  const selection = doc.getSelection();
-  selection?.removeAllRanges();
-  selection?.addRange(domRange);
+  function update() {
+    clear();
+    const { text } = readRichText(root);
+    if (!text.includes('☑')) return;
+    const offsets = listItems(text).flatMap(item => item.checked && item.contentStart < item.end
+      ? [item.contentStart, item.end] : []);
+    if (!offsets.length) return;
+    const points: DomPoint[] = [];
+    let index = 0;
+    scanRichText(root, undefined, undefined, (start, node, nodeOffset, length) => {
+      while (index < offsets.length && offsets[index] < start) index++;
+      for (let i = index; i < offsets.length && offsets[i] <= start + length; i++) {
+        if (!points[i] || points[i].node !== node && points[i].node.contains(node) && node.nodeName !== 'BR') {
+          points[i] = { node, offset: nodeOffset + offsets[i] - start };
+        }
+      }
+    });
+    for (let i = 0; i < points.length; i += 2) {
+      const start = points[i];
+      const end = points[i + 1];
+      if (!start || !end) continue;
+      const range = root.ownerDocument.createRange();
+      range.setStart(start.node, start.offset);
+      range.setEnd(end.node, end.offset);
+      ranges.push(range);
+      highlight.add(range);
+    }
+  }
+  const observer = new MutationObserver(update);
+  observer.observe(root, { childList: true, characterData: true, subtree: true });
+  update();
+  return () => {
+    observer.disconnect();
+    clear();
+  };
 }

@@ -1,9 +1,10 @@
 import { copyFile, readFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { test, expect, disk, templateFile, type Desktop, replaceFile } from './desktop';
-import { nativeKey, configureFixtureCodex } from './settings-helpers';
-import { nativeAppearance } from './appearance-helper';
+import { nativeKey, configureFixtureCodex, openSettings, selectSettingsCategory } from './settings-helpers';
+import { nativeAppearance, withRelaunchedProfile } from './appearance-helper';
 import { closeChat, openChat, placeCurrentToolOnMainRight } from './tool-helpers';
+import { editorText } from './text-editor-helpers';
 
 const addRequest = 'Add a box named Added by Codex and connect it to an existing box.';
 const delayedRequest = 'Add a box named Delayed Codex edit and connect it to an existing box.';
@@ -36,23 +37,20 @@ test('a connected draft is visible off disk and applies as one undoable edit',as
   await expect(desk.box('Added by Codex')).toHaveCount(0);
   await expect(desk.arrows).toHaveCount(1);
   expect(await disk(file)).toEqual(initial);
-  const visibility = chat.getByRole('button', { name: 'Show draft layer' });
-  await visibility.click();
-  await expect(visibility).toHaveAttribute('aria-pressed', 'false');
-  await expect(preview).toBeHidden();
-  expect(await disk(file)).toEqual(initial);
-  await visibility.click();
-  await expect(preview).toBeVisible();
   await page.getByTestId('canvas').dispatchEvent('wheel',{deltaX:2500,deltaY:2500,bubbles:true,cancelable:true});
   await expect(preview).not.toBeInViewport();
-  await chat.getByRole('button',{name:'View draft'}).click();
+  await chat.getByRole('button',{name:'Hide changes',exact:true}).click();
+  await expect(preview).toBeHidden();
+  expect(await disk(file)).toEqual(initial);
+  await chat.getByRole('button',{name:'View changes',exact:true}).click();
+  await expect(preview).toBeVisible();
   await expect(preview).toBeInViewport();
   await closeChat(desk);
   await expect(preview).toBeInViewport();
   await page.getByRole('button',{name:'Open Draft'}).click();
   await placeCurrentToolOnMainRight(desk);
-  await chat.getByRole('button',{name:'Apply to board',exact:true}).click();
-  await expect(chat.getByRole('button',{name:'Apply to board',exact:true})).toHaveCount(0);
+  await chat.getByRole('button',{name:'Accept',exact:true}).click();
+  await expect(chat.getByRole('button',{name:'Accept',exact:true})).toHaveCount(0);
   await expect(preview).toHaveCount(0);
   await expect(desk.box('Added by Codex')).toHaveCount(1);
   await expect(desk.arrows).toHaveCount(2);
@@ -80,7 +78,7 @@ test('an in-flight draft merges with an unrelated external edit on Apply',async(
   await expect(preview).toBeVisible();
   expect(await readFile(file,'utf8')).toBe(raw);
   await expect(desk.boxes).toHaveCount(2);
-  await desk.page.getByRole('button',{name:'Apply to board',exact:true}).click();
+  await desk.page.getByRole('button',{name:'Accept',exact:true}).click();
   await expect.poll(async()=>Boolean((await disk(file)).boxes['codex-delayed'])).toBe(true);
   expect((await disk(file)).boxes.claim.text).toBe('Externally revised');
 });
@@ -102,10 +100,11 @@ test('reviewing a draft after an overlapping live edit keeps it available on con
   const live=await disk(file); live.boxes.claim.text='Conflicting live title';
   const raw=JSON.stringify(live,null,2)+'\n';
   await replaceFile(file,raw);
-  const visibility=chat.getByRole('button',{name:'Show draft layer'});
-  await visibility.click(); await expect(desk.box('Conflicting live title')).toBeVisible();
-  await visibility.click(); await expect(desk.box('Conflicting live title')).toHaveCount(0);
-  await chat.getByRole('button',{name:'Apply to board',exact:true}).click();
+  await chat.getByRole('button',{name:'Hide changes',exact:true}).click();
+  await expect(desk.box('Conflicting live title')).toBeVisible();
+  await chat.getByRole('button',{name:'View changes',exact:true}).click();
+  await expect(desk.box('Conflicting live title')).toHaveCount(0);
+  await chat.getByRole('button',{name:'Accept',exact:true}).click();
   await expect(chat.getByRole('status')).toContainText(/draft conflicts/i);
   await expect(preview).toBeVisible();
   await chat.getByRole('button',{name:'Discard',exact:true}).click();
@@ -119,12 +118,12 @@ test('draft marks render in both appearances and stay with the original board wh
   const initial=await readFile(file,'utf8');
   await ask(desk,'Remove claim and move evidence');
   const chat=page.getByRole('complementary',{name:'Chat'});
-  await expect(chat.getByRole('region',{name:'Proposed changes'})).toBeVisible();
+  await expect(chat.getByRole('region',{name:'Drafts',exact:true})).toBeVisible();
   const removal=page.locator('[data-draft-box-outline="claim"] .wb-draft-mark');
   const connector=page.locator('[data-draft-arrow-id="supports"] .wb-draft-connector.is-removed');
   const moved=page.locator('[data-draft-box-id="evidence"]');
-  for (const theme of ['light','dark'] as const) {
-    await nativeAppearance(desk.app,theme);
+  for (const theme of ['dark'] as const) {
+    await nativeAppearance(desk.app);
     await expect.poll(()=>page.evaluate(()=>matchMedia('(prefers-color-scheme: dark)').matches)).toBe(theme==='dark');
     await expect(removal).toBeAttached();
     expect(await removal.evaluate(el => getComputedStyle(el).stroke)).toBe(await removal.evaluate(el => { const copy=document.createElement('span'); copy.style.color='var(--draft-ink)'; el.parentElement!.closest('.wb-draft-overlay')!.append(copy); const value=getComputedStyle(copy).color; copy.remove(); return value; }));
@@ -149,7 +148,7 @@ test('draft marks render in both appearances and stay with the original board wh
   expect(await readFile(file,'utf8')).toBe(initial);
 });
 
-test('Settings hosts both sections; zoom keys preserve draft, center, and plain percentage',async({desk},info)=>{
+test('Settings is tabbed with a search field; zoom keys preserve draft, center, and blurred percentage chip',async({desk},info)=>{
   const {page}=desk;
   await desk.create('Zoom anchor',200,150);
   const before=await desk.box('Zoom anchor').boundingBox();
@@ -164,29 +163,206 @@ test('Settings hosts both sections; zoom keys preserve draft, center, and plain 
   expect(after.y).toBeCloseTo(centerY+1.25*(before!.y-centerY),1);
   await nativeKey(desk,'-');await expect(zoom).toHaveAccessibleName('Zoom 100%');
   await zoom.hover();
-  await expect(zoom).toHaveCSS('box-shadow','none');
+  await expect(zoom).not.toHaveCSS('box-shadow','none');
   await expect(zoom).toHaveCSS('border-top-width','0px');
-  await expect(zoom).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+  await expect(zoom).toHaveCSS('backdrop-filter','blur(10px)');
+  await expect(zoom).toHaveCSS('border-radius','11px');
   await desk.box('Zoom anchor').dblclick();
   await desk.draft.fill('Keep this draft');
   await nativeKey(desk,'=',true);await expect(zoom).toHaveAccessibleName('Zoom 125%');
-  await expect(desk.draft).toBeFocused();await expect(desk.draft).toHaveValue('Keep this draft');
+  await expect(desk.draft).toBeFocused();await expect.poll(() => editorText(desk.draft)).toBe('Keep this draft');
   await desk.tool('Meta+Enter');
   await page.getByRole('button',{name:'Settings',exact:true}).first().click();
   const settings=page.getByRole('dialog',{name:'Settings'});
-  await expect(settings.getByRole('heading',{name:'Shortcuts'})).toBeVisible();
+  await expect(settings.getByRole('searchbox',{name:'Search settings'})).toBeVisible();
+  await expect(settings.getByRole('tab')).toHaveText(['Keyboard shortcuts','Codex connection']);
+  await expect(settings.getByRole('tab',{name:'Keyboard shortcuts'})).toHaveAttribute('aria-selected','true');
+  await expect(settings.getByRole('heading',{name:'Keyboard shortcuts',exact:true})).toBeVisible();
+  await expect(settings.getByRole('button',{name:/back to app/i})).toHaveCount(0);
+  await selectSettingsCategory(settings,'Codex connection');
   await expect(settings.getByRole('heading',{name:'Codex connection',exact:true})).toBeVisible();
   await expect(settings.getByRole('button',{name:/reset|default/i})).toHaveCount(0);
   await mkdir(info.outputDir,{recursive:true});
-  for(const mode of ['light','dark'] as const) {
-    await nativeAppearance(desk.app,mode);
-    await expect.poll(()=>page.evaluate(()=>matchMedia('(prefers-color-scheme: dark)').matches)).toBe(mode==='dark');
-    await page.screenshot({path:info.outputPath('settings-'+mode+'.png')});
+  for(const category of ['Keyboard shortcuts','Codex connection'] as const) {
+    await selectSettingsCategory(settings,category);
+    for(const mode of ['dark'] as const) {
+      await nativeAppearance(desk.app);
+      await expect.poll(()=>page.evaluate(()=>matchMedia('(prefers-color-scheme: dark)').matches)).toBe(mode==='dark');
+      await page.screenshot({path:info.outputPath(`settings-${category.split(' ')[0].toLowerCase()}-${mode}.png`)});
+    }
   }
   await page.keyboard.press('Escape'); await expect(settings).toHaveCount(0);
   await expect(desk.box('Keep this draft')).toBeVisible();
   await nativeKey(desk,',');await expect(settings).toBeVisible();
   await settings.getByRole('button',{name:'Done'}).click();
   await zoom.click();const menu=page.getByRole('group',{name:'Zoom actions'});
-  await menu.getByRole('button',{name:'Zoom Out'}).click();await expect(zoom).toHaveAccessibleName('Zoom 100%');
+  const zoomOut=menu.getByRole('button',{name:'Zoom Out'});
+  await expect(zoomOut).toHaveCSS('white-space','nowrap');
+  const actions=(await menu.boundingBox())!;
+  expect(actions.y).toBeGreaterThanOrEqual(canvasRect.y);
+  expect(actions.x+actions.width).toBeLessThanOrEqual(canvasRect.x+canvasRect.width);
+  await zoomOut.click();await expect(zoom).toHaveAccessibleName('Zoom 100%');
+  await canvas.dispatchEvent('wheel',{ctrlKey:true,deltaY:500,clientX:centerX,clientY:centerY,bubbles:true,cancelable:true});
+  await expect(zoom).toHaveAccessibleName('Zoom 5%');
+  await nativeKey(desk,'-');
+  await expect(zoom).toHaveAccessibleName('Zoom 5%');
+});
+
+test('Settings categories retain grouped shortcuts without tree controls',async({desk})=>{
+  const {page}=desk;
+  const settings=await openSettings(desk);
+  const tablist=settings.getByRole('tablist',{name:'Settings categories'});
+  await expect(tablist).toHaveAttribute('aria-orientation','vertical');
+  const shortcuts=tablist.getByRole('tab',{name:'Keyboard shortcuts',exact:true});
+  const codex=tablist.getByRole('tab',{name:'Codex connection',exact:true});
+  await expect(tablist.getByRole('tab')).toHaveCount(2);
+  await expect(shortcuts).toHaveAttribute('tabindex','0');
+  await expect(codex).toHaveAttribute('tabindex','-1');
+  await expect(settings.getByRole('heading',{level:3})).toHaveText(['Workspace','View','Edit','AI']);
+  const rowNames=async(title:string)=>settings.getByRole('group',{name:title,exact:true}).locator('dt').allTextContents();
+  expect(await rowNames('Workspace')).toEqual(['New','Toggle Sidebar','Switch Whiteboard','Version History','Name Version']);
+  expect(await rowNames('View')).toEqual(['Zoom In','Zoom Out','Local Graph','Zen Mode']);
+  expect(await rowNames('Edit')).toEqual(['Copy','Cut','Paste','Duplicate']);
+  expect(await rowNames('AI')).toEqual(['Open Chat','Choose Model']);
+  await expect(settings.getByRole('slider')).toHaveCount(0);
+  await shortcuts.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(codex).toHaveAttribute('aria-selected','true');
+  await expect(codex).toBeFocused();
+  await expect(settings.getByRole('tabpanel',{name:'Codex connection'}).getByRole('button',{name:/Check connection|Retry connection/})).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  await expect(shortcuts).toHaveAttribute('aria-selected','true');
+  await page.keyboard.press('End');
+  await expect(codex).toHaveAttribute('aria-selected','true');
+  await page.keyboard.press('Home');
+  await expect(shortcuts).toHaveAttribute('aria-selected','true');
+});
+
+test('Settings stays usable at the minimum window size',async({desk})=>{
+  const {page}=desk;
+  const settings=await openSettings(desk);
+  const bounds=async(locator:typeof settings)=>(await locator.boundingBox())!;
+  const tablist=settings.getByRole('tablist');
+  const panel=settings.getByRole('tabpanel');
+  const wide=[await bounds(tablist),await bounds(panel)];
+  expect(wide[0].x+wide[0].width).toBeLessThanOrEqual(wide[1].x+1);
+
+  await desk.app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(580,400));
+  await expect.poll(()=>page.evaluate(()=>innerWidth)).toBeLessThanOrEqual(580);
+  const narrow=[await bounds(tablist),await bounds(panel)];
+  expect(narrow[0].y+narrow[0].height).toBeLessThanOrEqual(narrow[1].y+1);
+  for(const locator of [settings.getByRole('searchbox'),settings.getByRole('tab').first(),settings.getByRole('tab').last(),settings.getByRole('button',{name:'Done'})]) {
+    await expect.poll(async()=>{
+      const box=await bounds(locator);
+      const width=await page.evaluate(()=>innerWidth);
+      return box.x>=0 && box.x+box.width<=width+1;
+    }).toBe(true);
+  }
+  expect(await settings.evaluate(dialog=>dialog.scrollWidth<=dialog.clientWidth)).toBe(true);
+  expect(await panel.evaluate(element=>element.scrollWidth<=element.clientWidth)).toBe(true);
+  await selectSettingsCategory(settings,'Codex connection');
+  const instructions=settings.getByRole('textbox',{name:'Additional instructions for the AI'});
+  await instructions.scrollIntoViewIfNeeded();
+  await expect(instructions).toBeInViewport();
+});
+
+test('Settings search lists matches under their category headings and Escape clears before closing',async({desk})=>{
+  const {page}=desk;
+  const settings=await openSettings(desk);
+  const search=settings.getByRole('searchbox',{name:'Search settings'});
+  const results=settings.getByRole('region',{name:'Search results'});
+  await search.fill('force');
+  await expect(results).toBeVisible();
+  await expect(settings.getByRole('tabpanel')).toHaveCount(0);
+  await expect(results.getByRole('status')).toHaveText('No settings match “force”.');
+  await expect(results.getByRole('slider')).toHaveCount(0);
+  await expect(results.getByRole('group',{name:'Default layout',exact:true})).toHaveCount(0);
+
+  await search.fill('offset');
+  await expect(results.getByRole('status')).toHaveText('No settings match “offset”.');
+  await search.fill('graph');
+  await expect(results.getByRole('heading',{level:2})).toHaveText(['Keyboard shortcuts']);
+  await expect(results.locator('dt')).toHaveText(['Local Graph']);
+
+  await search.fill('zen');
+  await expect(results.getByRole('heading',{level:2})).toHaveText(['Keyboard shortcuts']);
+  await expect(results.getByRole('heading',{level:3})).toHaveText(['View']);
+  await expect(results.locator('dt')).toHaveText(['Zen Mode']);
+
+  await search.fill('TREE');
+  await expect(results.getByRole('status')).toHaveText('No settings match “TREE”.');
+
+  await search.fill('additional instructions');
+  await expect(results.getByRole('heading',{level:2})).toHaveText(['Codex connection']);
+  await expect(results.getByRole('textbox',{name:'Additional instructions for the AI'})).toBeVisible();
+
+  await search.fill('no such setting');
+  await expect(results.getByRole('status')).toHaveText('No settings match “no such setting”.');
+
+  await search.fill('zen');
+  await page.keyboard.press('Escape');
+  await expect(search).toHaveValue('');
+  await expect(results).toHaveCount(0);
+  await expect(settings).toBeVisible();
+  await expect(settings.getByRole('tabpanel',{name:'Keyboard shortcuts'})).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(settings).toHaveCount(0);
+
+  await openSettings(desk);
+  await search.fill('zen');
+  await page.keyboard.press('Tab');
+  await expect(settings.getByRole('tab',{name:'Keyboard shortcuts'})).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(search).toHaveValue('');
+  await expect(settings).toBeVisible();
+  await search.fill('zen');
+  await settings.getByRole('tab',{name:'Codex connection'}).click();
+  await expect(search).toHaveValue('');
+  await expect(settings.getByRole('tabpanel',{name:'Codex connection'})).toBeVisible();
+});
+
+test('Additional AI instructions save after a pause and on blur, persist, and report a rejected save',async({desk})=>{
+  const {page}=desk;
+  const file=path.join(desk.dir,'profile','chat-instructions.json');
+  const saved=async()=>{
+    try { return JSON.parse(await readFile(file,'utf8')).text as string; } catch { return null; }
+  };
+  const settings=await openSettings(desk,'Codex connection');
+  const field=settings.getByRole('textbox',{name:'Additional instructions for the AI'});
+  const group=settings.getByRole('group',{name:'Additional instructions for the AI'});
+  await expect(settings.getByText('Added to the system prompt for every chat request.',{exact:true})).toBeVisible();
+  await expect(field).toHaveAttribute('maxlength','4000');
+  await expect(field).toHaveValue('');
+  expect(await saved()).toBeNull();
+
+  await field.fill('Always answer in French.');
+  await expect.poll(saved).toBe('Always answer in French.');
+  await expect(group).toHaveAttribute('aria-busy','false');
+
+  await field.fill('Prefer short labels.\nUse metric units.');
+  await field.blur();
+  await expect.poll(saved).toBe('Prefer short labels.\nUse metric units.');
+
+  await field.fill('Typed right before closing.');
+  await settings.getByRole('button',{name:'Done'}).click();
+  await expect(settings).toHaveCount(0);
+  await expect.poll(saved).toBe('Typed right before closing.');
+
+  const reopened=await openSettings(desk,'Codex connection');
+  await expect(reopened.getByRole('textbox',{name:'Additional instructions for the AI'})).toHaveValue('Typed right before closing.');
+  await reopened.getByRole('textbox',{name:'Additional instructions for the AI'}).evaluate(element=>element.removeAttribute('maxlength'));
+  await reopened.getByRole('textbox',{name:'Additional instructions for the AI'}).fill('x'.repeat(4001));
+  await reopened.getByRole('textbox',{name:'Additional instructions for the AI'}).blur();
+  await expect(reopened.getByRole('alert')).toHaveText('Couldn’t save the instructions. Try again.');
+  expect(await saved()).toBe('Typed right before closing.');
+  await reopened.getByRole('textbox',{name:'Additional instructions for the AI'}).fill('Recovered.');
+  await expect.poll(saved).toBe('Recovered.');
+  await expect(reopened.getByRole('alert')).toHaveCount(0);
+  await selectSettingsCategory(reopened,'Keyboard shortcuts');
+  await selectSettingsCategory(reopened,'Codex connection');
+  await expect(reopened.getByRole('textbox',{name:'Additional instructions for the AI'})).toHaveValue('Recovered.');
+  await withRelaunchedProfile(desk,async other=>{
+    const after=await openSettings(other,'Codex connection');
+    await expect(after.getByRole('textbox',{name:'Additional instructions for the AI'})).toHaveValue('Recovered.');
+  });
 });

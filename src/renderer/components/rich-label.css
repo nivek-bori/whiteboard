@@ -1,0 +1,13 @@
+.wb-todo-toggle { cursor: pointer; }
+.wb-todo-toggle:focus-visible { outline: 1px solid var(--wb-selection); outline-offset: 2px; border-radius: 2px; }
+
+.wb-todo-checked {
+  color: color-mix(in srgb, var(--wb-object-color, var(--wb-ink)) 60%, #555);
+  text-decoration: line-through rgba(160, 160, 160, 0.28);
+  text-decoration-thickness: 1px;
+}
+.wb-editor::highlight(wb-checked-todo) {
+  color: color-mix(in srgb, var(--wb-object-color, var(--wb-ink)) 60%, #555);
+  text-decoration: line-through rgba(160, 160, 160, 0.28);
+  text-decoration-thickness: 1px;
+}

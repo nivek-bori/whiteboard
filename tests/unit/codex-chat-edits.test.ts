@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyCodexProposal, maxCodexOperations, parseCodexProposal } from '../../src/main/codex-chat-edits';
+import { makeCodexPrompt } from '../../src/main/codex-chat-provider';
 import type { Board } from '../../src/shared/board';
 
 const request = 'Edit the board';
@@ -68,7 +69,7 @@ describe('Codex board operations', () => {
     expect(original).toEqual(board());
   });
 
-  it('returns the same board for ordinary chat, and requires edit evidence in the latest message', () => {
+  it('returns the same board for ordinary chat and requires a verbatim authored excerpt for drafts', () => {
     const original = board();
     expect(applyCodexProposal(original, 'Question only', proposal([], null))).toBe(original);
     expect(() => applyCodexProposal(original, 'Question only', proposal([box]))).toThrow('latest message');
@@ -77,7 +78,7 @@ describe('Codex board operations', () => {
 
   it('accepts a draft with an empty answer', () => {
     const edit = { answer: '', editRequest: request, operations: [box] };
-    expect(parseCodexProposal(JSON.stringify(edit))).toEqual(edit);
+    expect(parseCodexProposal(JSON.stringify(edit))).toEqual({ ...edit, operations: [{ ...box, boardPath: [] }] });
   });
 
   it('reports an empty response with no operations', () => {
@@ -100,14 +101,80 @@ describe('Codex board operations', () => {
   });
 });
 
-it('handles requested tree grouping, cohort moves, cycle rejection and detaching through Codex', () => {
-  const source=board();
-  const tree=applyCodexProposal(source,request,proposal([{kind:'group-tree',id:'tree',members:['a','b','c']}]));
-  expect(tree.trees?.tree.members).toEqual(['a','b','c']);
-  const moved=applyCodexProposal(tree,request,proposal([{kind:'move-box',id:'a',x:50,y:70}]));
-  expect(moved.trees!.tree.x-tree.trees!.tree.x).toBeCloseTo(50-tree.boxes.a.x);
-  expect(moved.boxes.d).toEqual(source.boxes.d);
-  expect(()=>applyCodexProposal(tree,request,proposal([{kind:'add-arrow',id:'ca',from:'c',to:'a'}]))).toThrow(/hierarchy/);
-  const detached=applyCodexProposal(tree,request,proposal([{kind:'ungroup-node',id:'b'}]));
-  expect(detached.trees?.tree.members).toEqual(['a','c']);
+describe('Codex operations and subwindows', () => {
+  const sub = (text: string): Board => ({
+    schemaVersion: 1, boxes: { inner: { x: 0, y: 0, text, subboard: {
+      schemaVersion: 1, boxes: { leaf: { x: 0, y: 0, text: `${text} leaf` } }, arrows: {} } } }, arrows: {},
+  });
+  const owned = (): Board => {
+    const result = board();
+    result.boxes.a = { ...result.boxes.a, subboard: sub('Secret A') };
+    result.boxes.c = { ...result.boxes.c, subboard: sub('Secret C') };
+    return result;
+  };
+
+  it.each([
+    [{ kind: 'update-box', id: 'a', text: 'Rewritten', width: 200 }],
+    [{ kind: 'style-box', id: 'a', font: 'mono', color: 'red' }],
+    [{ kind: 'resize-box', id: 'a', width: 300 }],
+    [{ kind: 'set-layer', id: 'a', z: 50 }],
+    [{ kind: 'replace-range', id: 'a', start: 0, end: 1, text: 'Alpha' }],
+    [{ kind: 'format-range', id: 'a', start: 0, end: 1, mark: 'bold', enabled: true }],
+    [{ kind: 'move-box', id: 'a', x: 400, y: 400 }],
+    [{ kind: 'remove-box', id: 'b' }],
+    [{ kind: 'add-arrow', id: 'ac', from: 'a', to: 'c' }],
+    [{ kind: 'redirect-arrow', id: 'ab', from: 'a', to: 'd' }],
+    [{ kind: 'remove-arrow', id: 'bc' }],
+    [{ ...box }],
+  ])('keeps the subboard of every touched box (%j)', (operation) => {
+    const original = owned();
+    Object.freeze(original.boxes.a.subboard);
+    const updated = applyCodexProposal(original, request, proposal([operation]));
+    expect(updated.boxes.a.subboard).toBe(original.boxes.a.subboard);
+    expect(updated.boxes.c.subboard).toBe(original.boxes.c.subboard);
+  });
+
+  it('keeps subboards and legacy metadata through ordinary operations', () => {
+    const original = owned();
+    original.trees = { legacy: { members: ['a', 'b', 'c'], x: 0, y: 0, layout: 'tree' } };
+    const moved = applyCodexProposal(original, request, proposal([
+      { kind: 'move-box', id: 'a', x: 50, y: 70 }, { kind: 'update-box', id: 'c', text: 'Changed C', width: null },
+      box, arrow,
+    ]));
+    expect(moved.boxes.a.subboard).toBe(original.boxes.a.subboard);
+    expect(moved.boxes.c.subboard).toBe(original.boxes.c.subboard);
+    expect(moved.boxes.c.text).toBe('Changed C');
+    expect(moved.trees).toBe(original.trees);
+  });
+
+  it.each([
+    [{ kind: 'remove-box', id: 'a' }],
+    [{ kind: 'remove-box', id: 'c' }],
+  ])('removes an owner with an unprotected subboard (%j)', (operation) => {
+    const original = owned();
+    const result = applyCodexProposal(original, request, proposal([operation]));
+    expect(result.boxes[operation.id]).toBeUndefined();
+    expect(original).toEqual(owned());
+  });
+
+  it('excludes descendant contents from prompts and conflicting draft context', () => {
+    const original = owned();
+    const prompt = makeCodexPrompt(original, [], 'What is in box a?')!;
+    expect(prompt).toContain('"text":"A"');
+    expect(prompt).not.toContain(JSON.stringify(original));
+    const candidate = applyCodexProposal(original, request, proposal([box]));
+    const conflict = makeCodexPrompt(original, [], 'Edit', {
+      kind: 'conflict', error: 'conflict', prior: { id: 'draft', color: 'blue', base: original, candidate },
+    } as never)!;
+    expect(conflict).not.toContain(JSON.stringify(original));
+    expect(conflict).not.toContain(JSON.stringify(candidate));
+    expect(original.boxes.a.subboard).toBeDefined();
+  });
+
+  it('ignores descendant sizes when counting the prompt size', () => {
+    const original = board();
+    original.boxes.a = { ...original.boxes.a, subboard: { schemaVersion: 1, boxes: {
+      big: { x: 0, y: 0, text: 'x'.repeat(200 * 1024) } }, arrows: {} } };
+    expect(makeCodexPrompt(original, [], 'Question')).not.toBeNull();
+  });
 });

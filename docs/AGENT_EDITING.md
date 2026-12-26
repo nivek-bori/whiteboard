@@ -5,7 +5,7 @@
 - Use the path of the existing `.whiteboard` file. Run the validator from the repository root with its dependencies installed.
 - `boxes` maps stable IDs to text labels. Resolve an ID from the file before editing. Two boxes can display the same text and still have different IDs.
 - `arrows` maps stable IDs to directed edges. Each edge stores `from` and `to` box IDs. The app derives the visible line and arrowhead from the boxes’ current layout.
-- Use UTF-8 JSON. Preserve unrelated IDs, text, fields, and edges. Camera, selection, and calculated layout belong to the running app.
+- Use UTF-8 JSON. Preserve unrelated IDs, text, fields, and edges. Camera, selection, and connector routes belong to the running app.
 
 ```bash
 npm run board:validate -- examples/two-boxes.whiteboard
@@ -45,7 +45,7 @@ for (const id of ['claim', 'evidence']) {
   if (!Object.hasOwn(board.boxes, id)) throw new Error(`Missing box: ${id}`);
 }
 for (const id of ['next', 'followup']) {
-  if (Object.hasOwn(board.boxes, id) || Object.hasOwn(board.arrows, id)) {
+  if (Object.hasOwn(board.boxes, id) || Object.hasOwn(board.arrows, id) || Object.hasOwn(board.trees ?? {}, id)) {
     throw new Error(`ID already used: ${id}`);
   }
 }
@@ -72,18 +72,19 @@ Check that the result has three boxes and two edges. `supports` still points fro
 
 | Operation | Change |
 | --- | --- |
-| Add a box | Choose an unused ID across both maps. Add `{ "x": 80, "y": 100, "text": "Question" }` to `boxes`. |
+| Add a box | Choose an unused ID across the local box, arrow and legacy tree maps. Add `{ "x": 80, "y": 100, "text": "Question" }` to `boxes`. |
 | Rename, move, or resize a box | Update its `text`, `x` and `y`, or `width`. Keep its ID and incident arrow records. Remove `width` to restore automatic width. |
 | Connect two boxes | Choose a fresh arrow ID. Add `{ "from": "claim", "to": "next" }` to `arrows` if that ordered pair is available. |
 | Reverse an edge | Swap its `from` and `to` values under the same arrow ID. If the reverse edge already exists, decide which arrow to keep. |
 | Delete an edge | Remove its record from `arrows`. |
-| Delete a box | Remove its record from `boxes` and every arrow whose `from` or `to` matches that box ID in the same replacement. |
+| Delete a box | Remove its record from `boxes` and every arrow whose `from` or `to` matches that box ID. Clean up any child-board or legacy metadata references in the same replacement. |
 
 - **IDs** Match `^[A-Za-z][A-Za-z0-9_-]{0,63}$`. Compare exact, case-sensitive strings.
 - **Text and position** Preserve spaces and newlines. Text needs a non-whitespace character and can contain up to 32,768 Unicode code points. The box’s top-left `x` and `y` must be finite numbers from −1,000,000 through 1,000,000.
 - **Layout** Optional `width` spans 16–16,384 world units. Optional `z` is a safe integer from 0 to 9,007,199,254,740,991 and defaults to 0. The app paints ascending by `z`, then ASCII ID.
 - **Inline formatting** A box may include `formats`, an ordered list of disjoint ranges in its plain `text`. For example, `{"start":0,"end":4,"bold":true,"italic":true}` formats the first four UTF-16 code units. The end is exclusive. Keep each range within the string and clear of split surrogate pairs. Each range enables at least one of `bold`, `italic`, or `underline`. When rewriting text, adjust offsets for the part that moves.
-- **Appearance** Boxes and arrows accept an optional `color`: `black`, `grey`, `light-violet`, `violet`, `blue`, `light-blue`, `yellow`, `orange`, `green`, `light-green`, `light-red`, or `red`. Boxes also accept `font`: `draw`, `sans`, `serif`, `mono`, or `times`. Omitted styles use the default ink and Times New Roman. Explicit `serif` uses Georgia. Omit `width` for a flexible box that grows with its text. Set `width` in canvas units for a fixed box with wrapping. The active tree layout is a local application preference.
+- **Appearance** Boxes and arrows accept an optional `color`: `black`, `grey`, `light-violet`, `violet`, `blue`, `light-blue`, `yellow`, `orange`, `green`, `light-green`, `light-red`, or `red`. Boxes also accept `font`: `draw`, `sans`, `serif`, `mono`, or `times`. Omitted styles use the default ink and IBM Plex Serif. `serif` and its legacy alias `times` also use IBM Plex Serif. Omit `width` for a flexible box that grows with its text. Set `width` in canvas units for a fixed box with wrapping.
+- **Lists** remain plain text, with indentation and `• `, positive decimal `. ` markers, or `☐ `/`☑ ` for to-dos. Inline format offsets still count the complete UTF-16 text, including markers and indentation. Indent and outdent actions move four spaces. Existing two-space indentation remains readable. The file stores plain text and optional inline format ranges. See [list editing](LIST_EDITING_GUIDE.md) for continuation, nesting, renumbering and literal-code behavior.
 - **Edge validity** Both ends must exist and differ. An ordered pair can appear once. The opposite direction is a separate ordered pair.
 - **Validation** Exit 0 means the CLI accepted the file. Exit 1 reports a location and what to correct. Fix the temporary file before replacing the original.
 
@@ -93,11 +94,35 @@ Check that the result has three boxes and two edges. `supports` still points fro
 - Publish with a same-directory rename after validating the complete replacement and comparing the original bytes with the snapshot. A different process can still write between comparison and rename, so coordinate simultaneous edits with the person using the app.
 - If the board becomes invalid or disappears, the app keeps the last valid canvas. Repair or recreate the file, then use **Retry** if the app still reports a disk error.
 
-## Tree membership and hierarchy
+## AI protection
 
-A tree in `trees` records an ordered list of drawable IDs, its world-space center `x`, and the top of its first row `y`. A drawable may belong to one tree. Arrows are separate records. Internal arrows point from parent to child and must form an acyclic graph. Cross-tree and standalone arrows keep their ordinary bindings.
+Boxes and arrows may contain `"aiProtected": true` (Whiteboard 1.17 or newer). Omitted or false means AI edits are allowed. Preserve this metadata on unrelated edits and copies. Older app builds reject files containing this field.
 
-- Add or remove an internal arrow in the document to reflow its tree on the open canvas. A node occupies the row below its deepest parent. Visual placement depends on the selected layout. All nodes at the same longest-path depth share a top coordinate across the tree. Bent arrow paths are derived from measured object bounds. Shared children keep every incoming arrow.
-- Move a whole tree in a raw JSON edit by changing its anchor. Members' stored x/y coordinates are useful fallback positions; the editor derives exact positions from this anchor, arrows and measured extents. A UI edit materializes current positions in the next committed snapshot.
-- To detach a node in a raw edit, remove its ID from the membership list and preserve its last displayed position. Remove an empty group. Never place an arrow ID in the member list. Use version 1.4 or newer for grouped boards and 1.6 or newer for files containing colour or font attributes.
-- The AI draft layer can propose `group-tree` and `ungroup-node` alongside the existing box and arrow operations. See [the branching fixture](../examples/field-study.whiteboard).
+In-app AI proposals cannot change protection flags, modify or remove protected records, change a protected node's connections, or move/resize a protected arrow's endpoints. Adding or moving an unrelated obstacle is also rejected if it would reroute or hide a protected connector. Edits to unrelated objects remain available when protected geometry is preserved. Checks run when proposing a draft and again against the current board when applying it; a visible canvas also verifies its measured geometry and zoom. Protection changed during generation is checked before staging a preview, and protecting a node also blocks older pending drafts.
+
+Humans can continue editing protected objects. Use **Edit → Prohibit AI** / **Allow AI**, or the selection's context menu, to change protection. This is enforced for the application's AI draft workflow; it does not restrict another program's filesystem access.
+
+Protection is local to each board. Protecting a parent access object protects its own fields and connections; it does not lock the independent subboard. Protected objects inside a subboard remain protected after its parent is deleted.
+
+## Subboards and storage
+
+The current file format stores nonempty subboards in a root-level `subboards` registry. An owner box identifies its child with a `subboardRef` string. Each registry record is a board with `schemaVersion: 1`, `boxes`, `arrows`, and optional legacy `trees`.
+
+- **References** Resolve the owner’s `subboardRef` against the root registry at each level. Every entry needs exactly one parent. References must exist, form an acyclic ownership structure, and reach at most eight levels below the root. Keep existing reference strings when renaming labels or moving boxes.
+- **Local IDs** A child may reuse IDs from its ancestors or siblings. Arrows and legacy tree members resolve within their own board. The same text, coordinate, width, formatting and endpoint rules apply at every level.
+- **Legacy inline boards** Older files use a `subboard` object directly on the owner. The app reads this form and saves it using registry references.
+- **Retain child content** Preserve the child reference when editing other owner fields. Removing an owner must preserve its child: move the owner record from `boxes` to that board’s `detached` map under the same ID, retaining its reference and registry entries. Detached owners are not rendered and cannot be arrow endpoints. Restoring the owner moves it back to `boxes`, with the child's latest contents. Nested boards use the same rule.
+- **Validate the whole file** Use `npm run board:validate -- <file>` to check both the registry and each board.
+
+### In-app Chat scope
+
+**Control-C** opens Chat for the current root board or subboard. The application tracks the scope by document and owner-ID path internally. Each proposal uses IDs from that board and an empty operation `boardPath`. Prompts contain the assigned board’s immediate boxes and arrows. Ancestors, siblings and descendants stay outside the proposal’s scope. Deleting an owner detaches its child without changing the child's contents. Draft acceptance checks protection and merges compatible edits only within the assigned board. Each board has its own undo, redo, and version history.
+
+## Legacy tree metadata
+
+Older files can carry a `trees` map. These records are inert. Box coordinates determine placement, and ordinary arrows may form directed cycles, subject to the rules for self-loops and duplicate ordered edges.
+
+- **Preserve existing records** Keep each record’s ordered `members`, anchor `x` and `y`, optional `layout` (`"tree"` or `"graph"`) and optional `offsets` on unrelated edits. A member is a local box ID and can appear in at most one record. Offsets are keyed by member ID.
+- **Move or connect** Change only the relevant box coordinates or arrow endpoints. Existing metadata never controls positions, connections or grouping during normal editing.
+- **Delete a member** Remove its ID from the member list and its entry from `offsets`. Remove an empty record. Leave surviving boxes and their coordinates in place.
+- **Copy a complete group** Copy the record only if all of its members are copied. Remap member IDs and offset keys to their new box IDs.

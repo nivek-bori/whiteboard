@@ -38,9 +38,10 @@ export function initBoardClipboard({ trusted }: BoardClipboardOptions) {
         validateBoard(fragment);
         if (!Object.keys(fragment.boxes).length) return false;
         const payload = encodeFragment(fragment);
-        if (!isClipboardSizeAllowed(Buffer.byteLength(payload))) return false;
+        if (!isClipboardSizeAllowed(Buffer.byteLength(payload)) ||
+          (text !== '' && !isClipboardSizeAllowed(Buffer.byteLength(text)))) return false;
         items[fragmentType] = payload;
-        items[textType] = payload;
+        if (text !== '') items[textType] = text;
       } else {
         if (!text.trim() || !isClipboardSizeAllowed(Buffer.byteLength(text))) return false;
         items[textType] = text;
