@@ -21,6 +21,8 @@ import { canonicalDestination, isSameFile, PaneDocuments } from './pane-document
 import { firstPane, leafIds, splitPane } from '../shared/pane-layout';
 import { checkedWorkspaceLayout, workspaceForBindings, type WorkspaceDocument, type WorkspaceLayout, type WorkspaceStart } from '../shared/workspace-session';
 import { boardAtPath, setBoardAtPath } from '../shared/subboard';
+import { imageIds } from '../shared/board-image';
+import { persistImages } from './image-store';
 import { clampWorkspaceBounds, readWorkspace, reopenWorkspace, saveWorkspace } from './workspace-session';
 
 declare const MAIN_WINDOW_WEBPACK_ENTRY: string;
@@ -269,13 +271,16 @@ async function prepareLeave(source: BoardFile, recoverUntitled = false): Promise
   }
 
   const copy = source.snapshot().diskIssue !== null;
-  const canRecover = recoverUntitled && source.currentPath === null;
+  const untitled = recoverUntitled && source.currentPath === null;
+  const canRecover = untitled && await persistImages(imageIds(source.snapshot().board));
   const response = await dialog.showMessageBox(target, {
     type: 'warning',
     message: `Save changes to “${source.snapshot().filename ?? 'Untitled'}”?`,
     detail: copy ? 'Save a copy to preserve the changes on disk.' : canRecover
       ? 'Keep in Workspace reopens this untitled whiteboard next time. Discarding loses your unsaved edits.'
-      : 'Discarding will lose your unsaved edits.',
+      : untitled
+        ? 'Some images couldn’t be stored on this Mac, so this whiteboard can’t be kept in the workspace. Save it to a file to keep them.'
+        : 'Discarding will lose your unsaved edits.',
     buttons: [copy ? 'Save a Copy…' : 'Save', 'Discard', 'Cancel', ...(canRecover ? ['Keep in Workspace'] : [])],
     defaultId: 0,
     cancelId: 2,

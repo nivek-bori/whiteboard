@@ -1,14 +1,31 @@
-import { link, lstat, mkdtemp, readFile, readdir, rename, rm, unlink, writeFile } from 'node:fs/promises';
+import { chmod, link, lstat, mkdtemp, open, readFile, readdir, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { renameSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BoardFile, captureDestination, readBoardFile, replaceBoardFile, TargetChanged } from '../../src/main/board-file';
 import { HistorySession } from '../../src/main/history-session';
 import { BoardHistory } from '../../src/main/board-history';
-import { parseBoard, serializeBoard } from '../../src/shared/board';
+import { parseBoard, parseBoardFile, serializeBoard } from '../../src/shared/board';
+import { addImage, putBytes, readImage, useImageFolder } from '../../src/main/image-store';
+import { jpegHeader, png } from '../fixtures/image-bytes';
 import type { Board } from '../../src/shared/board';
 import type { EditorUpdate } from '../../src/shared/ipc';
+
+const clone = vi.hoisted(() => ({ fail: false, before: undefined as undefined | (() => Promise<void>) }));
+vi.mock('node:child_process', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
+  return {
+    ...actual,
+    execFile: ((file: string, args: string[], options: object, callback: (error: Error | null) => void) => {
+      if (file !== '/bin/cp') return actual.execFile(file, args, options, callback);
+      if (clone.fail) { callback(new Error('clone failed')); return; }
+      void (clone.before?.() ?? Promise.resolve()).then(() => actual.execFile(file, args, options, callback));
+    }) as typeof actual.execFile,
+  };
+});
 
 function board(text: string): Board {
   return parseBoard(JSON.stringify({
@@ -623,5 +640,282 @@ describe('board file subwindows', () => {
     expect(undone).toEqual(owned('First edit').boxes.owner.subboard);
     source.history.cancelPlan();
     source.history.close();
+  });
+});
+
+describe('board files with images', () => {
+  let directory: string;
+  let path: string;
+  let documents: BoardFile[];
+  let photo: Buffer;
+  let photoId: string;
+
+  function imageBoard(text: string, images: Record<string, string> = { p: photoId }) {
+    return parseBoard(JSON.stringify({
+      schemaVersion: 1,
+      boxes: {
+        claim: { x: 20, y: 40, text },
+        ...Object.fromEntries(Object.entries(images).map(([box, id], index) => [box, {
+          x: 100 * index, y: 200, text: `Photo ${box}`, width: 120, aiProtected: true, image: { id, w: 30, h: 20 },
+        }])),
+      },
+      arrows: {},
+    }));
+  }
+
+  async function expectedFile(board: Board) {
+    const canonical = serializeBoard(board);
+    const entries: string[] = [];
+    for (const id of [...new Set(Object.values(board.boxes).flatMap(box => box.image ? [box.image.id] : []))].sort()) {
+      const bytes = await readImage(id);
+      if (!bytes) continue;
+      const type = bytes[0] === 0x89 ? 'png' : 'jpeg';
+      entries.push(`    "${id}": "data:image/${type};base64,${bytes.toString('base64')}"`);
+    }
+    return entries.length ? `{\n  "images": {\n${entries.join(',\n')}\n  },\n${canonical.slice(2)}` : canonical;
+  }
+
+  function update(source: BoardFile, next: Board) {
+    const { token, revision, generation, activityVersion } = source.snapshot();
+    source.applyEditorUpdate({ token, revision, generation: generation + 1, activityVersion, active: false, board: next });
+  }
+
+  async function openDocument(onChange = (_source: BoardFile) => {}) {
+    const source = new BoardFile(await readBoardFile(path), onChange);
+    documents.push(source);
+    return source;
+  }
+
+  function mark() {
+    execFileSync('/usr/bin/xattr', ['-w', 'local.whiteboard.test', 'tail', path]);
+  }
+
+  function marked() {
+    try { return execFileSync('/usr/bin/xattr', ['-p', 'local.whiteboard.test', path], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() === 'tail'; }
+    catch { return false; }
+  }
+
+  async function temps() {
+    return (await readdir(directory)).filter(name => name.endsWith('.tmp'));
+  }
+
+  function accepted(source: BoardFile) {
+    return (source as unknown as { accepted: { digest: string } }).accepted;
+  }
+
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), 'whiteboard-image-files-'));
+    path = join(directory, 'photos.whiteboard');
+    useImageFolder(join(directory, 'images'));
+    documents = [];
+    photo = png(30, 20);
+    photoId = (await addImage(photo)).id;
+    const source = new BoardFile(null, () => {});
+    update(source, imageBoard('Initial'));
+    expect(await source.saveTo(await captureDestination(path))).toBe('saved');
+    source.close();
+    clone.fail = false;
+    clone.before = undefined;
+  });
+
+  afterEach(async () => {
+    for (const document of documents) document.close();
+    execFileSync('/usr/bin/chflags', ['-R', 'nouchg', directory]);
+    useImageFolder(undefined);
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  it('writes images first and leaves boards without images byte for byte as before', async () => {
+    const text = await readFile(path, 'utf8');
+    expect(text.startsWith('{\n  "images": {\n')).toBe(true);
+    expect(Object.keys(JSON.parse(text))).toEqual(['images', 'schemaVersion', 'boxes', 'arrows']);
+    expect(text).toBe(await expectedFile(imageBoard('Initial')));
+    expect(parseBoardFile(text).images[photoId]).toBe(`data:image/png;base64,${photo.toString('base64')}`);
+
+    const plain = join(directory, 'plain.whiteboard');
+    const board = parseBoard(JSON.stringify({ schemaVersion: 1, boxes: { claim: { x: 1, y: 2, text: 'No pictures' } }, arrows: {} }));
+    await writeFile(plain, serializeBoard(board));
+    const source = new BoardFile(await readBoardFile(plain), () => {});
+    documents.push(source);
+    update(source, parseBoard(JSON.stringify({ schemaVersion: 1, boxes: { claim: { x: 5, y: 2, text: 'Still none' } }, arrows: {} })));
+    expect(await source.save()).toBe('saved');
+    expect(await readFile(plain, 'utf8')).toBe(serializeBoard(source.snapshot().board));
+    expect(await readFile(plain, 'utf8')).not.toContain('images');
+  });
+
+  it('opens a file whose images come last and rewrites it with images first on the next save', async () => {
+    useImageFolder(join(directory, 'fresh-images'));
+    const board = imageBoard('Images last');
+    await writeFile(path, JSON.stringify({ ...JSON.parse(serializeBoard(board)), images: { [photoId]: `data:image/png;base64,${photo.toString('base64')}` } }, null, 2));
+    const source = await openDocument();
+    expect(source.snapshot().board.boxes.p.image).toEqual({ id: photoId, w: 30, h: 20 });
+    expect((await readImage(photoId))?.equals(photo)).toBe(true);
+    update(source, imageBoard('Moved'));
+    expect(await source.save()).toBe('saved');
+    expect(await readFile(path, 'utf8')).toBe(await expectedFile(imageBoard('Moved')));
+  });
+
+  it('replaces only the board text in a tail write, matching a full write and a fresh hash', async () => {
+    const source = await openDocument();
+    const resume = source.pauseAutosave();
+    mark();
+    const next = imageBoard('Café 🧪 — 日本語 tail');
+    update(source, next);
+    resume();
+    expect(await source.save()).toBe('saved');
+    expect(marked()).toBe(true);
+    const bytes = await readFile(path);
+    expect(bytes.toString('utf8')).toBe(await expectedFile(next));
+    expect(accepted(source).digest).toBe(createHash('sha256').update(bytes).digest('hex'));
+    expect(await temps()).toEqual([]);
+
+    update(source, imageBoard('Second tail'));
+    expect(await source.save()).toBe('saved');
+    expect(marked()).toBe(true);
+    expect(await readFile(path, 'utf8')).toBe(await expectedFile(imageBoard('Second tail')));
+    expect(accepted(source).digest).toBe(createHash('sha256').update(await readFile(path)).digest('hex'));
+  });
+
+  it('rewrites the whole file once each for adding, removing and converting an image', async () => {
+    const changes: boolean[] = [];
+    const source = await openDocument(current => changes.push(current.dirty));
+    const second = png(16, 16, 255, 7);
+    const secondId = (await addImage(second)).id;
+    const both = { p: photoId, q: secondId };
+
+    mark();
+    update(source, imageBoard('Added', both));
+    expect(await source.save()).toBe('saved');
+    expect(marked()).toBe(false);
+    expect(await readFile(path, 'utf8')).toBe(await expectedFile(imageBoard('Added', both)));
+    mark();
+    update(source, imageBoard('Text only', both));
+    expect(await source.save()).toBe('saved');
+    expect(marked()).toBe(true);
+
+    update(source, imageBoard('Removed'));
+    expect(await source.save()).toBe('saved');
+    expect(marked()).toBe(false);
+    expect(await readFile(path, 'utf8')).toBe(await expectedFile(imageBoard('Removed')));
+    expect(await readFile(path, 'utf8')).not.toContain(secondId);
+
+    mark();
+    const history = new HistorySession(join(directory, 'history'), path, source.snapshot().board);
+    source.history = history;
+    const generation = source.snapshot().generation;
+    const converted = jpegHeader(30, 20, 40);
+    changes.length = 0;
+    expect(await putBytes(photoId, converted)).toBe(true);
+    source.imagesChanged(photoId);
+    await vi.waitFor(async () => expect(await readFile(path, 'utf8')).toContain('data:image/jpeg;base64,'));
+    expect(marked()).toBe(false);
+    expect(await readFile(path, 'utf8')).toBe(await expectedFile(imageBoard('Removed')));
+    expect(await readFile(path, 'utf8')).not.toContain('data:image/png');
+    expect(source.snapshot().generation).toBe(generation);
+    expect(source.dirty).toBe(false);
+    expect(changes.every(dirty => !dirty)).toBe(true);
+    expect(history.canUndo).toBe(false);
+    expect(history.prepare('undo')).toBeUndefined();
+
+    mark();
+    update(source, imageBoard('After conversion'));
+    expect(await source.save()).toBe('saved');
+    expect(marked()).toBe(true);
+    history.close();
+  });
+
+  it('refuses a tail write when the file changes between the clone and the rename', async () => {
+    const source = await openDocument();
+    const resume = source.pauseAutosave();
+    const external = (await readFile(path, 'utf8')).replace('Initial', 'Outside');
+    clone.before = async () => {
+      clone.before = undefined;
+      await writeFile(join(directory, 'external.tmp'), external);
+      await rename(join(directory, 'external.tmp'), path);
+    };
+    update(source, imageBoard('Local'));
+    expect(await source.save()).toBe('blocked');
+    expect(await readFile(path, 'utf8')).toBe(external);
+    expect(source.hasConflict).toBe(true);
+    expect(await temps()).toEqual([]);
+    resume();
+  });
+
+  it('detects a same-size edit in place through the stamp', async () => {
+    const source = await openDocument();
+    const resume = source.pauseAutosave();
+    update(source, imageBoard('Local'));
+    const handle = await open(path, 'r+');
+    const text = await readFile(path, 'utf8');
+    const at = Buffer.byteLength(text.slice(0, text.lastIndexOf('Initial')));
+    await handle.write(Buffer.from('Inixial'), 0, 7, at);
+    await handle.close();
+    expect(await source.save()).toBe('blocked');
+    expect(source.hasConflict).toBe(true);
+    expect(await readFile(path, 'utf8')).toContain('Inixial');
+    resume();
+  });
+
+  it('falls back to a full write when cloning fails', async () => {
+    const source = await openDocument();
+    clone.fail = true;
+    mark();
+    update(source, imageBoard('After a failed clone'));
+    expect(await source.save()).toBe('saved');
+    expect(marked()).toBe(false);
+    expect(await readFile(path, 'utf8')).toBe(await expectedFile(imageBoard('After a failed clone')));
+    expect(await temps()).toEqual([]);
+  });
+
+  it('leaves no temporary file for read-only and locked boards', async () => {
+    const source = await openDocument();
+    const resume = source.pauseAutosave();
+    await chmod(path, 0o444);
+    update(source, imageBoard('Read only'));
+    expect(await source.save()).toBe('saved');
+    expect(await readFile(path, 'utf8')).toBe(await expectedFile(imageBoard('Read only')));
+    expect(await temps()).toEqual([]);
+
+    execFileSync('/usr/bin/chflags', ['uchg', path]);
+    update(source, imageBoard('Locked'));
+    expect(await source.save()).toBe('failed');
+    expect(await readFile(path, 'utf8')).toBe(await expectedFile(imageBoard('Read only')));
+    expect(await temps()).toEqual([]);
+    resume();
+  });
+
+  it('recovers missing bytes from the current file and drops entries nobody has', async () => {
+    const source = await openDocument();
+    await rm(join(directory, 'images'), { recursive: true });
+    useImageFolder(join(directory, 'images'));
+    const second = png(10, 10, 255, 3);
+    const secondId = (await addImage(second)).id;
+    const ghost = 'f'.repeat(64);
+    update(source, imageBoard('Recovered', { p: photoId, q: secondId, r: ghost }));
+    expect(await source.save()).toBe('saved');
+    const { board, images } = parseBoardFile(await readFile(path, 'utf8'));
+    expect(Object.keys(images)).toEqual([photoId, secondId].sort());
+    expect(images[photoId]).toBe(`data:image/png;base64,${photo.toString('base64')}`);
+    expect(board.boxes.r.image?.id).toBe(ghost);
+    expect((await readImage(photoId))?.equals(photo)).toBe(true);
+  });
+
+  it('fails a save that would embed more than 256 MiB and keeps the edit', async () => {
+    const source = await openDocument();
+    const big = ['1', '2'].map(digit => digit.repeat(64));
+    for (const id of big) {
+      const file = join(directory, 'images', id);
+      await writeFile(file, jpegHeader(30, 20));
+      const handle = await open(file, 'r+');
+      await handle.truncate(100 * 1024 * 1024);
+      await handle.close();
+    }
+    const before = await readFile(path, 'utf8');
+    update(source, imageBoard('Too big', { p: photoId, x: big[0], y: big[1] }));
+    expect(await source.save()).toBe('failed');
+    expect(source.snapshot().saveError).toContain('256 MB');
+    expect(source.dirty).toBe(true);
+    expect(await readFile(path, 'utf8')).toBe(before);
+    expect(await temps()).toEqual([]);
   });
 });

@@ -178,8 +178,9 @@ export async function persistImages(ids: readonly string[]): Promise<boolean> {
 
 const base64Pattern = /^[A-Za-z0-9+/]*={0,2}$/;
 
-export async function decodeImages(images: Record<string, unknown>): Promise<void> {
+export async function decodeImages(images: Record<string, unknown>): Promise<Map<string, boolean>> {
   const decoded: [string, Buffer][] = [];
+  const finished = new Map<string, boolean>();
   for (const [id, value] of Object.entries(images)) {
     const fail = (reason: string) => new Error(`images.${id}: ${reason}`);
     if (!imageIdPattern.test(id)) throw fail('use a lowercase SHA-256 hex image ID');
@@ -193,8 +194,10 @@ export async function decodeImages(images: Record<string, unknown>): Promise<voi
     if (!info) throw fail('not a PNG, JPEG, WebP or GIF image');
     try { checkImage(info); } catch (error) { throw fail((error as Error).message); }
     decoded.push([id, bytes]);
+    finished.set(id, info.finished);
   }
   for (const [id, bytes] of decoded) await putBytes(id, bytes);
+  return finished;
 }
 
 export function base64Length(size: number) {

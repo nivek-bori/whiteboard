@@ -1,17 +1,22 @@
 import type { HistorySession } from './history-session';
-import { createHash, randomUUID } from 'node:crypto';
-import { linkSync, lstatSync, readdirSync, unlinkSync, watch } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { createHash, randomUUID, type Hash } from 'node:crypto';
+import { constants, linkSync, lstatSync, readdirSync, unlinkSync, watch } from 'node:fs';
 import type { BigIntStats, FSWatcher } from 'node:fs';
-import { link, lstat, open, readFile, rename, unlink } from 'node:fs/promises';
+import { access, link, lstat, open, readFile, rename, unlink, type FileHandle } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import { emptyBoard, parseBoard, serializeBoard } from '../shared/board';
+import { emptyBoard, parseBoard, parseBoardFile, serializeBoard } from '../shared/board';
 import type { Board } from '../shared/board';
+import { imageIds, imageInfo, MAX_EMBEDDED_BASE64 } from '../shared/board-image';
+import { dataUrlPrefix, decodeImages, embeddedSize, lookup, readImage } from './image-store';
 import type { DocumentState, EditorUpdate, ReloadResponse } from '../shared/ipc';
 import type { UntitledHistoryIdentity } from '../shared/workspace-session';
 
 export const WATCH_DEBOUNCE_MS = 100;
 
-export type TargetExpectation = { digest: string } | { digest: null };
+export interface FileStamp { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint }
+interface ImageSection { length: number; hash: Hash; finished: Map<string, boolean> }
+export type TargetExpectation = { digest: string; stamp?: FileStamp } | { digest: null };
 export interface Destination {
   path: string;
   expected: TargetExpectation;
@@ -24,10 +29,12 @@ export class TargetChanged extends Error {
   }
 }
 
-interface Revision {
+export interface Revision {
   digest: string;
   canonical: string;
   board: Board;
+  stamp?: FileStamp;
+  section?: ImageSection;
 }
 
 interface OpenFile {
@@ -57,15 +64,72 @@ function digest(bytes: Buffer) {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-function decode(bytes: Buffer): Revision {
-  const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-  const board = parseBoard(text);
-  return { digest: digest(bytes), canonical: serializeBoard(board), board };
+const sectionOpening = Buffer.from('{\n  "images": {\n');
+const sectionClosing = Buffer.from('\n  },\n');
+
+function toStamp(stats: BigIntStats): FileStamp {
+  return { dev: stats.dev, ino: stats.ino, size: stats.size, mtimeNs: stats.mtimeNs };
 }
 
-export async function readBoardFile(path: string): Promise<OpenFile> {
+function sameStamp(stats: BigIntStats | FileStamp | undefined, stamp: FileStamp | undefined) {
+  return !!stats && !!stamp && stats.dev === stamp.dev && stats.ino === stamp.ino &&
+    stats.size === stamp.size && stats.mtimeNs === stamp.mtimeNs;
+}
+
+async function stampMatches(path: string, stamp: FileStamp | undefined) {
+  if (!stamp) return false;
+  try { return sameStamp(await lstat(path, { bigint: true }), stamp); } catch { return false; }
+}
+
+async function readStamped(path: string) {
+  const handle = await open(path, 'r');
+  try {
+    const before = await handle.stat({ bigint: true });
+    const bytes = await handle.readFile();
+    const after = await handle.stat({ bigint: true });
+    return { bytes, stamp: sameStamp(before, toStamp(after)) ? toStamp(after) : undefined };
+  } finally {
+    await handle.close();
+  }
+}
+
+function findSection(bytes: Buffer, canonical: string, finished: Map<string, boolean>): ImageSection | undefined {
+  const tail = Buffer.from(canonical.slice(2));
+  const length = bytes.length - tail.length;
+  if (length < sectionOpening.length + sectionClosing.length ||
+      !bytes.subarray(0, sectionOpening.length).equals(sectionOpening) ||
+      !bytes.subarray(length - sectionClosing.length, length).equals(sectionClosing) ||
+      !bytes.subarray(length).equals(tail)) return undefined;
+  return { length, hash: createHash('sha256').update(bytes.subarray(0, length)), finished };
+}
+
+export async function readBoardFile(path: string, known?: Revision): Promise<OpenFile> {
   const absolute = resolve(path);
-  return { path: absolute, revision: decode(await readFile(absolute)) };
+  if (known?.section && await stampMatches(absolute, known.stamp)) return { path: absolute, revision: known };
+  const { bytes, stamp } = await readStamped(absolute);
+  const fileDigest = digest(bytes);
+  if (known && fileDigest === known.digest) return { path: absolute, revision: { ...known, stamp } };
+  const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  const { board, images } = parseBoardFile(text);
+  const finished = await decodeImages(images);
+  for (const id of imageIds(board)) if (!finished.has(id)) lookup(id);
+  const canonical = serializeBoard(board);
+  const section = finished.size ? findSection(bytes, canonical, finished) : undefined;
+  return { path: absolute, revision: { digest: fileDigest, canonical, board, stamp, section } };
+}
+
+export function needsImageRewrite(revision: Revision, ids: readonly string[]): boolean {
+  const { section } = revision;
+  if (!section) return ids.some(id => lookup(id) !== undefined);
+  const wanted = new Set(ids);
+  for (const id of section.finished.keys()) if (!wanted.has(id)) return true;
+  for (const id of ids) {
+    const stored = lookup(id);
+    if (!stored) continue;
+    const held = section.finished.get(id);
+    if (held === undefined || (stored.finished && !held)) return true;
+  }
+  return false;
 }
 
 export async function captureDestination(path: string): Promise<Destination> {
@@ -78,18 +142,28 @@ export async function captureDestination(path: string): Promise<Destination> {
   }
 }
 
-export async function replaceBoardFile(destination: Destination, bytes: Buffer): Promise<string> {
+interface Written { digest: string; stamp?: FileStamp; section?: ImageSection }
+type Fill = (temp: string) => Promise<Written>;
+
+export async function replaceBoardFile(destination: Destination, content: Buffer | Fill): Promise<Written> {
   const { path, expected } = destination;
   const temp = join(dirname(path), `.whiteboard-${randomUUID()}.tmp`);
   let ownsTemp = false;
   try {
-    const handle = await open(temp, 'wx');
-    ownsTemp = true;
-    try {
-      await handle.writeFile(bytes);
-      await handle.sync();
-    } finally {
-      await handle.close();
+    let written: Written;
+    if (typeof content === 'function') {
+      ownsTemp = true;
+      written = await content(temp);
+    } else {
+      const handle = await open(temp, 'wx');
+      ownsTemp = true;
+      try {
+        await handle.writeFile(content);
+        await handle.sync();
+        written = { digest: digest(content), stamp: toStamp(await handle.stat({ bigint: true })) };
+      } finally {
+        await handle.close();
+      }
     }
 
     if (expected.digest === null) {
@@ -100,15 +174,77 @@ export async function replaceBoardFile(destination: Destination, bytes: Buffer):
         throw error;
       }
     } else {
-      const current = await captureDestination(path);
-      if (current.expected.digest !== expected.digest) throw new TargetChanged(path);
+      if (!await stampMatches(path, expected.stamp)) {
+        const current = await captureDestination(path);
+        if (current.expected.digest !== expected.digest) throw new TargetChanged(path);
+      }
       await rename(temp, path);
       ownsTemp = false;
     }
-    return digest(bytes);
+    return written;
   } finally {
     if (ownsTemp) await unlink(temp).catch(() => {});
   }
+}
+
+function cloneFile(source: string, target: string) {
+  return new Promise<void>((resolve, reject) => {
+    execFile('/bin/cp', ['-c', source, target], { timeout: 60_000 }, error => error ? reject(error) : resolve());
+  });
+}
+
+function tailWrite(path: string, section: ImageSection, canonical: string): Fill {
+  return async temp => {
+    await access(path, constants.W_OK);
+    await cloneFile(path, temp);
+    const tail = Buffer.from(canonical.slice(2));
+    const handle = await open(temp, 'a');
+    try {
+      await handle.truncate(section.length);
+      await handle.writeFile(tail);
+      await handle.sync();
+      const stamp = toStamp(await handle.stat({ bigint: true }));
+      return { digest: section.hash.copy().update(tail).digest('hex'), stamp, section };
+    } finally {
+      await handle.close();
+    }
+  };
+}
+
+async function writeChunk(handle: FileHandle, hash: Hash, chunk: Buffer) {
+  hash.update(chunk);
+  await handle.write(chunk);
+}
+
+function fullWrite(ids: readonly string[], canonical: string): Fill {
+  return async temp => {
+    const handle = await open(temp, 'wx');
+    try {
+      const hash = createHash('sha256');
+      const finished = new Map<string, boolean>();
+      let length = 0;
+      for (const id of ids) {
+        const bytes = await readImage(id);
+        const info = bytes && imageInfo(bytes);
+        if (!bytes || !info) continue;
+        const chunk = Buffer.from(`${finished.size ? ',\n' : sectionOpening.toString()}    "${id}": "${dataUrlPrefix(info.type)}${bytes.toString('base64')}"`);
+        await writeChunk(handle, hash, chunk);
+        length += chunk.length;
+        finished.set(id, info.finished);
+      }
+      let section: ImageSection | undefined;
+      const tail = Buffer.from(finished.size ? canonical.slice(2) : canonical);
+      if (finished.size) {
+        await writeChunk(handle, hash, sectionClosing);
+        section = { length: length + sectionClosing.length, hash: hash.copy(), finished };
+      }
+      await writeChunk(handle, hash, tail);
+      await handle.sync();
+      return { digest: hash.digest('hex'), stamp: toStamp(await handle.stat({ bigint: true })), section };
+    } finally {
+      await handle.close();
+    }
+  };
 }
 
 function nameTaken(path: string) {
@@ -312,8 +448,16 @@ export class BoardFile {
     };
   }
 
+  private imageRewrite(board = this.board) {
+    return !!this.accepted && needsImageRewrite(this.accepted, imageIds(board));
+  }
+
+  imagesChanged(id: string) {
+    if (imageIds(this.board).includes(id)) this.scheduleSave();
+  }
+
   private canAutosave() {
-    return !this.closed && this.autosavePauses === 0 && this.path !== null && this.dirty &&
+    return !this.closed && this.autosavePauses === 0 && this.path !== null && (this.dirty || this.imageRewrite()) &&
       !this.diskIssue && !this.saveError && !this.history?.error;
   }
 
@@ -468,7 +612,7 @@ export class BoardFile {
     if (this.closed || !path || !this.accepted) return false;
 
     try {
-      const read = await readBoardFile(path);
+      const read = await readBoardFile(path, useDisk ? undefined : this.accepted);
       if (this.closed) return false;
       const incoming = read.revision;
       if (useDisk) {
@@ -521,13 +665,13 @@ export class BoardFile {
   private async saveCurrent(automatic: boolean): Promise<WriteResult> {
     if (this.closed || !this.path || !this.accepted || (automatic && !this.canAutosave())) return 'blocked';
     if (!await this.reconcile() || (automatic && !this.canAutosave())) return 'blocked';
-    if (!this.dirty) {
+    if (!this.dirty && !this.imageRewrite()) {
       try { this.history?.flush(); } catch (error) { this.reportSaveError(error); return 'failed'; }
       this.saveError = null;
       this.changed();
       return 'saved';
     }
-    return this.write({ path: this.path, expected: { digest: this.accepted.digest } }, false);
+    return this.write({ path: this.path, expected: { digest: this.accepted.digest, stamp: this.accepted.stamp } }, false);
   }
 
   saveTo(destination: Destination): Promise<WriteResult> {
@@ -559,7 +703,7 @@ export class BoardFile {
         throw new Error('Finish the current edit or resolve the file issue before renaming.');
       }
       this.history?.flush();
-      if (this.dirty && await this.write({ path, expected: { digest: this.accepted.digest } }, false) !== 'saved') {
+      if (this.dirty && await this.write({ path, expected: { digest: this.accepted.digest, stamp: this.accepted.stamp } }, false) !== 'saved') {
         throw new Error(this.snapshot().saveError ?? 'Save this whiteboard before renaming.');
       }
       if (this.blocksCodexEdits || this.dirty) throw new Error('The whiteboard changed during rename. Try again.');
@@ -578,6 +722,28 @@ export class BoardFile {
     }).finally(resume);
   }
 
+  private async writeBoard(destination: Destination, switchPath: boolean, canonical: string, ids: string[]) {
+    if (!ids.length) return replaceBoardFile(destination, Buffer.from(canonical, 'utf8'));
+    const accepted = this.accepted;
+    if (!switchPath && accepted?.section && destination.path === this.path &&
+        destination.expected.digest === accepted.digest && await stampMatches(destination.path, accepted.stamp) &&
+        !needsImageRewrite(accepted, ids)) {
+      try {
+        return await replaceBoardFile(destination, tailWrite(destination.path, accepted.section, canonical));
+      } catch (error) {
+        if (error instanceof TargetChanged) throw error;
+      }
+    }
+    if (this.path && ids.some(id => !lookup(id))) {
+      try { await decodeImages(parseBoardFile(await readFile(this.path, 'utf8')).images); } catch {}
+    }
+    const available = ids.filter(id => lookup(id));
+    if (embeddedSize(available) > MAX_EMBEDDED_BASE64) {
+      throw new Error('This board’s images are over 256 MB, so it can’t be saved. Remove an image, then save again.');
+    }
+    return replaceBoardFile(destination, fullWrite(available, canonical));
+  }
+
   private async write(destination: Destination, switchPath: boolean): Promise<WriteResult> {
     const generation = this.generation;
     const board = this.board;
@@ -588,7 +754,8 @@ export class BoardFile {
       return 'failed';
     }
     const canonical = serializeBoard(board);
-    if (!switchPath && canonical === this.accepted?.canonical) {
+    const ids = imageIds(board);
+    if (!switchPath && canonical === this.accepted?.canonical && !this.imageRewrite(board)) {
       this.savedGeneration = generation;
       this.saveError = null;
       this.failedDestination = null;
@@ -600,9 +767,9 @@ export class BoardFile {
     this.failedDestination = null;
     this.changed();
     try {
-      const digest = await replaceBoardFile(destination, Buffer.from(canonical, 'utf8'));
+      const { digest, stamp, section } = await this.writeBoard(destination, switchPath, canonical, ids);
       if (this.closed) return 'blocked';
-      this.accepted = { digest, canonical, board };
+      this.accepted = { digest, canonical, board, stamp, section };
       wroteDestination = true;
       this.savedGeneration = generation;
       this.diskIssue = null;
