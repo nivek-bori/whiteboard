@@ -1,0 +1,55 @@
+# List editing in text labels
+
+## Official editor guides
+
+| Guide | Documented behavior |
+| --- | --- |
+| [Apple Notes · Add lists in Notes on Mac](https://support.apple.com/guide/notes/add-lists-apd93c815aa0/mac) | Asterisk, hyphen, or a number and period followed by Space starts a list. Return adds an item. Return twice ends the list. Tab and Shift+Tab change level. Shift+Return adds a soft break. Clicking a checklist circle toggles that one item. |
+| [Notion · Keyboard shortcuts](https://www.notion.com/help/keyboard-shortcuts#markdown-style) | `*`, `-`, or `+` plus Space creates a bullet. `[]` plus Space creates a to-do. `1.` plus Space creates a numbered list. Shift+Enter adds a line inside a block. Tab nests under the preceding block, Shift+Tab unnests, and selecting a parent includes its descendants. |
+| [Microsoft · Create a list in Word for the web](https://support.microsoft.com/en-us/word/how-do-i-create-a-list-in-word-for-the-web) | `1.` plus Space starts numbering. Enter inserts the next bullet or number. Tab after creating a new item nests it, Shift+Tab returns to the preceding level, and Enter twice or Backspace on the last empty marker ends the list. |
+| [Microsoft · Change numbering in Word](https://support.microsoft.com/en-us/word/change-the-numbering-in-a-numbered-list) | Numbering follows a sequence, with explicit options to set a starting number or restart at 1. |
+
+The guides do not prescribe how to serialize the lists as plain text, handle an outdent in the middle of a subtree, or split a label that has children. The matrix records Whiteboard’s choices for those cases.
+
+## Interaction matrix
+
+| Input | Whiteboard behavior |
+| --- | --- |
+| **Type a prefix then Space** | At the start of a line or after complete two-space indent levels, `-`, `*`, or `+` becomes `• `. `1.` starts numbering. `[]` and `[ ]` become `☐ `, and `[x]` becomes `☑ `. `• [ ]` and `• [x]` allow a typed Markdown task to complete after the first space converts its bullet. |
+| **Enter in a nonempty item** | Adds a sibling of the same kind. A to-do sibling starts unchecked. At the end of a label or continuation, the new sibling follows the entire subtree. Inside a label, Enter splits it at the selection and the following child lines attach to the new sibling by indentation. |
+| **Enter in an empty item** | Outdents one level. At level zero it removes the marker so typing continues on a plain line. Whitespace-only labels and continuations count as empty. |
+| **Shift+Enter** | Starts a continuation four spaces deeper than the item. If the moved suffix would parse as a new marker or code fence, it adds one extra space so the suffix stays literal. Enter from a continuation uses the owning item’s type and level. |
+| **Tab or Shift+Tab in a list** | Shifts selected items, their continuations, and descendants by four spaces. Older two-space children outdent to zero without changing their relative subtree spacing. A selection ending at the next line’s start excludes that line. Tab needs a prior sibling at the same level. A selection with a plain line, or an outdent with a level-zero root, falls through as one operation. Outdent keeps line order, so following deeper lines can attach to the newly outdented item. |
+| **Backspace at the label start** | Outdents a nested item and subtree. At level zero it removes the marker and promotes its child items one level. At the start of a continuation it removes the continuation indentation. Native editing handles Backspace elsewhere and Enter selections spanning physical lines. |
+| **Activate a checkbox** | Replaces the one glyph at the checkbox’s current UTF-16 marker offset. The item stays in place and its label and formatting are preserved. Checked content becomes darker and less saturated with a faint gray strike; unchecking restores its original color. |
+| **Left/Right and Shift+Left/Right** | Cross or select the complete bullet, checkbox, or number marker and its following space in one step. Word/line navigation and native selection collapse remain unchanged. |
+| **Change numbered items** | Update the affected suffix of consecutive numbered siblings. Deeper items can sit between siblings without breaking the sequence. A plain line, or a different marker type at the same level, breaks it. A new nested sequence starts at 1. Existing sequence starts and unaffected sublists are preserved. |
+
+## Stored text and Markdown
+
+- **Canonical text** recognizes even-space indentation and creates four-space nesting steps, preserving older two-space lists, `• ` for bullets, a positive decimal followed by `. ` for numbers, and `☐ ` or `☑ ` for to-dos. The marker and its following space are plain text and travel with rich clipboard fragments, save, autosave, and history. A more-indented unmarked line directly below an item or its continuation is that item’s continuation.
+- **Plain-text ambiguity** means a line such as `1. Text` is an ordered item when edited, including on a preexisting board. Raw `- Text` or `[ ] Text` stays plain until explicitly normalized. Backslash-prefixed literals and fenced code are excluded by the list helper. A line with a canonical marker that is typed into a continuation can become a nested item.
+- **`normalizeListMarkers`** is an opt-in transform for a standalone Markdown fragment. It converts `-`, `*`, `+`, `[]`, `[ ]`, `[x]`, and their Markdown task forms such as `- [ ]` at line starts. Decimal markers already use the stored syntax. It preserves even-space indentation, existing line endings, labels, and clipped formatting. Both backtick and tilde fences are skipped. It performs no renumbering.
+- **Paste recommendation** is to use the helper at the start of a plain paragraph when pasting standalone Markdown, before inline Markdown decoding removes escapes such as `\*`. Continue to prefer the canonical rich clipboard data when present. A paste inside a label, literal paste, or a paste into an existing fenced block should bypass marker normalization. The fragment helper can recognize fences in the fragment itself. The caller owns the destination context.
+
+## Renderer contract
+
+```ts
+const next = editList(
+  { text, formats, range, backward, composing },
+  'space' // 'enter' | 'soft-enter' | 'indent' | 'outdent' | 'backspace' | { type: 'toggle', offset }
+);
+```
+
+- **Input** comes from `readRichText`. `range` is half-open, ordered, and measured in UTF-16 code units. `backward` records the DOM selection’s anchor direction separately. `formats` are sorted, nonoverlapping source runs. Invalid offsets, a split surrogate or CRLF, ongoing composition, and actions outside applicable lists return `null`.
+- **Dispatch** uses plain Space from cancellable `beforeinput` with `inputType === 'insertText'` and `data === ' '`. Use Enter, Shift+Enter, Tab, Shift+Tab, and Backspace from the focused rich editor with no command modifiers. Prevent default for a successfully applied action. A null result falls through to existing editing, focus navigation, and shortcuts.
+- **Composition** stays native. Ignore both `KeyboardEvent.isComposing` or `InputEvent.isComposing` and the editor’s own composition state when either indicates the IME is active. At `compositionend`, sync the committed DOM through the usual input path. Do not scan committed text for retroactive prefix conversion.
+- **One undo step** comes from `next.replacements[0]`. Its `start` and `end` select the affected source interval, and its `text` and `formats` describe the inserted fragment with fragment-relative offsets. Use `selectRichRange` followed by one native `insertHTML` command, or one native delete for an empty fragment. Build the HTML with `writeRichText` in a detached element with `white-space: pre-wrap` and explicit marks. The replacement interval can contain untouched marked text between two changed markers. A diff of the text alone can misidentify equal characters at the edges of an indentation edit, so use the supplied replacement when possible.
+- **Synchronization** runs once after the native command. Suppress reentrant input handlers, including smart punctuation, while applying the transaction. Restore `next.range` and `next.backward` with the DOM selection APIs. `next.text` and `next.formats` are the expected editor snapshot. Leave the live editor mounted. Generated indentation and continuation prefixes are unmarked. Typed prefix replacements, rewritten marker glyphs, and rewritten numbers inherit the original marker’s marks. Continued label text retains its own marks. If the renderer preserves active typing marks at a collapsed caret, retain that state separately from the serialized ranges.
+- **Line endings** are parsed as LF, CRLF, or CR. New breaks use LF and unrelated source breaks are retained. Clipboard normalization already uses LF. If a legacy CR survives in the affected native fragment, preserve it when serializing HTML or map the DOM text, formats, and selection to LF together before planning. A literal CR in an HTML string may normalize during parsing.
+- **Rendered to-dos** come from `listItems(text)`. Each item exposes physical line bounds `start` and `end`, `markerStart`, `contentStart`, `depth`, `kind`, and `checked` for a to-do. The to-do marker spans `[markerStart, markerStart + 1)`. Wrap its existing glyph in a span with `data-text-offset`, `role="checkbox"`, `aria-checked`, an accessible name from its label, and a keyboard activation path. Resolve the offset against the current snapshot on activation. An editing toggle uses the same native transaction. A rendered toggle uses the existing board edit/history command so Undo and autosave match ordinary document edits.
+
+## Verification
+
+- Unit coverage includes typed prefixes, scoped numbering, selection direction, nested subtrees, continuations, toggle ranges, formatted fragments, fenced Markdown, CRLF, Unicode, and IME fallthrough.
+- Packaged app checks cover native undo and redo, clipboard, save and reopen, subwindows, and keyboard and mouse activation. Those checks run after renderer integration.
