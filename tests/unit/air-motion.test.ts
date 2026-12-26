@@ -34,10 +34,10 @@ describe('Air navigation motion', () => {
     expect(settle([1]).position).toBeCloseTo(settle([.5, .5]).position, 10);
   });
 
-  it('caps exponential following at twelve rows per second without shortening the target', () => {
+  it('caps exponential following at 13.2 rows per second without shortening the target', () => {
     const start = wheelAir(stillAir(2), 30, 100);
     const active = stepAir(start, .01, 100);
-    expect(active.position - start.position).toBeCloseTo(.12, 10);
+    expect(active.position - start.position).toBeCloseTo(.132, 10);
     const quiet = stepAir(start, .05, 100);
     const after = stepAir(quiet, .01, 100);
     expect(after.position).toBeGreaterThan(quiet.position);

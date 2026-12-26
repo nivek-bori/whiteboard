@@ -5,9 +5,9 @@ export interface AirMotion {
   segment?: { start: number; velocity: number; elapsed: number; duration: number };
 }
 
-const wheelLagSeconds = .065;
+const wheelLagSeconds = .059;
 const wheelEpsilon = .002;
-const wheelMaxSpeed = 12;
+const wheelMaxSpeed = 13.2;
 const radiusWiden = .14;
 const arcScale = .92;
 
