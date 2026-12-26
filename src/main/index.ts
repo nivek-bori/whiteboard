@@ -3,7 +3,7 @@ import { historyIpc, type HistoryStep } from '../shared/board-history';
 import { createModelPreferences } from './model-choice';
 import { initChatInstructions } from './chat-instructions';
 import { modelIpc } from '../shared/model-choice';
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, powerMonitor, screen } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, powerMonitor, protocol, screen } from 'electron';
 import type { IpcMainEvent, IpcMainInvokeEvent, MenuItemConstructorOptions } from 'electron';
 import { constants } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -13,6 +13,7 @@ import { fileActions, initialPaneId, ipc, isPaneId } from '../shared/ipc';
 import type { EditorCommand, EditorRequest, EditorResult, EditorUpdate, FileAction, NativeEdit, ReloadResponse, WindowState } from '../shared/ipc';
 import { initWorkspaceShell, workspaceWindowOptions } from './workspace-shell';
 import { initBoardClipboard } from './board-clipboard';
+import { initBoardImages } from './board-images';
 import { initBoardLibrary } from './board-library';
 import { initCodexChat } from './codex-chat';
 import { isChatBoardPath } from '../shared/codex-chat';
@@ -63,6 +64,7 @@ if (profile) app.setPath('userData', resolve(profile));
 // Keep automated desktop checks in their isolated profile, off the user's desktop.
 const backgroundTest = !!profile && process.env.WHITEBOARD_E2E_BACKGROUND === '1';
 if (backgroundTest && process.platform === 'darwin') app.setActivationPolicy('prohibited');
+protocol.registerSchemesAsPrivileged([{ scheme: 'whiteboard-image', privileges: { standard: true, secure: true } }]);
 
 function state(source: BoardFile): WindowState {
   return { ...source.snapshot(), sequence, historyFrame: source.history?.frame, canUndo: source.history?.canUndo ?? false };
@@ -944,6 +946,7 @@ app.whenReady().then(() => {
     models.select(choice);
   });
   initBoardClipboard({ trusted });
+  initBoardImages({ trusted, window: () => window, documents: () => documents.all() });
   initChatInstructions(host);
   workspaceShell = initWorkspaceShell({ ...host, refreshMenu: installMenu });
   library = initBoardLibrary({

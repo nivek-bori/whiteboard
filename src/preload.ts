@@ -1,6 +1,7 @@
 import './preload-board-history';
 import './preload-model-picker';
 import './preload-board-clipboard';
+import './preload-board-images';
 import './preload-workspace-shell';
 import './preload-board-library';
 import './preload-codex-chat';
