@@ -29,7 +29,8 @@
 }
 
 .wb-context-menu button[role="menuitem"]:focus-visible {
-  outline-offset: -2px;
+  outline: none;
+  background: var(--wb-hover);
 }
 
 
