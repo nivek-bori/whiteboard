@@ -3,6 +3,7 @@ import type { ErrorObject } from 'ajv';
 import { parseTree, printParseErrorCode, type Node, type ParseError } from 'jsonc-parser';
 import validateSchema from '../../schema/whiteboard-v1.validator';
 import type { BoardColor, BoardStyle } from './board-style';
+import type { BoardImage } from './board-image';
 
 export interface Box extends BoardStyle {
   aiProtected?: boolean;
@@ -13,6 +14,7 @@ export interface Box extends BoardStyle {
   width?: number;
   z?: number;
   subboard?: Board;
+  image?: BoardImage;
 }
 
 export interface Arrow {
@@ -165,7 +167,9 @@ function schemaError(error: ErrorObject): Error {
       }
       correction = params.pattern === '\\S'
         ? 'add at least one non-whitespace character'
-        : 'use an ID matching ^[A-Za-z][A-Za-z0-9_-]{0,63}$';
+        : params.pattern === '^[0-9a-f]{64}$'
+          ? 'use a lowercase SHA-256 hex image ID'
+          : 'use an ID matching ^[A-Za-z][A-Za-z0-9_-]{0,63}$';
       break;
     case 'maxLength':
       correction = `shorten the text to at most ${params.limit} Unicode code points`;
@@ -224,6 +228,9 @@ function validateGraph(value: Board, prefix: string): void {
   const entries = (['boxes', 'detached'] as const).flatMap(field =>
     Object.entries(value[field] ?? {}).map(([id, box]) => ({ path: fieldPath(at(field), id), box })));
   for (const { path, box } of entries) {
+    if (box.image && (box.width ?? box.image.w) * box.image.h / box.image.w > 16_385) {
+      throw new Error(`${path}.image: the displayed height exceeds 16384; reduce the width`);
+    }
     let end = 0;
     for (const run of box.formats ?? []) {
       if (run.start < end || run.start >= run.end || run.end > box.text.length ||
@@ -282,7 +289,7 @@ function validateGraph(value: Board, prefix: string): void {
   for (const { path, box } of entries) if (box.subboard) validateGraph(box.subboard, `${path}.subboard`);
 }
 
-export function parseBoard(text: string): Board {
+function parseJson(text: string): unknown {
   const errors: ParseError[] = [];
   const root = parseTree(text, errors, { allowTrailingComma: false, disallowComments: true });
   if (errors.length > 0) {
@@ -293,15 +300,32 @@ export function parseBoard(text: string): Board {
   if (!root) throw new Error('line 1, column 1: supply a JSON board object');
   rejectDuplicateKeys(root, text);
 
-  let value: unknown;
   try {
-    value = JSON.parse(text);
+    return JSON.parse(text);
   } catch (error) {
     throw new Error(`Invalid JSON: ${(error as Error).message}`);
   }
+}
+
+function finishBoard(value: unknown): Board {
   if (isRecord(value) && isRecord(value.subboards)) value = inflateStoredBoard(value);
   validateBoard(value);
   return nullPrototypeBoard(value);
+}
+
+export function parseBoard(text: string): Board {
+  return finishBoard(parseJson(text));
+}
+
+export function parseBoardFile(text: string): { board: Board; images: Record<string, unknown> } {
+  const value = parseJson(text);
+  let images: Record<string, unknown> = Object.create(null);
+  if (isRecord(value) && hasOwn(value, 'images')) {
+    if (!isRecord(value.images)) throw new Error('images: expected an object of image data');
+    images = Object.assign(Object.create(null), value.images);
+    delete value.images;
+  }
+  return { board: finishBoard(value), images };
 }
 
 type StoredBoxes = Record<string, Omit<Box, 'subboard'> & { subboardRef?: string }>;
@@ -391,6 +415,7 @@ function canonicalBoxes(source: Record<string, Box>, preserveEmptySubboards = fa
     if (hasOwn(original, 'color') && color !== undefined) box.color = color;
     if (hasOwn(original, 'font') && font !== undefined) box.font = font;
     if (original.aiProtected !== undefined) box.aiProtected = original.aiProtected;
+    if (original.image) box.image = { id: original.image.id, w: original.image.w, h: original.image.h };
     if (original.formats?.length) {
       box.formats = [];
       for (const run of original.formats) appendRun(box.formats, run.start, run.end, run);

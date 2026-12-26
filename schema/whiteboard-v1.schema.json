@@ -49,6 +49,16 @@
         "color": { "$ref": "#/$defs/color" },
         "font": { "$ref": "#/$defs/font" },
         "subboard": { "$ref": "#" },
+        "image": {
+          "type": "object",
+          "required": ["id", "w", "h"],
+          "additionalProperties": false,
+          "properties": {
+            "id": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "w": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "h": { "type": "integer", "minimum": 1, "maximum": 65535 }
+          }
+        },
         "formats": {
           "type": "array",
           "maxItems": 65536,
