@@ -37,9 +37,18 @@ describe('Air frame presentation', () => {
     const shifted = stepAir(retargeted, .16, 100);
     expect(airPresentation(shifted, 100, slots)).toEqual({ start: 6, end: 13, activeIndex: 9, moving: true });
     const compact = airArc(580, 282);
+    expect(compact.slots).toBe(4);
     const resized = airPresentation(shifted, 100, compact.slots);
-    expect(resized).toEqual({ start: 7, end: 11, activeIndex: 9, moving: true });
-    expect(Number.isFinite(airRowGeometry(shifted.position, resized.activeIndex, compact).y)).toBe(true);
+    expect(resized).toMatchObject({ activeIndex: 9, moving: true });
+    const indices = Array.from({ length: resized.end - resized.start }, (_, slot) => resized.start + slot);
+    expect(indices).toEqual([8, 9, 10, 11]);
+    expect(indices).toEqual(visibleAirRows(shifted.position, 100, compact.slots).map(row => row.index));
+    const rows = indices.map(index => ({ index, ...airRowGeometry(shifted.position, index, compact) }));
+    for (const { x, y, opacity } of rows) {
+      expect([x, y].every(Number.isFinite)).toBe(true);
+      expect(opacity).toBeGreaterThan(0);
+    }
+    expect(rows.find(row => row.index === resized.activeIndex)?.interactive).toBe(true);
     const settled = stepAir(shifted, .4, 100);
     expect(airPresentation(settled, 100, compact.slots)).toEqual({ ...resized, moving: false });
   });

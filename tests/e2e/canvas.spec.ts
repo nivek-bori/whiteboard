@@ -39,7 +39,7 @@ test('blank board → directed border-bound arrow → file; four visual states',
   expect((await disk(file)).arrows).toEqual(board.arrows);
 });
 
-test('chain deletion and undo restore original identities; cancelled connections and moves leave no history', async({desk}) => {
+test('chain deletion and undo restore original identities; cancelled connections and moves leave no history', async({desk}, info) => {
   const {page}=desk;
   await desk.create('First',130,120);
   await desk.create('Middle',410,225);
@@ -62,6 +62,7 @@ test('chain deletion and undo restore original identities; cancelled connections
   await expect(desk.arrows).toHaveCount(2);
   await desk.menu('Save');
   await expect.poll(()=>disk(file)).toEqual(chain);
+  await page.screenshot({path:info.outputPath('restored-chain.png')});
   await desk.tool('Meta+Shift+z');
   await expect(desk.boxes).toHaveCount(2); await expect(desk.arrows).toHaveCount(0);
   await desk.tool('Meta+z'); await desk.tool('Meta+z');
@@ -100,7 +101,7 @@ test('editing, IME, text undo, trailing lines, pan/zoom and fixed width', async(
   expect(await disk(file)).toEqual(before);
 });
 
-test('real rendered endpoints stay collinear and on the current borders through text reflow, resize and crossover',async({desk})=>{
+test('rendered arrow endpoints stay on box borders through text reflow, resize and crossover',async({desk}, info)=>{
   const {page}=desk;
   await desk.create('Alpha',150,120);
   await desk.create('Beta',490,270);
@@ -109,37 +110,51 @@ test('real rendered endpoints stay collinear and on the current borders through 
   await desk.tool('v');
   const file=await desk.save(); const graph=await disk(file);
   const [edge]=Object.values(graph.arrows);
-  async function checkBorders() {
-    const residual=await page.evaluate(({from,to})=>{
-      const source=document.querySelector('[data-box-id="'+from+'"]')!.getBoundingClientRect();
-      const target=document.querySelector('[data-box-id="'+to+'"]')!.getBoundingClientRect();
-      const path=document.querySelector<SVGPathElement>('[data-arrow-id]')!;
-      const numbers=path.getAttribute('d')!.match(/-?(?:\d*\.)?\d+(?:e[+-]?\d+)?/gi)!.map(Number);
-      const samples=[new DOMPoint(numbers[0],numbers[1]),new DOMPoint(numbers[2],numbers[3])].map(p=>p.matrixTransform(path.getScreenCTM()!));
-      const ax=source.x+source.width/2,ay=source.y+source.height/2;
-      const dx=target.x+target.width/2-ax, dy=target.y+target.height/2-ay;
-      return Math.max(...samples.flatMap((p,i)=>{
-        const r=[source,target][i];
-        const border=Math.min(Math.abs(p.x-r.left),Math.abs(p.x-r.right),Math.abs(p.y-r.top),Math.abs(p.y-r.bottom));
-        const line=Math.abs((p.x-ax)*dy-(p.y-ay)*dx)/Math.hypot(dx,dy);
-        const outside=Math.max(0,r.left-p.x,p.x-r.right,r.top-p.y,p.y-r.bottom);
-        return [border,line,outside];
-      }));
-    },edge);
-    expect(residual).toBeLessThan(0.15);
+  async function checkBorders(stage: string, route: 'direct' | 'bent' = 'direct') {
+    await expect(async () => {
+      const { commands, residual } = await desk.arrows.evaluate((node, {from,to,route})=>{
+        const source=document.querySelector('[data-box-id="'+from+'"]')!.getBoundingClientRect();
+        const target=document.querySelector('[data-box-id="'+to+'"]')!.getBoundingClientRect();
+        const path=node as SVGPathElement;
+        const shaft=path.getAttribute('d')!.split('M',2)[1];
+        const numbers=shaft.match(/-?(?:\d*\.)?\d+(?:e[+-]?\d+)?/gi)!.map(Number);
+        const [startX,startY]=numbers;
+        const [endX,endY]=numbers.slice(-2);
+        const matrix=path.getScreenCTM()!;
+        const endpoints=[new DOMPoint(startX,startY),new DOMPoint(endX,endY)].map(p=>p.matrixTransform(matrix));
+        const ax=source.x+source.width/2,ay=source.y+source.height/2;
+        const dx=target.x+target.width/2-ax, dy=target.y+target.height/2-ay;
+        const residual=Math.max(...endpoints.flatMap((p,i)=>{
+          const r=[source,target][i];
+          const border=Math.min(Math.abs(p.x-r.left),Math.abs(p.x-r.right),Math.abs(p.y-r.top),Math.abs(p.y-r.bottom));
+          const outside=Math.max(0,r.left-p.x,p.x-r.right,r.top-p.y,p.y-r.bottom);
+          const line=route==='direct' ? Math.abs((p.x-ax)*dy-(p.y-ay)*dx)/Math.hypot(dx,dy) : 0;
+          return [border,outside,line];
+        }));
+        return { commands: shaft.match(/[LQ]/g)?.join(''), residual };
+      },{...edge,route});
+      if (route==='direct') expect(commands,stage).toBe('L');
+      else expect(commands,stage).toContain('Q');
+      expect(residual,stage).toBeLessThan(0.15);
+    }).toPass({timeout:7000});
   }
-  await checkBorders();
+  await checkBorders('initial');
   const before=await desk.arrows.getAttribute('d');
   await alpha.dblclick(); await desk.draft.fill('Alpha has several lines\nwith visible descenders\n');
   await expect(desk.arrows).not.toHaveAttribute('d',before!);
   await desk.tool('Meta+Enter');
-  await checkBorders();
+  await expect(desk.draft).toHaveCount(0);
+  await checkBorders('reflow');
+  const beforeResize=await desk.arrows.getAttribute('d');
   const right=await interior(page.locator('[data-resize-handle="right"]'));
-  await drag(page,right,{x:right.x-70,y:right.y}); await checkBorders();
+  await drag(page,right,{x:right.x-70,y:right.y});
+  await expect(desk.arrows).not.toHaveAttribute('d',beforeResize!);
+  await checkBorders('resize');
   await expect.poll(async()=> (await disk(file)).boxes[edge.from].width).toBeDefined();
   const a=await interior(alpha);
   await drag(page,a,{x:a.x+500,y:a.y+270});
-  await checkBorders();
+  await checkBorders('crossover','bent');
+  await page.screenshot({path:info.outputPath('crossover.png')});
   expect((await disk(file)).arrows).toEqual(graph.arrows);
 });
 
