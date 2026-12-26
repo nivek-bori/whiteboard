@@ -1,6 +1,7 @@
 import { parseTree, type ParseError } from 'jsonc-parser';
 import boardSchema from '../../schema/whiteboard-v1.schema.json';
 import { emptyBoard, hasOwn, parseBoard, serializeBoard, validateBoard, type Board } from './board';
+import { INITIAL_IMAGE_SIDE, MIN_IMAGE_WIDTH, type AddedImage, type BoardImage } from './board-image';
 import { addBox, orderedBoxes } from './commands';
 import type { Point, Rect } from './geometry';
 import { appendRun, marks, splitsSurrogate, type FormatRun, type Marks } from './inline-format';
@@ -16,11 +17,12 @@ export const boardClipboardChannels = {
 export type BoardClipboardRead =
   | { kind: 'fragment'; board: Board }
   | { kind: 'text'; text: string }
+  | { kind: 'images'; images: AddedImage[]; skipped: number }
   | { kind: 'empty' };
 
 export interface BoardClipboardBridge {
   read(): Promise<BoardClipboardRead>;
-  write(fragment: Board | null, text: string): Promise<boolean>;
+  write(fragment: Board | null, text: string, pngId?: string): Promise<boolean>;
 }
 
 declare global {
@@ -342,4 +344,28 @@ export function pasteText(board: Board, text: string, at: Point): PasteResult {
   const box = { x: clampCoordinate(at.x), y: clampCoordinate(at.y), text: converted.text,
     ...(converted.formats?.length ? { formats: converted.formats } : {}) };
   return { board: addBox(board, id, box), ids: [id] };
+}
+
+export function initialImageWidth({ w, h }: BoardImage): number {
+  const longest = Math.min(INITIAL_IMAGE_SIDE, Math.max(w, h));
+  return Math.max(MIN_IMAGE_WIDTH, w >= h ? longest : longest * w / h);
+}
+
+export function pasteImages(board: Board, items: readonly { image: BoardImage; text: string }[], at: Point): PasteResult {
+  if (!items.length || !Number.isFinite(at.x) || !Number.isFinite(at.y)) return { board, ids: [] };
+  const used = usedIds(board);
+  const ids: string[] = [];
+  let next = board;
+  let x = at.x;
+  for (const { image, text } of items) {
+    const id = allocateId('b_', used);
+    const width = initialImageWidth(image);
+    next = addBox(next, id, {
+      x: clampCoordinate(x), y: clampCoordinate(at.y), text, width, aiProtected: true,
+      image: { id: image.id, w: image.w, h: image.h },
+    });
+    ids.push(id);
+    x += width + 24;
+  }
+  return { board: next, ids };
 }

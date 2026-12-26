@@ -1,10 +1,17 @@
 import { clipboard, ipcMain, type IpcMainInvokeEvent } from 'electron';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initBoardClipboard } from '../../src/main/board-clipboard';
+import { hashImage } from '../../src/main/image-store';
+import { getPng } from '../../src/main/png-cache';
+import { png } from '../fixtures/image-bytes';
 import { emptyBoard, validateBoard, type Board } from '../../src/shared/board';
 import {
   boardClipboardChannels as channels, copyFragment, decodeRichClipboard, duplicateSelection, encodeFragment,
-  encodeRichSelection, pasteFragment, pasteText, plainCopyText, readClipboardText, richClipboardType,
+  encodeRichSelection, pasteFragment, pasteImages, pasteText, plainCopyText, readClipboardText, richClipboardType,
 } from '../../src/shared/board-clipboard';
 import type { Rect } from '../../src/shared/geometry';
 import { insertMarkdown, type FormattedText } from '../../src/shared/markdown-paste';
@@ -27,6 +34,8 @@ it('creates a list label from Markdown while preserving literal fences and inlin
   });
   expect(() => validateBoard(result.board)).not.toThrow();
 });
+
+vi.mock('../../src/main/png-cache', () => ({ getPng: vi.fn(), putPng: vi.fn(async () => true), clearPngCache: vi.fn() }));
 
 vi.mock('electron', () => ({
   ipcMain: { handle: vi.fn() },
@@ -415,6 +424,73 @@ describe('main clipboard bridge with a synthetic Electron pasteboard', () => {
     expect(clipboard.write).toHaveBeenCalledTimes(1);
   });
 
+  it('writes one image as the fragment and a cached PNG without text', async () => {
+    const id = 'a'.repeat(64);
+    const picture: Board = { schemaVersion: 1, arrows: {}, boxes: { p: { x: 0, y: 0, text: 'Photo', width: 40, image: { id, w: 4, h: 3 } } } };
+    const bytes = png(4, 3);
+    vi.mocked(getPng).mockImplementation(async (wanted) => wanted === id ? bytes : undefined);
+    expect(await invoke(channels.write, picture, 'Photo', id)).toBe(true);
+    const [item] = vi.mocked(clipboard.write).mock.calls[0][0];
+    expect(item.types).toEqual([nativeType, 'image/png']);
+    expect(Buffer.from(await (await item.getType('image/png')).arrayBuffer()).equals(bytes)).toBe(true);
+    expect(readClipboardText(await (await item.getType(nativeType)).text(), true)).toEqual({ kind: 'fragment', board: picture });
+
+    expect(await invoke(channels.write, picture, 'Photo', 'b'.repeat(64))).toBe(true);
+    const [fallback] = vi.mocked(clipboard.write).mock.calls[1][0];
+    expect(fallback.types).toEqual([nativeType, 'text/plain']);
+  });
+
+  describe('images on the pasteboard', () => {
+    let folder: string;
+
+    function setItems(values: Record<string, string | Buffer>) {
+      vi.mocked(clipboard.read).mockResolvedValue([{
+        types: Object.keys(values), getType: vi.fn(async (type: string) => new Blob([values[type]])),
+      } as unknown as Electron.ClipboardItem]);
+    }
+
+    async function file(name: string, bytes: Buffer | string) {
+      const path = join(folder, name);
+      await writeFile(path, bytes);
+      return pathToFileURL(path).href;
+    }
+
+    beforeEach(async () => { folder = await mkdtemp(join(tmpdir(), 'whiteboard-clipboard-')); });
+    afterEach(async () => { await rm(folder, { recursive: true, force: true }); });
+
+    it('reads copied files before their names as text and counts the ones it skips', async () => {
+      const photo = png(6, 4, 255, 1);
+      const list = [await file('Lab photo.png', photo), await file('broken.jpg', 'not a jpeg'), '# comment',
+        'https://example.com/remote.png', await file('notes.txt', 'text')].join('\r\n');
+      setItems({ 'text/uri-list': list, 'text/plain': 'Lab photo.png' });
+      expect(await invoke(channels.read)).toEqual({
+        kind: 'images', images: [{ id: hashImage(photo), name: 'Lab photo', stored: false }], skipped: 1,
+      });
+      setItems({ 'text/uri-list': await file('notes.md', 'text'), 'text/plain': 'notes.md' });
+      expect(await invoke(channels.read)).toEqual({ kind: 'text', text: 'notes.md' });
+    });
+
+    it('adds at most twenty files at once', async () => {
+      const list: string[] = [];
+      for (let index = 0; index < 22; index++) list.push(await file(`p${index}.png`, png(2, 2, 255, index)));
+      setItems({ 'text/uri-list': list.join('\n') });
+      const read = await invoke(channels.read) as { kind: string; images: unknown[]; skipped: number };
+      expect(read.kind).toBe('images');
+      expect(read.images).toHaveLength(20);
+      expect(read.skipped).toBe(2);
+    });
+
+    it('prefers text over an attached picture and names a pasted picture Image', async () => {
+      const picture = png(5, 5, 255, 2);
+      setItems({ 'text/plain': 'Copied from Office', 'image/png': picture });
+      expect(await invoke(channels.read)).toEqual({ kind: 'text', text: 'Copied from Office' });
+      setItems({ 'text/plain': '  ', 'image/png': picture });
+      expect(await invoke(channels.read)).toEqual({ kind: 'images', images: [{ id: hashImage(picture), name: 'Image', stored: false }], skipped: 0 });
+      setItems({ 'image/png': Buffer.from('broken') });
+      expect(await invoke(channels.read)).toEqual({ kind: 'images', images: [], skipped: 1 });
+    });
+  });
+
   it('rejects untrusted senders without reading or writing the pasteboard', async () => {
     for (const [, handler] of vi.mocked(ipcMain.handle).mock.calls) {
       await expect(handler({} as IpcMainInvokeEvent, board, 'text')).rejects.toThrow();
@@ -439,4 +515,36 @@ it('copies measured positions beyond the coordinate range as a single translated
   expect(board.trees!.t.y).toBe(1_000_000);
   const pasted=pasteFragment(emptyBoard(),piece,{x:10,y:100}).board;
   expect(Object.values(pasted.boxes).map(box=>box.y).sort((a,b)=>a-b)).toEqual([100,168]);
+});
+
+describe('pasting images', () => {
+  const id = (digit: string) => digit.repeat(64);
+
+  it('adds protected image boxes left to right in one step with their initial size', () => {
+    const before: Board = { schemaVersion: 1, boxes: { t: { x: 0, y: 0, text: 'Existing', z: 3 } }, arrows: {} };
+    const result = pasteImages(before, [
+      { image: { id: id('a'), w: 8064, h: 6048 }, text: 'Photo' },
+      { image: { id: id('b'), w: 300, h: 900 }, text: 'Tall' },
+      { image: { id: id('c'), w: 100, h: 50 }, text: 'Small' },
+      { image: { id: id('d'), w: 1, h: 1000 }, text: 'Sliver' },
+    ], { x: 10, y: 20 });
+    expect(result.ids).toHaveLength(4);
+    const boxes = result.ids.map(box => result.board.boxes[box]);
+    expect(boxes.map(box => box.width)).toEqual([480, 160, 100, 16]);
+    expect(boxes.map(box => box.x)).toEqual([10, 514, 698, 822]);
+    expect(boxes.every(box => box.y === 20 && box.aiProtected === true)).toBe(true);
+    expect(boxes.map(box => box.z)).toEqual([4, 5, 6, 7]);
+    expect(boxes[0]).toMatchObject({ text: 'Photo', image: { id: id('a'), w: 8064, h: 6048 } });
+    expect(before.boxes).toEqual({ t: { x: 0, y: 0, text: 'Existing', z: 3 } });
+    expect(() => validateBoard(result.board)).not.toThrow();
+  });
+
+  it('keeps the protection of pasted Whiteboard image objects', () => {
+    const fragment: Board = { schemaVersion: 1, arrows: {},
+      boxes: { p: { x: 0, y: 0, text: 'Photo', width: 40, image: { id: id('e'), w: 4, h: 3 } } } };
+    const pasted = pasteFragment(emptyBoard(), fragment, { x: 5, y: 5 });
+    expect(pasted.board.boxes[pasted.ids[0]]).toMatchObject({ image: { id: id('e'), w: 4, h: 3 } });
+    expect(pasted.board.boxes[pasted.ids[0]].aiProtected).toBeUndefined();
+    expect(plainCopyText(pasted.board, pasted.ids, new Map())).toBe('Photo');
+  });
 });

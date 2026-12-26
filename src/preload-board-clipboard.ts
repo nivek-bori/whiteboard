@@ -3,7 +3,7 @@ import { boardClipboardChannels, type BoardClipboardBridge } from './shared/boar
 
 const bridge: BoardClipboardBridge = {
   read: () => ipcRenderer.invoke(boardClipboardChannels.read),
-  write: (fragment, text) => ipcRenderer.invoke(boardClipboardChannels.write, fragment, text),
+  write: (fragment, text, pngId) => ipcRenderer.invoke(boardClipboardChannels.write, fragment, text, pngId),
 };
 
 contextBridge.exposeInMainWorld('boardClipboard', bridge);
