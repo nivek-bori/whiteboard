@@ -184,7 +184,6 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   const layoutRef = useRef<PositionedBox[]>([]);
   const layoutScene = useRef(emptyBoard);
   const layoutBoard = useRef<Board | null>(null);
-  const historyInFlight = useRef(false);
   const routeMemory = useRef<ArrowRouteMemory>(new Map());
   const zoomOpenRef = useRef(false);
   const menuRef = useRef<OpenMenu | null>(null);
@@ -1763,7 +1762,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
 
   function editHistory(action: 'undo' | 'redo') {
     if (!isActive() || interactionBlocked) return;
-    if (gestureRef.current || composingRef.current || historyInFlight.current) return;
+    if (gestureRef.current || composingRef.current) return;
     const focused = document.activeElement;
     if (focused?.closest('[data-workspace-shortcut-recording]')) return;
     if (focused instanceof HTMLElement && (focused.isContentEditable || focused.matches('textarea, input'))) {
@@ -1772,10 +1771,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     } else if (!draftRef.current && !rootRef.current?.closest('[inert]') && !focused?.closest('[data-workspace-controls]')) {
       dismissMenu(true);
       setOperationError(null);
-      historyInFlight.current = true;
-      void onHistoryStep(action).catch(showOperationError).finally(() => {
-        historyInFlight.current = false;
-      });
+      void onHistoryStep(action).catch(showOperationError);
     }
   }
 
