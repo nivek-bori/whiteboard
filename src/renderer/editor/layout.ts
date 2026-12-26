@@ -2,6 +2,7 @@ import { writeRichText } from './rich-text';
 import type { Board, Box } from '../../shared/board';
 import { defaultFont, type BoardFont } from '../../shared/board-style';
 import { orderedBoxes } from '../../shared/commands';
+import { imageSize } from '../../shared/board-image';
 import type { Rect } from '../../shared/geometry';
 
 export const BOX_COORDINATE_LIMIT = 1_000_000;
@@ -32,6 +33,8 @@ export function measureBoxes(
   }
 
   return orderedBoxes(board).map(([id, box]) => {
+    const image = imageSize(box);
+    if (image) return { id, box, rect: { x: box.x, y: box.y, ...image } };
     let size = cache.get(id);
     const font = box.font ?? defaultFont;
     if (!size || size.text !== box.text || size.fixedWidth !== box.width || size.font !== font || size.formats !== box.formats) {

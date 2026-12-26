@@ -11,3 +11,24 @@
   text-decoration: line-through rgba(160, 160, 160, 0.28);
   text-decoration-thickness: 1px;
 }
+
+.wb-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+}
+
+.wb-image-missing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px;
+  overflow: hidden;
+  border: 1px dashed currentColor;
+  font: 13px system-ui, sans-serif;
+  text-align: center;
+  opacity: 0.7;
+}

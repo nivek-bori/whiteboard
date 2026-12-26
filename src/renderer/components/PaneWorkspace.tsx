@@ -111,7 +111,7 @@ function BoardView({hub,id,token,blocked,busy,action,showChat,showGraph,showSubw
     if (subwindow && hub.active === id && document.activeElement === document.body) editor.current?.focus();
     return unmount;
   },[hub,id,doc]);
-  return <Canvas ref={editor} paneId={id} subwindow={subwindow} isActive={()=>hub.active===id}
+  return <Canvas ref={editor} token={token} paneId={id} subwindow={subwindow} isActive={()=>hub.active===id}
     typewriter={typewriter} onTextWidthState={state=>onTextWidthState(id,state)}
     savingStatus={doc.state.saving ? 'saving' : doc.state.dirty ? 'unsaved' : undefined}
     graphOpen={!!hub.toolId(token,'graph',path)} onGraph={()=>showGraph(id)} onSelection={ids=>hub.select(id,ids)}

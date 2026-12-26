@@ -7,9 +7,14 @@ import { validateBoard, type Board, type Box } from '../../shared/board';
 import { hasSubboard, sameBoard, stripSubboards } from '../../shared/subboard';
 import { assertAiEditAllowed, selectionAiProtected, setAiProtection } from '../../shared/ai-protection';
 import {
-  copyFragment, decodeRichClipboard, duplicateSelection, encodeRichSelection, pasteFragment, pasteText, plainCopyText,
+  copyFragment, decodeRichClipboard, duplicateSelection, encodeRichSelection, pasteFragment, pasteImages, pasteText, plainCopyText,
   richClipboardType,
 } from '../../shared/board-clipboard';
+import {
+  imageIds, MAX_ADD_BYTES, MAX_ASPECT_RATIO, MAX_IMAGES_PER_ADD, MAX_INPUT_BYTES, type AddedImage, type BoardImage,
+} from '../../shared/board-image';
+import { currentAddress, ensurePng, markNewImages } from '../editor/image-files';
+import { ImageLabelField } from './ImageLabelField';
 import { convertMarkdown, insertMarkdown, type FormattedText } from '../../shared/markdown-paste';
 import { substituteEmDashes } from '../../shared/text-substitution';
 import { preservesText, typewriterAllowsInput } from '../../shared/typewriter';
@@ -51,6 +56,7 @@ import { extendSelectionByParagraph, sameFormats, type Mark } from '../../shared
 import './canvas.css';
 
 export type CanvasProps = {
+  token: string;
   codexDraft: CodexDraft | null;
   draftVisible: boolean;
   paneId: string;
@@ -100,6 +106,10 @@ const INSPECTOR_DWELL_MS = 200;
 const SELECTION_FIT_MS = 200;
 const TYPEWRITER_NOTICE = 'Typewriter mode prevents deleting or replacing text. Turn it off in View to edit existing text.';
 const toolKeys = { v: 'select', h: 'select', a: 'arrow', t: 'text' } as const;
+const NO_ROOM = 'This board has no room for this image. Remove an image or use another board.';
+const NOT_STORED = 'This image couldn’t be stored on this Mac. Save the board to a file to keep it.';
+const BOARD_CHANGED = 'The board changed while the image was being added. Add it again.';
+const URL_DROP = 'Drop an image file, or copy the image and paste it.';
 
 type OpenMenu = {
   screen: Point;
@@ -111,6 +121,15 @@ type OpenMenu = {
 
 function hasEntity(board: Board, id: string): boolean {
   return Object.hasOwn(board.boxes, id) || Object.hasOwn(board.arrows, id);
+}
+
+function naturalSize(address: string) {
+  return new Promise<{ w: number; h: number }>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve({ w: image.naturalWidth, h: image.naturalHeight });
+    image.onerror = () => reject(new Error('This image couldn’t be displayed.'));
+    image.src = address;
+  });
 }
 
 function boundsStyle({ x, y, w, h }: Rect) {
@@ -133,7 +152,7 @@ function ScreenOutline({ rect, camera, className = 'wb-outline', marquee }: {
     width={Math.max(minimum, rect.w * camera.scale)} height={Math.max(minimum, rect.h * camera.scale)} />;
 }
 
-export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ codexDraft, draftVisible, paneId, isActive, graphOpen: showGraph, onGraph, onSelection, onOpenSubwindow, subwindow, children, blocked: interactionBlocked, typewriter = false, savingStatus, onTextWidthState, onHistoryStep, onCommit, onTextEditEnd, onActivity }, ref) {
+export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ token, codexDraft, draftVisible, paneId, isActive, graphOpen: showGraph, onGraph, onSelection, onOpenSubwindow, subwindow, children, blocked: interactionBlocked, typewriter = false, savingStatus, onTextWidthState, onHistoryStep, onCommit, onTextEditEnd, onActivity }, ref) {
   const rootRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
@@ -173,7 +192,10 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ co
   const inspectorTimer = useRef<number | undefined>(undefined);
   const inspectorPointer = useRef<Point | null>(null);
   const clipboardVersion = useRef(0);
+  const copyNumber = useRef(0);
+  const loadCount = useRef(0);
   const [edgeHover, setEdgeHover] = useState(false);
+  const [renaming, setRenaming] = useState<{ id: string } | null>(null);
 
   const [board, setBoard] = useState(emptyBoard);
   const [selection, setSelection] = useState<readonly string[]>([]);
@@ -276,7 +298,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ co
   const selectedBox = tool === 'select' && !marquee && selection.length === 1
     ? layout.find(({ id }) => selectedIds.has(id) && !mask?.boxes.has(id)) : undefined;
   const menuBoxes = menu?.ids.filter((id) => Object.hasOwn(board.boxes, id)) ?? [];
-  const menuWidthBoxes = menu?.editor && draft?.id === menu.editor.id ? [draft.box] : menuBoxes.map(id => board.boxes[id]);
+  const menuWidthBoxes = menu?.editor && draft?.id === menu.editor.id ? [draft.box]
+    : menuBoxes.map(id => board.boxes[id]).filter(box => !box.image);
   const menuWidthAction = menuWidthBoxes.length === 0 ? undefined
     : menuWidthBoxes.some(box => box.width === undefined) ? 'fix-width' : 'flexible-width';
   const arrowDrag = gesture?.kind === 'arrow' ? gesture : undefined;
@@ -796,6 +819,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ co
     const current = boardRef.current;
     if (!Object.hasOwn(current.boxes, id)) return;
     const box = current.boxes[id];
+    if (box.image) {
+      select([id]);
+      setRenaming({ id });
+      return;
+    }
     const rect = layoutBoard.current === current ? layoutRef.current.find(item => item.id === id)?.rect : undefined;
     listSelections.current = [];
     select([id]);
@@ -968,6 +996,100 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ co
     }
   }
 
+  function finishRename(id: string, value: string | null) {
+    setRenaming(current => current?.id === id ? null : current);
+    focusViewport();
+    const box = boardRef.current.boxes[id];
+    const text = value?.trim();
+    if (!text || !box?.image || text === box.text) return;
+    setOperationError(null);
+    try { commit(updateBox(boardRef.current, id, { text })); }
+    catch (error) { showOperationError(error); }
+  }
+
+  async function insertImages(images: readonly AddedImage[], at: Point, skipped: number, reasons: string[] = []) {
+    const loads = loadCount.current;
+    const total = images.length + skipped;
+    const ready: { image: BoardImage; text: string; stored: boolean }[] = [];
+    for (const added of images) {
+      try {
+        const { w, h } = await naturalSize(currentAddress(added.id));
+        if (!w || !h || h / w > MAX_ASPECT_RATIO) throw new Error('This image is too tall for its width.');
+        if (!await window.boardImages.fits(token, [...ready.map(item => item.image.id), added.id])) throw new Error(NO_ROOM);
+        ready.push({ image: { id: added.id, w, h }, text: added.name, stored: added.stored });
+      } catch (error) {
+        reasons.push(error instanceof Error ? error.message : String(error));
+      }
+    }
+    const failed = total - ready.length;
+    const failure = failed ? `${failed} of ${total} ${total === 1 ? 'image' : 'images'} weren’t added. ${reasons[0] ?? 'A file couldn’t be read, or is over the size limits.'}` : null;
+    if (!ready.length) {
+      if (failure) showOperationError(failure);
+      return;
+    }
+    const root = rootRef.current;
+    if (loads !== loadCount.current || gestureRef.current || draftRef.current || composingRef.current ||
+        !root?.isConnected || root.closest('[inert]')) {
+      showOperationError(BOARD_CHANGED);
+      return;
+    }
+    try {
+      const pasted = pasteImages(boardRef.current, ready, at);
+      markNewImages(ready.map(item => item.image.id));
+      if (!pasted.ids.length || !commit(pasted.board)) return;
+      choose('select');
+      select(pasted.ids);
+      if (failure) showOperationError(failure);
+      else if (ready.some(item => !item.stored)) showOperationError(NOT_STORED);
+    } catch (error) {
+      showOperationError(error);
+    }
+  }
+
+  function dragOver(event: React.DragEvent<HTMLDivElement>) {
+    const types = event.dataTransfer.types;
+    if (!types.includes('Files') && !types.includes('text/uri-list')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  }
+
+  async function drop(event: React.DragEvent<HTMLDivElement>) {
+    const types = event.dataTransfer.types;
+    if (!types.includes('Files') && !types.includes('text/uri-list')) return;
+    event.preventDefault();
+    const files = [...event.dataTransfer.files];
+    const at = toWorld(clientToLocal(event.clientX, event.clientY), cameraRef.current);
+    if (interactionBlocked || gestureRef.current) return;
+    finishDraft(false);
+    focusViewport();
+    setOperationError(null);
+    if (!files.length) {
+      showOperationError(URL_DROP);
+      return;
+    }
+    const added: AddedImage[] = [];
+    const reasons: string[] = [];
+    let skipped = 0;
+    let bytes = 0;
+    for (const file of files) {
+      if (added.length >= MAX_IMAGES_PER_ADD || file.size > MAX_INPUT_BYTES || bytes + file.size > MAX_ADD_BYTES) {
+        skipped++;
+        reasons.push(added.length >= MAX_IMAGES_PER_ADD ? 'Add at most 20 images at once.' : 'This image is over the size limit.');
+        continue;
+      }
+      try {
+        const result = await window.boardImages.add(file.name, new Uint8Array(await file.arrayBuffer()));
+        if ('error' in result) throw new Error(result.error);
+        bytes += file.size;
+        added.push(result);
+      } catch (error) {
+        skipped++;
+        reasons.push(error instanceof Error ? error.message : String(error));
+      }
+    }
+    await insertImages(added, at, skipped, reasons);
+  }
+
   async function runClipboard(action: ClipboardAction, ids: readonly string[], at?: Point) {
     if (action !== 'paste' && ids.length === 0) return;
     const version = clipboardVersion.current;
@@ -979,7 +1101,15 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ co
         const pointer = pointerRef.current;
         const anchor = at ?? toWorld(pointer ? clientToLocal(pointer.x, pointer.y) : viewportCenter(), cameraRef.current);
         const content = await window.boardClipboard.read();
+        if (content.kind === 'images') {
+          await insertImages(content.images, anchor, content.skipped);
+          return;
+        }
         if (!stillCurrent() || content.kind === 'empty') return;
+        if (content.kind === 'fragment' && imageIds(content.board).length) {
+          if (!await window.boardImages.fits(token, imageIds(content.board))) throw new Error(NO_ROOM);
+          if (!stillCurrent()) return;
+        }
         const current = boardRef.current;
         const pasted = content.kind === 'fragment'
           ? pasteFragment(current, content.board, anchor)
@@ -994,7 +1124,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ co
       const bounds = boxBounds(layoutRef.current);
       const fragment = copyFragment(previous, ids, bounds);
       if (fragment === null) return;
-      const written = await window.boardClipboard.write(fragment, plainCopyText(previous, ids, bounds));
+      const copy = ++copyNumber.current;
+      const image = ids.length === 1 && Object.hasOwn(previous.boxes, ids[0]) ? previous.boxes[ids[0]].image : undefined;
+      const pngId = image && await ensurePng(image.id) ? image.id : undefined;
+      if (copy !== copyNumber.current) return;
+      const written = await window.boardClipboard.write(fragment, plainCopyText(previous, ids, bounds), pngId);
       if (!stillCurrent()) return;
       if (!written) throw new Error('Could not write to the clipboard.');
       if (action === 'cut') deleteSelection(boardRef.current, ids);
@@ -1122,6 +1256,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ co
     setGesture(null);
     if (previousGesture) releasePointer(previousGesture.pointerId);
     composingRef.current = false;
+    loadCount.current += 1;
+    setRenaming(null);
     if (!fitCamera && !previousGesture && !draftRef.current && next === boardRef.current) return;
     changeDraft(null);
     resetLayout();
@@ -1770,7 +1906,12 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ co
   const strokeWidth = arrowStrokeWidth(camera.scale);
   const paneActive = isActive();
   const textWidthState = interactionBlocked || !!gesture ? null : getTextWidthState(draft ? [draft.box]
-    : selection.flatMap(id => Object.hasOwn(board.boxes, id) ? [board.boxes[id]] : []));
+    : selection.flatMap(id => Object.hasOwn(board.boxes, id) && !board.boxes[id].image ? [board.boxes[id]] : []));
+  const renamedBox = renaming && Object.hasOwn(board.boxes, renaming.id) && board.boxes[renaming.id].image
+    ? layout.find(item => item.id === renaming.id) : undefined;
+  useLayoutEffect(() => {
+    if (renaming && !(Object.hasOwn(board.boxes, renaming.id) && board.boxes[renaming.id].image)) setRenaming(null);
+  }, [renaming, board]);
   useLayoutEffect(() => {
     if (paneActive) onTextWidthState?.(textWidthState);
   }, [paneActive, textWidthState, onTextWidthState]);
@@ -1838,6 +1979,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ co
       <div className="wb-viewport" data-testid="canvas" aria-label="Whiteboard canvas" role="region" tabIndex={0}
         ref={viewportRef} style={{ cursor: activeCursor }}
         onPointerDown={pointerDown} onDoubleClick={doubleClick} onContextMenu={contextMenu}
+        onDragOver={dragOver} onDrop={event => { void drop(event); }}
         onPointerDownCapture={event => { if (event.button === MIDDLE_BUTTON) pointerDown(event); }}
         onLostPointerCapture={event => {
           // Capture can transfer during a fast drag. Window handlers still own
@@ -1925,6 +2067,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ co
         {fontReady && codexDraft && (
           <DraftOverlay onAffected={setAffected} key={codexDraft.id} visible={draftVisible} draft={codexDraft} live={board} camera={camera}
             selectedIds={selectedIds} ref={codexPreview} />
+        )}
+        {renamedBox && (
+          <ImageLabelField key={renamedBox.id} text={renamedBox.box.text}
+            position={toScreen({ x: renamedBox.rect.x, y: renamedBox.rect.y + renamedBox.rect.h }, camera)}
+            width={renamedBox.rect.w * camera.scale} onDone={value => finishRename(renamedBox.id, value)} />
         )}
         {selectedBox && !draft && handles.map((side) => {
           const point = handleCenter(selectedBox.rect, side, camera);

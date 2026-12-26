@@ -2,10 +2,12 @@ import type { Box } from '../../shared/board';
 import { textSegments } from '../../shared/inline-format';
 import { useMemo, type ReactNode } from 'react';
 import { listItems } from '../../shared/list-editing';
+import { BoxImage } from './BoxImage';
 import './rich-label.css';
 
 export function RichLabel({ box, onToggleTodo }: { box: Box; onToggleTodo?(offset: number): void }) {
   const todos = useMemo(() => /[☐☑]/.test(box.text) ? listItems(box.text).filter(item => item.kind === 'todo') : [], [box.text]);
+  if (box.image) return <BoxImage box={box} />;
   let todoIndex = 0;
   return <>{textSegments(box.text, box.formats).map(({ start, text, style }) => {
     const parts: ReactNode[] = [];

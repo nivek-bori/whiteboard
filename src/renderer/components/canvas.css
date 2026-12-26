@@ -323,3 +323,16 @@
   color: var(--wb-warning-button-ink);
   box-shadow: var(--wb-warning-button-shadow);
 }
+
+.wb-image-label-field {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  border: 1px solid var(--wb-selection);
+  border-radius: 4px;
+  background: var(--wb-panel-surface);
+  color: var(--wb-ink);
+  font: 13px system-ui, sans-serif;
+  outline: none;
+}

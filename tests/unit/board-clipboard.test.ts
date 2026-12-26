@@ -445,7 +445,7 @@ describe('main clipboard bridge with a synthetic Electron pasteboard', () => {
 
     function setItems(values: Record<string, string | Buffer>) {
       vi.mocked(clipboard.read).mockResolvedValue([{
-        types: Object.keys(values), getType: vi.fn(async (type: string) => new Blob([values[type]])),
+        types: Object.keys(values), getType: vi.fn(async (type: string) => new Blob([typeof values[type] === 'string' ? values[type] : new Uint8Array(values[type])])),
       } as unknown as Electron.ClipboardItem]);
     }
 
