@@ -28,7 +28,7 @@ function sameRect(a: Rect, b: Rect) {
 }
 
 function changedLabel(a: PositionedBox, b: PositionedBox) {
-  return a.box.text !== b.box.text || a.box.width !== b.box.width || a.box.font !== b.box.font
+  return a.box.text !== b.box.text || a.box.width !== b.box.width || a.box.font !== b.box.font || a.box.image?.id !== b.box.image?.id
     || !sameFormats(a.box.formats, b.box.formats) || a.box.color !== b.box.color || a.box.z !== b.box.z;
 }
 

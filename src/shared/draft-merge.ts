@@ -6,7 +6,7 @@ import {
   type Arrow, type Board, type Box,
 } from './board';
 
-const boxFields = [['x'], ['y'], ['text', 'formats'], ['width'], ['z'], ['color'], ['font'], ['aiProtected'], ['subboard']] as const;
+const boxFields = [['x'], ['y'], ['text', 'formats'], ['width'], ['z'], ['color'], ['font'], ['aiProtected'], ['subboard'], ['image']] as const;
 const arrowFields = [['from', 'to'], ['color'], ['aiProtected']] as const;
 const noSubboard = emptyBoard();
 

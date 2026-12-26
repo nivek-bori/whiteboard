@@ -413,3 +413,14 @@ it('traverses the visible root edit across older child-only history frames', () 
   expect(step(scoped, 'redo')).toBe('Root edit');
   expect(scoped.currentBoard.boxes.a.subboard).toBeUndefined();
 });
+
+it('records and restores image references unchanged', () => {
+  const image = { id: 'a'.repeat(64), w: 40, h: 30 };
+  const withImage = (x: number): Board => ({ schemaVersion: 1, boxes: { a: { x, y: 0, text: 'Photo', width: 80, aiProtected: true, image } }, arrows: {} });
+  const store = open('first', withImage(0));
+  store.record(withImage(10));
+  store.record(withImage(20));
+  const entry = store.plan('undo')!;
+  store.move(entry);
+  expect(entry.board.boxes.a).toEqual({ x: 10, y: 0, text: 'Photo', width: 80, aiProtected: true, image });
+});

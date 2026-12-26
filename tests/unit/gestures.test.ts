@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { CLICK_DURATION, CLICK_SLOP, DRAG_THRESHOLD, dragAxis, dragThreshold } from '../../src/renderer/editor/gestures';
+import { CLICK_DURATION, CLICK_SLOP, DRAG_THRESHOLD, dragAxis, dragThreshold, resizeBox } from '../../src/renderer/editor/gestures';
 
 test('a short press needs six pixels of travel before moving or resizing starts', () => {
   expect(dragThreshold('move', 0)).toBe(CLICK_SLOP);
@@ -20,4 +20,13 @@ test('Shift constrains to the greater absolute displacement and changes directio
   expect(dragAxis(50, -80, true)).toBe('y');
   expect(dragAxis(-90, -80, true)).toBe('x');
   expect(dragAxis(-90, -80, false)).toBeUndefined();
+});
+
+test('clamps a tall image so its height stays within the limit while resizing', () => {
+  const original = { x: 0, y: 0, text: 'Tall', width: 16, image: { id: 'a'.repeat(64), w: 100, h: 1000 } };
+  const gesture = { kind: 'resize' as const, id: 'p', original, rect: { x: 0, y: 0, w: 16, h: 160 }, side: 'right' as const };
+  expect(resizeBox(gesture, 10_000).width).toBe(1638.4);
+  expect(resizeBox({ ...gesture, side: 'left' }, -10_000).width).toBe(1638.4);
+  const text = { kind: 'resize' as const, id: 't', original: { x: 0, y: 0, text: 'T' }, rect: { x: 0, y: 0, w: 16, h: 30 }, side: 'right' as const };
+  expect(resizeBox(text, 100_000).width).toBe(16_384);
 });

@@ -211,3 +211,18 @@ describe('draft merge and subwindows', () => {
     expect(() => assertDraftProtectionAfterTurn(base, candidate, live)).not.toThrow();
   });
 });
+
+describe('image fields in drafts', () => {
+  it('keeps the image through a merge and treats a changed image as a conflict field', () => {
+    const image = { id: 'a'.repeat(64), w: 40, h: 30 };
+    const base: Board = { schemaVersion: 1, boxes: { p: { x: 0, y: 0, text: 'P', width: 80, image } }, arrows: {} };
+    const candidate: Board = { ...base, boxes: { p: { ...base.boxes.p, x: 50 } } };
+    const live: Board = { ...base, boxes: { p: { ...base.boxes.p, y: 70 } } };
+    const merged = mergeDraft(base, candidate, live);
+    expect(merged.ok && merged.board.boxes.p).toEqual({ x: 50, y: 70, text: 'P', width: 80, image });
+    const swapped: Board = { ...base, boxes: { p: { ...base.boxes.p, image: { ...image, id: 'b'.repeat(64) } } } };
+    const changed: Board = { ...base, boxes: { p: { ...base.boxes.p, image: { ...image, id: 'c'.repeat(64) } } } };
+    expect(mergeDraft(base, swapped, changed).ok).toBe(false);
+    expect(mergeDraft(base, swapped, live)).toMatchObject({ ok: true, board: { boxes: { p: { image: { id: 'b'.repeat(64) } } } } });
+  });
+});

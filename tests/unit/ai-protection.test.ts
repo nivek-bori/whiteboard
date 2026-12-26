@@ -240,3 +240,18 @@ describe('AI and subwindows', () => {
     expect(parseBoard(serializeBoard(protectedBoard))).toEqual(protectedBoard);
   });
 });
+
+describe('protected images', () => {
+  const image = { id: 'a'.repeat(64), w: 40, h: 30 };
+  const board = (protect: boolean): Board => ({
+    schemaVersion: 1, arrows: {},
+    boxes: { p: { x: 0, y: 0, text: 'P', width: 80, image, ...(protect ? { aiProtected: true } : {}) } },
+  });
+
+  it('treats a changed image on a protected box as a layout change', () => {
+    const changed = updateBox(board(true), 'p', { image: { ...image, h: 60 } });
+    expect(() => assertAiEditAllowed(board(true), changed)).toThrow('protected object “p”');
+    expect(() => assertAiEditAllowed(board(false), updateBox(board(false), 'p', { image: { ...image, h: 60 } }))).not.toThrow();
+    expect(estimateBoardLayout(board(false)).bounds.get('p')).toEqual({ x: 0, y: 0, w: 80, h: 60 });
+  });
+});

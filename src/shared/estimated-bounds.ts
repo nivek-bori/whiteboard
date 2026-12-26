@@ -1,5 +1,6 @@
 import type { Board, Box } from './board';
 import { defaultFont, type BoardFont } from './board-style';
+import { imageSize } from './board-image';
 import type { Rect } from './geometry';
 
 function lineColumns(line: string) {
@@ -17,6 +18,8 @@ export function estimatedCharacterWidth(font = defaultFont) {
 }
 
 function estimateBox(box: Box) {
+  const image = imageSize(box);
+  if (image) return { x: box.x, y: box.y, ...image };
   const columns = box.text.split(/\r\n?|\n/).map(lineColumns);
   const characterWidth = estimatedCharacterWidth(box.font);
   const lineHeight = 32.4;

@@ -13,7 +13,7 @@ type AiProtectionOptions = {
   };
 };
 
-const layoutFields = ['x', 'y', 'text', 'width', 'font'] as const;
+const layoutFields = ['x', 'y', 'text', 'width', 'font', 'image'] as const;
 const noSubboard = emptyBoard();
 
 function metricFormats(formats: Box['formats']): FormatRun[] {

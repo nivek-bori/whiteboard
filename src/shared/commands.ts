@@ -2,7 +2,7 @@ import type { Point } from './geometry';
 import { appendRun, marks, remapFormats, sameFormats, textSegments, type FormatRun, type Mark, type Marks } from './inline-format';
 import { BOARD_COORDINATE_LIMIT, hasOwn, pruneLegacyTreeMembers, validateBoard, type Board, type Box } from './board';
 import { defaultColor, defaultFont, type BoardColor, type BoardStyle } from './board-style';
-import { hasSubboard, sameBoard } from './subboard';
+import { hasSubboard, sameBoard, sameStructure } from './subboard';
 
 function copyMap<T>(records: Record<string, T>): Record<string, T> {
   return Object.assign(Object.create(null), records);
@@ -46,6 +46,7 @@ export function updateBox(board: Board, id: string, patch: Partial<Box>): Board 
   if (updated.color === undefined) delete updated.color;
   if (updated.font === undefined) delete updated.font;
   if (updated.aiProtected === undefined) delete updated.aiProtected;
+  if (updated.image === undefined) delete updated.image;
   if (!hasSubboard(updated)) delete updated.subboard;
 
   const boxes = copyMap(board.boxes);
@@ -54,7 +55,8 @@ export function updateBox(board: Board, id: string, patch: Partial<Box>): Board 
   validateBoard(next);
   const sameProperties = updated.text === previous.text && sameFormats(updated.formats, previous.formats) && updated.width === previous.width
     && updated.z === previous.z && updated.color === previous.color && updated.font === previous.font
-    && updated.aiProtected === previous.aiProtected && sameBoard(updated.subboard, previous.subboard);
+    && updated.aiProtected === previous.aiProtected && sameStructure(updated.image, previous.image)
+    && sameBoard(updated.subboard, previous.subboard);
   if (updated.x === previous.x && updated.y === previous.y && sameProperties) return board;
   return next;
 }
@@ -65,6 +67,7 @@ export function styleSelection(board: Board, ids: readonly string[], { color, fo
   for (const id of ids) {
     if (hasOwn(board.boxes, id)) {
       const box = (boxes ?? board.boxes)[id];
+      if (box.image) continue;
       const changeColor = color !== undefined && color !== (box.color ?? defaultColor);
       const changeFont = font !== undefined && font !== (box.font ?? defaultFont);
       if (!changeColor && !changeFont) continue;
@@ -86,7 +89,7 @@ export function styleSelection(board: Board, ids: readonly string[], { color, fo
 export function setTextWidths(board: Board, widths: ReadonlyMap<string, number | undefined>): Board {
   let boxes: Board['boxes'] | undefined;
   for (const [id, width] of widths) {
-    if (!hasOwn(board.boxes, id) || board.boxes[id].width === width) continue;
+    if (!hasOwn(board.boxes, id) || board.boxes[id].image || board.boxes[id].width === width) continue;
     boxes ??= copyMap(board.boxes);
     const box = { ...board.boxes[id] };
     if (width === undefined) delete box.width;
@@ -166,7 +169,7 @@ export function removeEntity(board: Board, id: string): Board {
 }
 
 export function toggleBoxesMark(board: Board, ids: readonly string[], mark: Mark): Board {
-  const targets = [...new Set(ids)].filter(id => hasOwn(board.boxes, id) && board.boxes[id].text !== '');
+  const targets = [...new Set(ids)].filter(id => hasOwn(board.boxes, id) && !board.boxes[id].image && board.boxes[id].text !== '');
   if (!targets.length) return board;
 
   const segments = (box: Box) => textSegments(box.text, box.formats);

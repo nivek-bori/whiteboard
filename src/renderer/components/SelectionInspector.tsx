@@ -24,6 +24,7 @@ export function SelectionInspector({ board, selection, creation, onStyle }: Insp
   for (const id of selection) {
     if (hasOwn(board.boxes, id)) {
       const box = board.boxes[id];
+      if (box.image) continue;
       selectedColors.push(box.color ?? defaultColor);
       selectedFonts.push(selectableFont(box.font));
     } else if (hasOwn(board.arrows, id)) {

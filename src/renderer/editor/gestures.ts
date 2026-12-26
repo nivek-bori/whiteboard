@@ -1,7 +1,8 @@
 import type { Board, Box } from '../../shared/board';
 import type { Camera, Point, Rect } from '../../shared/geometry';
 import type { SnapGuide, SnapIndex, SnapRange } from '../../shared/snapping';
-import { BOX_COORDINATE_LIMIT, clamp, MAX_BOX_WIDTH, MIN_BOX_WIDTH, type PositionedBox } from './layout';
+import { BOX_COORDINATE_LIMIT, clamp, MIN_BOX_WIDTH, type PositionedBox } from './layout';
+import { maxBoxWidth } from '../../shared/board-image';
 
 export type Tool = 'select' | 'arrow' | 'text';
 export type HandleSide = 'left' | 'right';
@@ -60,11 +61,11 @@ export function resizeBox(gesture: ResizeGesture, dx: number): Box {
   const { original } = gesture;
   if (gesture.side === 'right') {
     const width = gesture.rect.w + dx;
-    return { ...original, width: clamp(width, MIN_BOX_WIDTH, MAX_BOX_WIDTH) };
+    return { ...original, width: clamp(width, MIN_BOX_WIDTH, maxBoxWidth(original)) };
   }
 
   const right = original.x + gesture.rect.w;
-  const maxWidth = Math.min(MAX_BOX_WIDTH, right + BOX_COORDINATE_LIMIT);
+  const maxWidth = Math.min(maxBoxWidth(original), right + BOX_COORDINATE_LIMIT);
   const minWidth = Math.max(MIN_BOX_WIDTH, right - BOX_COORDINATE_LIMIT);
   const width = clamp(gesture.rect.w - dx, minWidth, maxWidth);
   return { ...original, x: clampCoordinate(right - width), width };

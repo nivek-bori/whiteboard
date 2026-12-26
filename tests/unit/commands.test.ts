@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { emptyBoard, serializeBoard } from '../../src/shared/board';
 import {
   addBox, canConnect, connect, moveNodes, orderedBoxes, redirectArrow, removeEntities, removeEntity,
-  setTextWidths, updateBox,
+  setTextWidths, styleSelection, toggleBoxesMark, updateBox,
 } from '../../src/shared/commands';
 
 const box = { x: 20, y: 40, text: 'Repeated label' };
@@ -98,4 +98,33 @@ it('keeps legacy metadata inert during ordinary move, connect and delete', () =>
   expect(removed.boxes.b).toBe(source.boxes.b);
   expect(removed.arrows).toEqual({ bc: { from: 'b', to: 'c' } });
   expect(removed.trees?.legacy).toEqual({ ...source.trees.legacy, members: ['b'], offsets: {} });
+});
+
+describe('image boxes', () => {
+  const photo = { x: 0, y: 0, text: 'Photo', width: 200, image: { id: 'd'.repeat(64), w: 400, h: 300 } };
+
+  it('keeps and compares the image reference', () => {
+    const board = addBox(emptyBoard(), 'p', photo);
+    expect(updateBox(board, 'p', { image: { id: 'd'.repeat(64), w: 400, h: 300 } })).toBe(board);
+    const moved = updateBox(board, 'p', { x: 5, text: 'Renamed' });
+    expect(moved.boxes.p.image).toEqual(photo.image);
+    expect(JSON.parse(serializeBoard(moved)).boxes.p.image).toEqual(photo.image);
+    const replaced = updateBox(board, 'p', { image: { id: 'c'.repeat(64), w: 400, h: 300 } });
+    expect(replaced).not.toBe(board);
+    expect(replaced.boxes.p.image?.id).toBe('c'.repeat(64));
+    expect('image' in updateBox(board, 'p', { image: undefined }).boxes.p).toBe(false);
+  });
+
+  it('leaves images out of color, font, width and text marks', () => {
+    let board = addBox(addBox(emptyBoard(), 'p', photo), 't', { x: 0, y: 400, text: 'Text' });
+    board = styleSelection(board, ['p', 't'], { color: 'red', font: 'mono' });
+    expect(board.boxes.p).not.toHaveProperty('color');
+    expect(board.boxes.p).not.toHaveProperty('font');
+    expect(board.boxes.t).toMatchObject({ color: 'red', font: 'mono' });
+    expect(setTextWidths(board, new Map([['p', undefined]])).boxes.p.width).toBe(200);
+    const marked = toggleBoxesMark(board, ['p', 't'], 'bold');
+    expect(marked.boxes.p).not.toHaveProperty('formats');
+    expect(marked.boxes.t.formats).toEqual([{ start: 0, end: 4, bold: true }]);
+    expect(toggleBoxesMark(board, ['p'], 'bold')).toBe(board);
+  });
 });
