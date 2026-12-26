@@ -247,6 +247,27 @@ function fullWrite(ids: readonly string[], canonical: string): Fill {
   };
 }
 
+export async function writeBoardFile(destination: Destination, canonical: string, ids: readonly string[], accepted?: Revision, source?: string | null) {
+  if (!ids.length) return replaceBoardFile(destination, Buffer.from(canonical, 'utf8'));
+  if (accepted?.section && destination.path === source &&
+      destination.expected.digest === accepted.digest && await stampMatches(destination.path, accepted.stamp) &&
+      !needsImageRewrite(accepted, ids)) {
+    try {
+      return await replaceBoardFile(destination, tailWrite(destination.path, accepted.section, canonical));
+    } catch (error) {
+      if (error instanceof TargetChanged) throw error;
+    }
+  }
+  if (source && ids.some(id => !lookup(id))) {
+    try { await decodeImages(parseBoardFile(await readFile(source, 'utf8')).images); } catch {}
+  }
+  const available = ids.filter(id => lookup(id));
+  if (embeddedSize(available) > MAX_EMBEDDED_BASE64) {
+    throw new Error('This board’s images are over 256 MB, so it can’t be saved. Remove an image, then save again.');
+  }
+  return replaceBoardFile(destination, fullWrite(available, canonical));
+}
+
 function nameTaken(path: string) {
   return new Error(`A file named “${basename(path)}” already exists.`);
 }
@@ -722,28 +743,6 @@ export class BoardFile {
     }).finally(resume);
   }
 
-  private async writeBoard(destination: Destination, switchPath: boolean, canonical: string, ids: string[]) {
-    if (!ids.length) return replaceBoardFile(destination, Buffer.from(canonical, 'utf8'));
-    const accepted = this.accepted;
-    if (!switchPath && accepted?.section && destination.path === this.path &&
-        destination.expected.digest === accepted.digest && await stampMatches(destination.path, accepted.stamp) &&
-        !needsImageRewrite(accepted, ids)) {
-      try {
-        return await replaceBoardFile(destination, tailWrite(destination.path, accepted.section, canonical));
-      } catch (error) {
-        if (error instanceof TargetChanged) throw error;
-      }
-    }
-    if (this.path && ids.some(id => !lookup(id))) {
-      try { await decodeImages(parseBoardFile(await readFile(this.path, 'utf8')).images); } catch {}
-    }
-    const available = ids.filter(id => lookup(id));
-    if (embeddedSize(available) > MAX_EMBEDDED_BASE64) {
-      throw new Error('This board’s images are over 256 MB, so it can’t be saved. Remove an image, then save again.');
-    }
-    return replaceBoardFile(destination, fullWrite(available, canonical));
-  }
-
   private async write(destination: Destination, switchPath: boolean): Promise<WriteResult> {
     const generation = this.generation;
     const board = this.board;
@@ -767,7 +766,7 @@ export class BoardFile {
     this.failedDestination = null;
     this.changed();
     try {
-      const { digest, stamp, section } = await this.writeBoard(destination, switchPath, canonical, ids);
+      const { digest, stamp, section } = await writeBoardFile(destination, canonical, ids, switchPath ? undefined : this.accepted ?? undefined, this.path);
       if (this.closed) return 'blocked';
       this.accepted = { digest, canonical, board, stamp, section };
       wroteDestination = true;
