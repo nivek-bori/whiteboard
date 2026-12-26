@@ -88,8 +88,8 @@ function cacheFolders() {
   return readdirSync(os.tmpdir()).filter(name => name.startsWith('whiteboard-png-')).map(name => path.join(os.tmpdir(), name));
 }
 
-function cachedPng(id: string) {
-  for (const folder of cacheFolders()) {
+function cachedPng(id: string, ignored: ReadonlySet<string>) {
+  for (const folder of cacheFolders().filter(folder => !ignored.has(folder))) {
     try { return { folder, mtime: statSync(path.join(folder, id)).mtimeMs }; } catch { continue; }
   }
   return undefined;
@@ -132,6 +132,7 @@ async function drop(page: Page, x: number, y: number, files: { name: string; typ
 
 test('pasted pictures display at once, convert in the background and save as JPEG and WebP with a session PNG cache', async ({ desk }) => {
   test.setTimeout(150_000);
+  const earlier = new Set(cacheFolders());
   const photo = await rotatedJpeg(desk.dir, 'Rotated photo', 5000, 3000);
   const opaque = await pngFile(desk.dir, 'opaque', 1600, 1200);
   const clear = await pngFile(desk.dir, 'clear', 800, 600, 128);
@@ -185,7 +186,7 @@ test('pasted pictures display at once, convert in the background and save as JPE
   await photoBox.click();
   await menu(desk, center!.x + center!.width / 2, center!.y + center!.height / 2, 'Copy');
   await expect.poll(() => clipboardWrites(desk.app)).toEqual([[expect.stringContaining('local.whiteboard.fragment'), 'image/png']]);
-  const cached = cachedPng(imageId)!;
+  const cached = cachedPng(imageId, earlier)!;
   expect(cached).toBeDefined();
 
   const other = path.join(desk.dir, 'Other.whiteboard');
@@ -200,7 +201,7 @@ test('pasted pictures display at once, convert in the background and save as JPE
   await menu(desk, again!.x + again!.width / 2, again!.y + again!.height / 2, 'Copy');
   await expect.poll(async () => (await clipboardWrites(desk.app)).length).toBe(2);
   expect((await clipboardWrites(desk.app))[1]).toContain('image/png');
-  expect(cachedPng(imageId)).toEqual(cached);
+  expect(cachedPng(imageId, earlier)).toEqual(cached);
 
   const closed = desk.app.waitForEvent('close');
   await desk.app.evaluate(({ app }) => app.quit());
@@ -217,7 +218,8 @@ test('pasted pictures display at once, convert in the background and save as JPE
     await relaunched.page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, { button: 'right' });
     await relaunched.page.getByRole('menuitem', { name: 'Copy', exact: true }).click();
     await expect.poll(async () => (await clipboardWrites(relaunched.app)).at(-1)).toContain('image/png');
-    const remade = cachedPng(imageId);
+    const remade = cachedPng(imageId, earlier);
+    expect(remade).toBeDefined();
     expect(remade?.folder).not.toBe(cached.folder);
   } finally {
     await relaunched.app.evaluate(({ app }) => app.exit(0)).catch(() => {});
