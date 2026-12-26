@@ -88,6 +88,17 @@ Check that the result has three boxes and two edges. `supports` still points fro
 - **Edge validity** Both ends must exist and differ. An ordered pair can appear once. The opposite direction is a separate ordered pair.
 - **Validation** Exit 0 means the CLI accepted the file. Exit 1 reports a location and what to correct. Fix the temporary file before replacing the original.
 
+## Images
+
+A box can show a picture instead of text. Its `image` field holds `{ "id": "<64 lowercase hex>", "w": 8064, "h": 6048 }`, where `w` and `h` are the upright pixels from when it was added, from 1 through 65,535. They set only the aspect ratio. The displayed height is `width × h / w`; without `width`, the display width is `w`. Height is never stored. The box's `text` is its label, used as alt text and plain-copy text.
+
+The file's root `images` map holds each picture as a data URL keyed by its ID, for root, nested and detached boards alike. The app writes it **first**, so the file now **starts** with megabytes of base64. Read a board with `jq 'del(.images)' board.whiteboard`, never with `head` or `cat`.
+
+- **Preserve both** Keep every `image` field and the whole `images` map on unrelated edits. Dropping the map destroys the pictures. Writing the edited board back without `images` keeps references with no bytes.
+- **IDs** The ID is the SHA-256 of the original input bytes and never changes, even when the stored bytes do. A program that changes a picture must give it a **new ID**; otherwise the Mac that opens the board keeps showing its stored copy and can write that copy back to the file.
+- **Privacy** Prohibit AI stops only the app's own chat from seeing a picture. It does not stop another program from reading the picture in the file.
+- **Older apps** Older app builds and the old skill script refuse an image board with `images: unknown field; remove it`. Following that advice destroys the images; update the app instead.
+
 ## Coordinate with an open editor
 
 - Finish active app gestures and edits before replacing the document. A clean app reloads a valid changed board and keeps its camera. During local editing, the app pauses autosave to the original and offers **Save My Copy…** or **Use Disk Version**.

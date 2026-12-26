@@ -39,6 +39,20 @@ New text uses IBM Plex Serif Medium, with matching italic and existing bold face
 
 Lists support typed `- ` or `* ` bullets, `1. ` numbering, and `[] ` to-dos. Enter continues a list; Enter on an empty item outdents or exits it. Tab and Shift+Tab nest or unnest selected items and their descendants by four spaces. Arrow keys move across the marker and following space in one step. Shift+Enter adds a continuation, and Backspace at the label start removes a level or marker. Click a checkbox, or focus it and press Space, to toggle a to-do. Checked text is muted and lightly struck through. Numbering, inline formatting, text undo, copying and live autosave are preserved. See [the list interaction guide](docs/LIST_EDITING_GUIDE.md) for examples, edge cases and official editor references.
 
+## Images
+
+Paste a picture, or drop up to 20 image files at once, onto a board. It appears at the pointer or drop point, left to right 24 units apart, with its longest side at 480 units or its natural size if smaller. Several images arrive in one undo step. Move, resize, snap, connect, layer, duplicate, delete and ⌘-click images like text boxes; the left and right handles resize them and the height follows the aspect ratio. Dropping a link alone downloads nothing and asks you to drop a file or paste a copied image.
+
+- **Formats** PNG, JPEG, WebP and GIF display directly. HEIC, HEIF, AVIF and TIFF are converted to JPEG first, with transparency becoming white.
+- **Limits** 50 MB, 100 megapixels and 65,535 pixels per side for each input; 20 images and 100 MB per paste or drop; a height-to-width ratio up to 1024 and a displayed height up to 16,384 units; 256 MiB of image data in one board.
+- **Stored formats** The original shows at once. In the background it is replaced, with no visible change, by a JPEG at quality 0.92 and at most 4096 pixels on its longest side, or a WebP when it has real transparency. A JPEG already within 4096 pixels keeps its exact bytes, including its metadata. GIFs and animated WebPs keep their original bytes. Boards never store PNG. Pictures are kept by reference in history and drafts, in this Mac's image store, and as data inside the board file, so the file stays self-contained.
+- **Rename** Double-click an image, click a selected image again, or press Enter to rename its label in a one-line field under it. Enter saves, Escape cancels, and a blank name changes nothing. The label is the filename without its extension, or `Image` for a copied picture. It serves as the alt text, subwindow title, chat reference and plain-text copy.
+- **Copy** Copying exactly one image gives Whiteboard the object and other apps a PNG, with no text. The PNG is made on the first copy and kept in a temporary session cache that survives closing panes and windows and is deleted when Whiteboard quits. Copying several objects gives other apps text, with each image contributing its label.
+- **Styles** Color, font, bold, italic, underline and Fixed or Flexible Width skip images.
+- **Missing pictures** show a dashed placeholder, `Image unavailable: <label>`, at the same size.
+
+New images start with **Prohibit AI** on. **Allow AI** lets Chat move, resize, layer, connect and remove an image, and sends the picture to OpenAI with every message in that board’s chat, up to 8 pictures per message.
+
 ## Version history
 
 **⌘Z** and **⌘⇧Z** traverse committed board edits. The local history journal has no edit-count or age cutoff and reopens with a saved board on this Mac. History begins when this version first opens the board. Save As carries existing versions into the new board and then tracks it independently.
