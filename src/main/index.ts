@@ -559,6 +559,10 @@ function installMenu() {
       label: 'View',
       submenu: workspaceShell.viewItems(),
     },
+    {
+      label: 'Window',
+      submenu: [{ role: 'minimize', accelerator: 'CommandOrControl+M' }],
+    },
   ];
   if (process.platform === 'darwin') template.unshift({
     role: 'appMenu',
