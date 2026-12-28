@@ -1,4 +1,4 @@
-import { listMarkerSelection, type ListEdit } from '../../shared/list-editing';
+import { listMarkerSelection, normalizeListPrefixRange, type ListEdit } from '../../shared/list-editing';
 import { readRichText, selectRichRange, writeRichText } from './rich-text';
 
 /** One native replacement keeps a multi-line list operation on the editor's undo stack. */
@@ -37,4 +37,14 @@ export function moveListMarkerCaret(root: HTMLElement, direction: 'left' | 'righ
   const { anchor, focus } = move;
   selectRichRange(root, { start: Math.min(anchor, focus), end: Math.max(anchor, focus) }, undefined, anchor > focus);
   return true;
+}
+
+export function snapListPrefixSelection(root: HTMLElement, selection: Selection) {
+  const { text, range } = readRichText(root);
+  if (!range) return;
+  const snapped = normalizeListPrefixRange(text, range);
+  if (!snapped) return;
+  const nativeRange = selection.getRangeAt(0);
+  const backward = !selection.isCollapsed && selection.anchorNode === nativeRange.endContainer && selection.anchorOffset === nativeRange.endOffset;
+  selectRichRange(root, snapped, undefined, backward);
 }
