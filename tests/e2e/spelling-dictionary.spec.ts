@@ -11,6 +11,11 @@ test('native spelling contexts learn the clicked or selected word without changi
   await desk.app.evaluate(({ BrowserWindow }) => {
     const web = BrowserWindow.getAllWindows()[0].webContents;
     const session = web.session;
+    const copied: string[] = [];
+    Reflect.set(web, 'testCopiedText', copied);
+    web.copy = () => {
+      void web.executeJavaScript('document.getSelection()?.toString() ?? ""').then(text => copied.push(text));
+    };
     web.on('context-menu', (_event, params) => {
       Reflect.set(web, 'testSpellingContext', { word: params.misspelledWord, editable: params.isEditable,
         mainFrame: params.frame === web.mainFrame, x: params.x, y: params.y });
@@ -44,6 +49,16 @@ test('native spelling contexts learn the clicked or selected word without changi
     Reflect.get(BrowserWindow.getAllWindows()[0].webContents, 'testSpellingContext'))).toMatchObject({
     word: 'mispeling', editable: true, mainFrame: true,
   });
+  await expect(action).toBeVisible();
+  expect(await page.evaluate(() => document.getSelection()?.toString())).toBe('mispeling');
+  await menu.getByRole('menuitem', { name: 'Copy', exact: true }).click();
+  await expect.poll(() => desk.app.evaluate(({ BrowserWindow }) =>
+    Reflect.get(BrowserWindow.getAllWindows()[0].webContents, 'testCopiedText'))).toEqual(['mispeling']);
+  await expect(desk.draft).toBeFocused();
+  expect(await readEditorSelection(desk.draft)).toMatchObject({ start: 0, end: 9 });
+
+  await setEditorRange(desk.draft, 10, 15);
+  await page.mouse.click(at.x, at.y, { button: 'right' });
   await expect(action).toBeVisible();
   await action.click();
   await expect(desk.draft).toBeFocused();

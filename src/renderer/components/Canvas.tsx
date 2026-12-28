@@ -1167,7 +1167,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
         composingRef.current || richEditor.current !== document.activeElement ||
         !pending.menu.editor || draftRef.current?.id !== pending.menu.editor.id || draftRef.current?.session !== pending.session ||
         menuRef.current) return;
-    showMenu({ ...pending.menu, editor: { ...pending.menu.editor,
+    const nativeMenu = captureMenu(pending.menu.screen, pending.menu.ids, draftRef.current ?? undefined);
+    showMenu({ ...pending.menu, editor: { ...pending.menu.editor, range: nativeMenu.editor?.range,
       spellingId: context.id, misspelledWord: context.word } });
   };
 
