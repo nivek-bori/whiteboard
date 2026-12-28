@@ -9,7 +9,12 @@ test('native spelling contexts learn the clicked or selected word without changi
   await writeFile(file, JSON.stringify({ schemaVersion: 1, boxes: { label: { text: 'seed', x: 320, y: 280 } }, arrows: {} }));
   await desk.open(file);
   await desk.app.evaluate(({ BrowserWindow }) => {
-    const session = BrowserWindow.getAllWindows()[0].webContents.session;
+    const web = BrowserWindow.getAllWindows()[0].webContents;
+    const session = web.session;
+    web.on('context-menu', (_event, params) => {
+      Reflect.set(web, 'testSpellingContext', { word: params.misspelledWord, editable: params.isEditable,
+        mainFrame: params.frame === web.mainFrame, x: params.x, y: params.y });
+    });
     const state = { words: [] as string[], succeed: true };
     Reflect.set(session, 'testSpelling', state);
     session.addWordToSpellCheckerDictionary = (word: string) => {
@@ -21,6 +26,7 @@ test('native spelling contexts learn the clicked or selected word without changi
   await desk.draft.fill('');
   await desk.draft.pressSequentially('mispeling alpha ');
   await expect(desk.draft).toContainText('mispeling alpha');
+  await expect.poll(async () => (await disk(file)).boxes.label.text).toBe('mispeling alpha ');
   const before = await disk(file);
   const menu = page.getByRole('menu', { name: 'Canvas actions' });
   const action = menu.getByRole('menuitem', { name: 'Add to Dictionary' });
@@ -32,8 +38,12 @@ test('native spelling contexts learn the clicked or selected word without changi
     return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
   });
 
-  await setEditorRange(desk.draft, 11, 16);
+  await setEditorRange(desk.draft, 10, 15);
   await page.mouse.click(at.x, at.y, { button: 'right' });
+  expect(await desk.app.evaluate(({ BrowserWindow }) =>
+    Reflect.get(BrowserWindow.getAllWindows()[0].webContents, 'testSpellingContext'))).toMatchObject({
+    word: 'mispeling', editable: true, mainFrame: true,
+  });
   await expect(action).toBeVisible();
   await action.click();
   await expect(desk.draft).toBeFocused();
@@ -43,19 +53,16 @@ test('native spelling contexts learn the clicked or selected word without changi
 
   await setEditorRange(desk.draft, 0, 9);
   await desk.draft.press('Shift+F10');
-  await expect(action).toBeVisible();
-  await action.click();
+  await expect(action).toHaveCount(0);
+  await menu.getByRole('menuitem', { name: 'Copy' }).click();
   await expect(desk.draft).toBeFocused();
   expect(await readEditorSelection(desk.draft)).toMatchObject({ start: 0, end: 9 });
-  expect(await desk.app.evaluate(({ BrowserWindow }) =>
-    Reflect.get(BrowserWindow.getAllWindows()[0].webContents.session, 'testSpelling').words)).toEqual(['mispeling', 'mispeling']);
-  await expect.poll(() => disk(file)).toEqual(before);
 
   await desk.app.evaluate(({ BrowserWindow }) => {
     Reflect.get(BrowserWindow.getAllWindows()[0].webContents.session, 'testSpelling').succeed = false;
   });
   await setEditorRange(desk.draft, 0, 9);
-  await desk.draft.press('Shift+F10');
+  await page.mouse.click(at.x, at.y, { button: 'right' });
   await expect(action).toBeVisible();
   await action.click();
   await expect(page.getByRole('alert')).toContainText('Could not add the word');

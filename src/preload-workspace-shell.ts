@@ -19,7 +19,6 @@ const bridge: WorkspaceShellBridge = {
   nativeEdit: (action) => ipcRenderer.invoke(workspaceShellChannels.nativeEdit, action),
   onSpellingContext: (callback) => subscribe(workspaceShellChannels.spellingContext, callback),
   learnSpelling: (contextId) => ipcRenderer.invoke(workspaceShellChannels.learnSpelling, contextId),
-  requestSpellingContext: (x, y) => ipcRenderer.invoke(workspaceShellChannels.requestSpellingContext, x, y),
   setZen: (zen) => ipcRenderer.invoke(workspaceShellChannels.setZen, zen),
   setTypewriter: (enabled) => ipcRenderer.invoke(workspaceShellChannels.setTypewriter, enabled),
   setTextWidthState: (state) => ipcRenderer.invoke(workspaceShellChannels.setTextWidthState, state),

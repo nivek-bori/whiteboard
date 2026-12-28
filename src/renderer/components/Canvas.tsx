@@ -187,7 +187,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   const routeMemory = useRef<ArrowRouteMemory>(new Map());
   const zoomOpenRef = useRef(false);
   const menuRef = useRef<OpenMenu | null>(null);
-  const pendingEditorMenu = useRef<{ menu: OpenMenu; session?: string; time: number; x: number; y: number; keyboard: boolean } | null>(null);
+  const pendingEditorMenu = useRef<{ menu: OpenMenu; session?: string; time: number; x: number; y: number } | null>(null);
   const spellingHandler = useRef<(context: SpellingContext) => void>(() => {});
   const pointerRef = useRef<Point | null>(null);
   const inspectorTimer = useRef<number | undefined>(undefined);
@@ -1163,7 +1163,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     const pending = pendingEditorMenu.current;
     pendingEditorMenu.current = null;
     if (!pending || performance.now() - pending.time > 2000 || !isActive() || interactionBlocked ||
-        (!pending.keyboard && (Math.abs(pending.x - context.x) > 4 || Math.abs(pending.y - context.y) > 4)) ||
+        Math.abs(pending.x - context.x) > 4 || Math.abs(pending.y - context.y) > 4 ||
         composingRef.current || richEditor.current !== document.activeElement ||
         !pending.menu.editor || draftRef.current?.id !== pending.menu.editor.id || draftRef.current?.session !== pending.session ||
         menuRef.current) return;
@@ -1176,14 +1176,12 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   function contextMenu(event: ReactMouseEvent<HTMLDivElement>) {
     const editing = draftRef.current;
     const editorTarget = event.target instanceof Node && richEditor.current?.contains(event.target);
-    const keyboard = pendingEditorMenu.current;
-    if (keyboard?.keyboard && Math.abs(keyboard.x - event.clientX) <= 4 && Math.abs(keyboard.y - event.clientY) <= 4) return;
     pendingEditorMenu.current = null;
     const screen = clientToLocal(event.clientX, event.clientY);
     if (editing && editorTarget) {
       if (!composingRef.current && isActive() && !interactionBlocked) {
         pendingEditorMenu.current = { menu: captureMenu(screen, [editing.id], editing), session: editing.session,
-          time: performance.now(), x: event.clientX, y: event.clientY, keyboard: false };
+          time: performance.now(), x: event.clientX, y: event.clientY };
       } else event.preventDefault();
       return;
     }
@@ -1693,26 +1691,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
       if (opensMenu) {
         event.preventDefault();
         const editing = draftRef.current;
-        const selection = document.getSelection();
-        const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
-        const rect = range && richEditor.current?.contains(range.commonAncestorContainer)
-          ? range.getClientRects()[0] ?? range.getBoundingClientRect() : null;
-        const fallbackRect = layoutRef.current.find(({ id }) => id === editing.id)?.rect;
-        const screen = rect ? clientToLocal(rect.x + rect.width / 2, rect.y + rect.height / 2)
-          : fallbackRect ? toScreen({ x: fallbackRect.x + fallbackRect.w / 2, y: fallbackRect.y + fallbackRect.h }, cameraRef.current)
-            : viewportCenter();
-        const next = captureMenu(screen, [editing.id], editing);
-        if (!rect) { showMenu(next); return; }
-        const pending = { menu: next, session: editing.session, time: performance.now(),
-          x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2), keyboard: true };
-        pendingEditorMenu.current = pending;
-        const fallback = () => {
-          if (pendingEditorMenu.current !== pending) return;
-          pendingEditorMenu.current = null;
-          if (isActive() && !interactionBlocked && !composingRef.current && draftRef.current?.session === pending.session) showMenu(next);
-        };
-        window.setTimeout(fallback, 350);
-        void window.workspaceShell.requestSpellingContext(pending.x, pending.y).catch(fallback);
+        const rect = layoutRef.current.find(({ id }) => id === editing.id)?.rect;
+        const point = rect && { x: rect.x + rect.w / 2, y: rect.y + rect.h };
+        openMenu(point ? toScreen(point, cameraRef.current) : viewportCenter(), [editing.id], editing);
         return;
       }
       if (command && !event.altKey && !event.shiftKey && (key === 'b' || key === 'i' || key === 'u')) {
@@ -1853,9 +1834,6 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   function outsidePointerDown(event: PointerEvent) {
     if (!event.isPrimary || !(event.target instanceof Element)) return;
     const target = event.target;
-    const pending = pendingEditorMenu.current;
-    if (pending?.keyboard && event.button === 2 && richEditor.current?.contains(target) &&
-        Math.abs(pending.x - event.clientX) <= 4 && Math.abs(pending.y - event.clientY) <= 4) return;
     if (!viewportRef.current?.contains(target) || event.button !== 0 || event.shiftKey) lastBoxClick.current = null;
     const samePane = target.closest('[data-pane-id]')?.getAttribute('data-pane-id') === paneId;
     if (samePane && target.closest('[data-canvas-context-menu]')) return;

@@ -162,7 +162,6 @@ describe('workspace shell IPC and menu', () => {
     isDestroyed: vi.fn(() => false),
     mainFrame: {},
     session: { addWordToSpellCheckerDictionary: vi.fn(() => true) },
-    sendInputEvent: vi.fn(),
     send: vi.fn(),
     setIgnoreMenuShortcuts: vi.fn(),
     copy: vi.fn(),
@@ -172,7 +171,7 @@ describe('workspace shell IPC and menu', () => {
   const refreshMenu = vi.fn();
   const newBoard = vi.fn();
   const sendEdit = vi.fn();
-  const target = { isDestroyed: () => false, getContentBounds: () => ({ width: 500, height: 400 }), webContents } as unknown as BrowserWindow;
+  const target = { isDestroyed: () => false, webContents } as unknown as BrowserWindow;
   const trustedEvent = { sender: webContents } as unknown as IpcMainInvokeEvent;
   const setup = () => initWorkspaceShell({
     userData: profile,
@@ -249,19 +248,6 @@ describe('workspace shell IPC and menu', () => {
     expect(() => invoke(channels.learnSpelling, nextId)).toThrow('expired');
   });
 
-  it('requests a native keyboard context only inside the trusted window', () => {
-    setup();
-    expect(invoke(channels.requestSpellingContext, 42, 21)).toBeUndefined();
-    expect(webContents.sendInputEvent.mock.calls).toEqual([
-      [{ type: 'mouseDown', button: 'right', x: 42, y: 21, clickCount: 1 }],
-      [{ type: 'mouseUp', button: 'right', x: 42, y: 21, clickCount: 1 }],
-    ]);
-    expect(() => invoke(channels.requestSpellingContext, 600, 21)).toThrow('unavailable');
-    expect(() => invoke(channels.requestSpellingContext, NaN, 21)).toThrow('unavailable');
-    expect(() => invokeFrom({ sender: webContents } as unknown as IpcMainInvokeEvent,
-      channels.requestSpellingContext, 42, 21)).toThrow('unavailable');
-    expect(webContents.sendInputEvent).toHaveBeenCalledTimes(2);
-  });
 
   it('keeps native macOS chrome and routes workspace menu items', () => {
     if (isMac) {

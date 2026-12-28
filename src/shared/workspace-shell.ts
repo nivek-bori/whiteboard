@@ -8,7 +8,6 @@ export const workspaceShellChannels = {
   nativeEdit: 'workspace-shell:native-edit',
   spellingContext: 'workspace-shell:spelling-context',
   learnSpelling: 'workspace-shell:learn-spelling',
-  requestSpellingContext: 'workspace-shell:request-spelling-context',
   setZen: 'workspace-shell:set-zen',
   setTypewriter: 'workspace-shell:set-typewriter',
   setTextWidthState: 'workspace-shell:set-text-width-state',
@@ -100,7 +99,6 @@ export interface WorkspaceShellBridge {
   nativeEdit(action: NativeEditAction): Promise<void>;
   onSpellingContext(callback: (context: SpellingContext) => void): () => void;
   learnSpelling(contextId: string): Promise<void>;
-  requestSpellingContext(x: number, y: number): Promise<void>;
   setZen(zen: boolean): Promise<void>;
   setTypewriter(enabled: boolean): Promise<void>;
   setTextWidthState(state: TextWidthState): Promise<void>;

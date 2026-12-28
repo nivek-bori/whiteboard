@@ -200,18 +200,6 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
     }
   });
 
-  ipcMain.handle(workspaceShellChannels.requestSpellingContext, (event, x: unknown, y: unknown) => {
-    if (!trusted(event) || typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) {
-      throw new Error('Whiteboard renderer unavailable.');
-    }
-    const target = window();
-    if (!target || target.isDestroyed()) throw new Error('Spelling context unavailable.');
-    const { width, height } = target.getContentBounds();
-    if (x < 0 || y < 0 || x >= width || y >= height) throw new Error('Spelling context unavailable.');
-    event.sender.sendInputEvent({ type: 'mouseDown', button: 'right', x, y, clickCount: 1 });
-    event.sender.sendInputEvent({ type: 'mouseUp', button: 'right', x, y, clickCount: 1 });
-  });
-
   return {
     attachSpellingContext(target: BrowserWindow) {
       const contents = target.webContents;
