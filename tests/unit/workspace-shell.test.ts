@@ -300,17 +300,20 @@ describe('workspace shell IPC and menu', () => {
     );
   });
 
-  it('dispatches each initial and repeated exact Undo and Redo chord once', () => {
+  it('dispatches tagged Undo and Redo repeats while forwarding native key events', () => {
     setup().attachShortcuts(target, newBoard, sendEdit);
     for (const shift of [false, true]) {
       for (const isAutoRepeat of [false, true, true]) {
-        expect(keyDown('z', 'KeyZ', { shift, isAutoRepeat })).toHaveBeenCalledOnce();
+        expect(keyDown('z', 'KeyZ', { shift, isAutoRepeat })).not.toHaveBeenCalled();
+        expect(webContents.setIgnoreMenuShortcuts).toHaveBeenLastCalledWith(true);
       }
     }
     expect(sendEdit.mock.calls).toEqual([
-      ['undo'], ['undo', expect.any(String)], ['undo', expect.any(String)],
-      ['redo'], ['redo', expect.any(String)], ['redo', expect.any(String)],
+      ['undo', expect.any(String)], ['undo', expect.any(String)],
+      ['redo', expect.any(String)], ['redo', expect.any(String)],
     ]);
+    expect(keyDown('s', 'KeyS')).not.toHaveBeenCalled();
+    expect(webContents.setIgnoreMenuShortcuts).toHaveBeenLastCalledWith(false);
     expect(webContents.send.mock.calls.filter(([channel]) => channel !== channels.shortcutConsumed)).toEqual([]);
   });
 
@@ -346,7 +349,7 @@ describe('workspace shell IPC and menu', () => {
       if (reason === 'recording') invoke(channels.setShortcutRecording, false);
       if (reason === 'destruction' || reason === 'renderer loss' || reason === 'navigation') return;
       keyDown('z', 'KeyZ');
-      expect(sendEdit).toHaveBeenLastCalledWith('undo');
+      expect(sendEdit).toHaveBeenCalledTimes(count);
       keyDown('z', 'KeyZ', { isAutoRepeat: true });
       const nextId = sendEdit.mock.calls.at(-1)![1] as string;
       expect(nextId).not.toBe(holdId);
@@ -491,9 +494,11 @@ describe('workspace shell IPC and menu', () => {
     invoke(channels.setTypewriter, true);
     expect(item().checked).toBe(true);
     expect(refreshMenu).toHaveBeenCalledTimes(1);
-    expect(keyDown('z', 'KeyZ')).toHaveBeenCalledOnce();
-    expect(keyDown('Z', 'KeyZ', { shift: true })).toHaveBeenCalledOnce();
-    expect(sendEdit.mock.calls).toEqual([['undo'], ['redo']]);
+    for (const shift of [false, true]) {
+      expect(keyDown('z', 'KeyZ', { shift })).not.toHaveBeenCalled();
+      expect(keyDown('z', 'KeyZ', { shift, isAutoRepeat: true })).not.toHaveBeenCalled();
+    }
+    expect(sendEdit.mock.calls).toEqual([['undo', expect.any(String)], ['redo', expect.any(String)]]);
     expect(keyDown('Backspace', 'Backspace', { meta: false, control: false })).not.toHaveBeenCalled();
     expect(keyDown('Delete', 'Delete', { meta: false, control: false })).not.toHaveBeenCalled();
     expect(() => invoke(channels.setTypewriter, 'false')).toThrow();
