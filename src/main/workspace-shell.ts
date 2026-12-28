@@ -191,7 +191,14 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
 
   return {
     attachShortcuts(target: BrowserWindow, newBoard: () => void, sendEdit: (action: 'undo' | 'redo') => void) {
+      const repeats = new Map<string, { previous: number; timer?: ReturnType<typeof setTimeout> }>();
       target.webContents.on('before-input-event', (event, key) => {
+        if (key.type === 'keyUp') {
+          const repeat = repeats.get(key.code);
+          if (repeat?.timer) clearTimeout(repeat.timer);
+          repeats.delete(key.code);
+          return;
+        }
         if (recording === target.webContents || key.type !== 'keyDown' || key.isComposing) return;
         const chord = shortcutFromKey({
           key: key.key, code: key.code, metaKey: key.meta, ctrlKey: key.control,
@@ -202,7 +209,8 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
         }
         if (chord === 'CommandOrControl+Z' || chord === 'CommandOrControl+Shift+Z') {
           event.preventDefault();
-          sendEdit(chord === 'CommandOrControl+Z' ? 'undo' : 'redo');
+          const action = () => sendEdit(chord === 'CommandOrControl+Z' ? 'undo' : 'redo');
+          repeatAction(key.code, key.isAutoRepeat, action);
           return;
         }
         // These are handled against the live pane geometry in the renderer.
@@ -215,11 +223,46 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
         // Consume workspace accelerators and keep Chromium's page zoom inactive.
         // Electron also suppresses the corresponding menu accelerator.
         event.preventDefault();
-        if (key.isAutoRepeat && command !== 'zoom-in' && command !== 'zoom-out' && command !== 'duplicate') return;
+        if (command === 'zoom-in' || command === 'zoom-out' || command === 'duplicate') {
+          repeatAction(key.code, key.isAutoRepeat, () => toggle(command));
+          return;
+        }
+        if (key.isAutoRepeat) return;
         if (command === 'new') newBoard();
         else if (command) toggle(command, isClipboardAction(command) ? nativeEdit : undefined);
         else if (nativeEdit) toggle('native-edit', nativeEdit);
       });
+
+      function repeatAction(code: string, isAutoRepeat: boolean, action: () => void) {
+        if (!isAutoRepeat) {
+          repeats.set(code, { previous: 0 });
+          action();
+          return;
+        }
+        const now = performance.now();
+        const repeat = repeats.get(code);
+        if (!repeat) {
+          repeats.set(code, { previous: now });
+          action();
+          return;
+        }
+        if (repeat.timer) return;
+        action();
+        if (!repeat.previous) {
+          repeat.previous = now;
+          return;
+        }
+        const interval = now - repeat.previous;
+        repeat.previous = now;
+        if (interval < 8 || interval > 500) return;
+        const fasterInterval = Math.max(1, Math.round(interval * 0.9));
+        const tick = () => {
+          if (repeats.get(code) !== repeat) return;
+          action();
+          repeat.timer = setTimeout(tick, fasterInterval);
+        };
+        repeat.timer = setTimeout(tick, fasterInterval);
+      }
     },
     closePaneItem: (): MenuItemConstructorOptions => ({
       label: 'Close Pane', accelerator: 'CommandOrControl+W', click: () => toggle('close-pane'),
