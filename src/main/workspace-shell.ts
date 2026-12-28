@@ -1,7 +1,6 @@
-import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ipcMain } from 'electron';
+import { ipcMain, webContents } from 'electron';
 import type { BrowserWindow, BrowserWindowConstructorOptions, IpcMainInvokeEvent, MenuItemConstructorOptions, WebContents } from 'electron';
 import {
   clipboardActions, defaultWorkspaceShortcuts, isClipboardAction, isNativeEditAction, isPaneShortcut, matchesShortcut, nativeEditForChord,
@@ -100,7 +99,6 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
   let typewriter = false;
   let textWidthState: TextWidthState = null;
   const watched = new WeakSet<WebContents>();
-  let spelling: { id: string; word: string; contents: WebContents } | null = null;
 
   function stopRecording(contents: WebContents) {
     if (recording !== contents) return;
@@ -190,13 +188,15 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
     if (event.sender !== recording) event.sender[action]();
   });
 
-  ipcMain.handle(workspaceShellChannels.learnSpelling, (event, id: unknown) => {
-    if (!trusted(event) || typeof id !== 'string' || !spelling || spelling.id !== id ||
-        spelling.contents !== event.sender || !spelling.word) throw new Error('Spelling context expired. Open the menu again.');
-    const { word } = spelling;
-    spelling = null;
+  ipcMain.handle(workspaceShellChannels.learnSpelling, (event, word: unknown) => {
+    if (!trusted(event) || typeof word !== 'string' || !word || word.length > 128 || /[\s\p{Cc}\p{Cf}]/u.test(word)) {
+      throw new Error('Invalid spelling word.');
+    }
     if (!event.sender.session.addWordToSpellCheckerDictionary(word)) {
       throw new Error('Could not add the word to the macOS dictionary.');
+    }
+    for (const contents of webContents.getAllWebContents()) {
+      if (!contents.isDestroyed() && contents.session === event.sender.session) contents.send(workspaceShellChannels.spellingChanged, word);
     }
   });
 
@@ -204,20 +204,9 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
     attachSpellingContext(target: BrowserWindow) {
       const contents = target.webContents;
       contents.on('context-menu', (_event, params) => {
-        spelling = null;
         if (target.isDestroyed() || window() !== target || !params.isEditable || params.frame !== contents.mainFrame) return;
-        const context = { id: randomUUID(), word: params.misspelledWord, x: params.x, y: params.y };
-        spelling = { id: context.id, word: context.word, contents };
+        const context = { word: params.misspelledWord, x: params.x, y: params.y };
         contents.send(workspaceShellChannels.spellingContext, context);
-      });
-      contents.on('did-start-navigation', (details) => {
-        if (details.isMainFrame && !details.isSameDocument && spelling?.contents === contents) spelling = null;
-      });
-      contents.on('render-process-gone', () => {
-        if (spelling?.contents === contents) spelling = null;
-      });
-      contents.once('destroyed', () => {
-        if (spelling?.contents === contents) spelling = null;
       });
     },
     attachShortcuts(target: BrowserWindow, newBoard: () => void) {
@@ -319,3 +308,4 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
     }),
   };
 }
+import { randomUUID } from 'node:crypto';
