@@ -160,6 +160,9 @@ describe('workspace shell IPC and menu', () => {
   let profile: string;
   const webContents = Object.assign(new EventEmitter(), {
     isDestroyed: vi.fn(() => false),
+    mainFrame: {},
+    session: { addWordToSpellCheckerDictionary: vi.fn(() => true) },
+    sendInputEvent: vi.fn(),
     send: vi.fn(),
     setIgnoreMenuShortcuts: vi.fn(),
     copy: vi.fn(),
@@ -168,7 +171,8 @@ describe('workspace shell IPC and menu', () => {
   });
   const refreshMenu = vi.fn();
   const newBoard = vi.fn();
-  const target = { isDestroyed: () => false, webContents } as unknown as BrowserWindow;
+  const sendEdit = vi.fn();
+  const target = { isDestroyed: () => false, getContentBounds: () => ({ width: 500, height: 400 }), webContents } as unknown as BrowserWindow;
   const trustedEvent = { sender: webContents } as unknown as IpcMainInvokeEvent;
   const setup = () => initWorkspaceShell({
     userData: profile,
@@ -203,10 +207,61 @@ describe('workspace shell IPC and menu', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    webContents.session.addWordToSpellCheckerDictionary.mockReturnValue(true);
     webContents.removeAllListeners();
     profile = mkdtempSync(join(tmpdir(), 'whiteboard-workspace-shell-'));
   });
   afterEach(() => rmSync(profile, { recursive: true, force: true }));
+
+  it('learns only the latest native word once and rejects untrusted or empty contexts', () => {
+    const shell = setup();
+    shell.attachSpellingContext(target);
+    const context = (word: string, frame: unknown = webContents.mainFrame) => {
+      webContents.emit('context-menu', {}, { isEditable: true, frame, misspelledWord: word, x: 12, y: 24 });
+      return webContents.send.mock.calls.at(-1)?.[1] as { id: string; word: string };
+    };
+    const first = context('firstunknownword');
+    expect(first.word).toBe('firstunknownword');
+    const second = context('secondunknownword');
+    expect(() => invoke(channels.learnSpelling, first.id)).toThrow('expired');
+    expect(() => invokeFrom({ sender: webContents } as unknown as IpcMainInvokeEvent, channels.learnSpelling, second.id)).toThrow('expired');
+    expect(invoke(channels.learnSpelling, second.id)).toBeUndefined();
+    expect(webContents.session.addWordToSpellCheckerDictionary).toHaveBeenCalledExactlyOnceWith('secondunknownword');
+    expect(() => invoke(channels.learnSpelling, second.id)).toThrow('expired');
+    const empty = context('');
+    expect(() => invoke(channels.learnSpelling, empty.id)).toThrow('expired');
+    webContents.emit('context-menu', {}, { isEditable: true, frame: {}, misspelledWord: 'badframe', x: 12, y: 24 });
+    expect(() => invoke(channels.learnSpelling, empty.id)).toThrow('expired');
+    expect(webContents.session.addWordToSpellCheckerDictionary).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports dictionary failure and invalidates contexts on navigation', () => {
+    const shell = setup();
+    shell.attachSpellingContext(target);
+    webContents.emit('context-menu', {}, { isEditable: true, frame: webContents.mainFrame, misspelledWord: 'unknownword', x: 1, y: 2 });
+    const id = (webContents.send.mock.calls.at(-1)?.[1] as { id: string }).id;
+    webContents.session.addWordToSpellCheckerDictionary.mockReturnValue(false);
+    expect(() => invoke(channels.learnSpelling, id)).toThrow('Could not add');
+    expect(() => invoke(channels.learnSpelling, id)).toThrow('expired');
+    webContents.emit('context-menu', {}, { isEditable: true, frame: webContents.mainFrame, misspelledWord: 'nextword', x: 1, y: 2 });
+    const nextId = (webContents.send.mock.calls.at(-1)?.[1] as { id: string }).id;
+    webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+    expect(() => invoke(channels.learnSpelling, nextId)).toThrow('expired');
+  });
+
+  it('requests a native keyboard context only inside the trusted window', () => {
+    setup();
+    expect(invoke(channels.requestSpellingContext, 42, 21)).toBeUndefined();
+    expect(webContents.sendInputEvent.mock.calls).toEqual([
+      [{ type: 'mouseDown', button: 'right', x: 42, y: 21, clickCount: 1 }],
+      [{ type: 'mouseUp', button: 'right', x: 42, y: 21, clickCount: 1 }],
+    ]);
+    expect(() => invoke(channels.requestSpellingContext, 600, 21)).toThrow('unavailable');
+    expect(() => invoke(channels.requestSpellingContext, NaN, 21)).toThrow('unavailable');
+    expect(() => invokeFrom({ sender: webContents } as unknown as IpcMainInvokeEvent,
+      channels.requestSpellingContext, 42, 21)).toThrow('unavailable');
+    expect(webContents.sendInputEvent).toHaveBeenCalledTimes(2);
+  });
 
   it('keeps native macOS chrome and routes workspace menu items', () => {
     if (isMac) {
