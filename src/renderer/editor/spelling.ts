@@ -1,6 +1,6 @@
 import { readRichText, richTextRange } from './rich-text';
 
-export type SpellingHit = { root: HTMLElement; word: string; start: number; end: number; text: string };
+export type SpellingHit = { root: HTMLElement; word: string; start: number; end: number; text: string; version: number };
 type Mark = SpellingHit & { range: Range };
 type RootState = { text: string; version: number; marks: Mark[] };
 
@@ -35,12 +35,13 @@ export function observeSpelling(container: HTMLElement) {
     if (previous?.text === text && previous.marks.every(mark => mark.range.startContainer.isConnected)) return;
     if (previous) remove(previous);
     const state: RootState = { text, version: (previous?.version ?? 0) + 1, marks: [] };
+    const version = state.version;
     states.set(root, state);
     const words = spellingWords(text);
     const unknown = [...new Set(words.map(item => item.word))].filter(word => !cache.has(word));
     let offset = 0;
     function step() {
-      if (disposed || states.get(root) !== state || !root.isConnected || composing === root) return;
+      if (disposed || states.get(root) !== state || state.version !== version || !root.isConnected || composing === root) return;
       try {
         if (offset < unknown.length) {
           const batch = unknown.slice(offset, offset + 64);
@@ -64,7 +65,7 @@ export function observeSpelling(container: HTMLElement) {
         if (cache.get(word) !== true) continue;
         const range = richTextRange(root, { start, end });
         if (!range) continue;
-        const mark = { root, word, start, end, text, range };
+        const mark = { root, word, start, end, text, version, range };
         state.marks.push(mark);
         highlight.add(range);
       }
@@ -99,7 +100,7 @@ export function observeSpelling(container: HTMLElement) {
       if (!root.isConnected || state.text !== readRichText(root).text) continue;
       for (const mark of state.marks) {
         if ([...mark.range.getClientRects()].some(rect => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom)) {
-          return { root, word: mark.word, start: mark.start, end: mark.end, text: state.text };
+          return { root, word: mark.word, start: mark.start, end: mark.end, text: state.text, version: state.version };
         }
       }
     }
@@ -108,6 +109,7 @@ export function observeSpelling(container: HTMLElement) {
 
   function valid(mark: SpellingHit) {
     return mark.root.isConnected && states.get(mark.root)?.text === mark.text &&
+      states.get(mark.root)?.version === mark.version &&
       readRichText(mark.root).text === mark.text &&
       states.get(mark.root)?.marks.some(item => item.start === mark.start && item.end === mark.end && item.word === mark.word);
   }
@@ -117,12 +119,18 @@ export function observeSpelling(container: HTMLElement) {
     compositionStart(root: HTMLElement) {
       composing = root;
       const state = states.get(root);
-      if (state) remove(state);
+      if (state) {
+        remove(state);
+        state.version++;
+      }
     },
     compositionEnd(root: HTMLElement) {
       if (composing === root) composing = null;
       const state = states.get(root);
-      if (state) state.text = '';
+      if (state) {
+        state.text = '';
+        state.version++;
+      }
       schedule();
     },
     refresh(word?: string) {
@@ -132,6 +140,7 @@ export function observeSpelling(container: HTMLElement) {
         if (word && !state.text.includes(word)) continue;
         remove(state);
         state.text = '';
+        state.version++;
       }
       schedule();
     },
