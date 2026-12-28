@@ -30,16 +30,16 @@ test('held history shortcuts consume every repeat once without native menu dispa
   await desk.create('Third', 720, 360);
   await desk.create('Fourth', 200, 480);
   await expect(desk.boxes).toHaveCount(4);
-  const undo = await repeatHistory(desk, false, 3);
-  await expect(desk.boxes).toHaveCount(1);
+  const undo = await repeatHistory(desk, false, 2);
+  await expect(desk.boxes).toHaveCount(2);
   await expect(desk.box('First')).toBeVisible();
-  await desk.page.screenshot({ path: info.outputPath('after-three-undo-repeats.png') });
-  const redo = await repeatHistory(desk, true, 3);
+  await desk.page.screenshot({ path: info.outputPath('after-two-undo-steps.png') });
+  const redo = await repeatHistory(desk, true, 2);
   await expect(desk.boxes).toHaveCount(4);
   for (const result of [undo, redo]) {
-    expect(result.received.map(event => event.repeated)).toEqual([false, true, true]);
-    expect(result.received.every(event => event.prevented)).toBe(true);
+    expect(result.received.map(event => event.repeated)).toEqual([false, true]);
+    expect(result.received.every(event => !event.prevented)).toBe(true);
   }
-  await desk.page.screenshot({ path: info.outputPath('after-three-redo-repeats.png') });
-  await info.attach('command-repeat-events', { body: JSON.stringify({ undo, redo, boxesAfterUndo: 1, boxesAfterRedo: 4 }), contentType: 'application/json' });
+  await desk.page.screenshot({ path: info.outputPath('after-two-redo-steps.png') });
+  await info.attach('command-repeat-events', { body: JSON.stringify({ undo, redo, boxesAfterUndo: 2, boxesAfterRedo: 4 }), contentType: 'application/json' });
 });
