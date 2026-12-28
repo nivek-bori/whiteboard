@@ -693,6 +693,7 @@ function createWindow(coldLaunch = false) {
     },
   });
   window = target;
+  workspaceShell.attachSpellingContext(target);
   workspaceShell.attachShortcuts(target, menuAction('new'));
 
   target.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

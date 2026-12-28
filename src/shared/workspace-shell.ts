@@ -6,6 +6,8 @@ export const workspaceShellChannels = {
   shortcutConsumed: 'workspace-shell:shortcut-consumed',
   setShortcutRecording: 'workspace-shell:set-shortcut-recording',
   nativeEdit: 'workspace-shell:native-edit',
+  spellingContext: 'workspace-shell:spelling-context',
+  learnSpelling: 'workspace-shell:learn-spelling',
   setZen: 'workspace-shell:set-zen',
   setTypewriter: 'workspace-shell:set-typewriter',
   setTextWidthState: 'workspace-shell:set-text-width-state',
@@ -46,6 +48,7 @@ export type ChatShortcutResult = { ok: true } | { ok: false; error: string };
 export const clipboardActions = ['copy', 'cut', 'paste'] as const;
 export type ClipboardAction = (typeof clipboardActions)[number];
 export type NativeEditAction = ClipboardAction;
+export type SpellingContext = { id: string; word: string; x: number; y: number };
 
 export const shortcutActions = Object.keys(shortcutNames) as ShortcutAction[];
 export const defaultShortcuts: Readonly<WorkspaceShortcuts> = {
@@ -94,6 +97,8 @@ export interface WorkspaceShellBridge {
   onShortcuts(callback: (shortcuts: WorkspaceShortcuts) => void): () => void;
   setShortcutRecording(recording: boolean): Promise<void>;
   nativeEdit(action: NativeEditAction): Promise<void>;
+  onSpellingContext(callback: (context: SpellingContext) => void): () => void;
+  learnSpelling(contextId: string): Promise<void>;
   setZen(zen: boolean): Promise<void>;
   setTypewriter(enabled: boolean): Promise<void>;
   setTextWidthState(state: TextWidthState): Promise<void>;

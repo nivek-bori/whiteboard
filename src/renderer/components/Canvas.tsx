@@ -1,5 +1,5 @@
 import {
-  forwardRef, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
+  forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
   type ClipboardEvent as ReactClipboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { flushSync } from 'react-dom';
@@ -18,7 +18,7 @@ import { ImageLabelField } from './ImageLabelField';
 import { convertMarkdown, insertMarkdown, type FormattedText } from '../../shared/markdown-paste';
 import { substituteEmDashes } from '../../shared/text-substitution';
 import { preservesText, typewriterAllowsInput } from '../../shared/typewriter';
-import { getTextWidthState, type TextWidthState } from '../../shared/workspace-shell';
+import { getTextWidthState, type SpellingContext, type TextWidthState } from '../../shared/workspace-shell';
 import { editList, listItems, normalizeListMarkers, type ListAction } from '../../shared/list-editing';
 import type { PaneViewState } from '../../shared/workspace-session';
 import { applyListInput, moveListMarkerCaret } from '../editor/list-input';
@@ -115,7 +115,7 @@ type OpenMenu = {
   screen: Point;
   world: Point;
   ids: readonly string[];
-  editor?: { id: string; range?: Range };
+  editor?: { id: string; range?: Range; spellingId?: string; misspelledWord?: string };
 };
 
 
@@ -187,6 +187,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   const routeMemory = useRef<ArrowRouteMemory>(new Map());
   const zoomOpenRef = useRef(false);
   const menuRef = useRef<OpenMenu | null>(null);
+  const pendingEditorMenu = useRef<{ menu: OpenMenu; session?: string; time: number; x: number; y: number } | null>(null);
+  const spellingHandler = useRef<(context: SpellingContext) => void>(() => {});
   const pointerRef = useRef<Point | null>(null);
   const inspectorTimer = useRef<number | undefined>(undefined);
   const inspectorPointer = useRef<Point | null>(null);
@@ -386,6 +388,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   }
 
   function changeDraft(next: Draft | null) {
+    pendingEditorMenu.current = null;
     if (next && !draftRef.current) {
       stopCameraAnimation();
       clipboardVersion.current += 1;
@@ -479,6 +482,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   }
 
   function dismissMenu(restoreFocus: boolean) {
+    pendingEditorMenu.current = null;
     const current = menuRef.current;
     if (!current) return;
     menuRef.current = null;
@@ -1136,27 +1140,53 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     }
   }
 
-  function openMenu(screen: Point, ids: readonly string[], editing?: Draft) {
+  function captureMenu(screen: Point, ids: readonly string[], editing?: Draft): OpenMenu {
     const selection = document.getSelection();
     const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
-    const next: OpenMenu = { screen, ids, world: toWorld(screen, cameraRef.current),
+    return { screen, ids, world: toWorld(screen, cameraRef.current),
       editor: editing && { id: editing.id,
         range: range && richEditor.current?.contains(range.commonAncestorContainer) ? range.cloneRange() : undefined } };
+  }
+
+  function showMenu(next: OpenMenu) {
     showZoom(false);
     setOperationError(null);
     menuRef.current = next;
     setMenu(next);
   }
 
+  function openMenu(screen: Point, ids: readonly string[], editing?: Draft) {
+    showMenu(captureMenu(screen, ids, editing));
+  }
+
+  spellingHandler.current = (context) => {
+    const pending = pendingEditorMenu.current;
+    pendingEditorMenu.current = null;
+    if (!pending || performance.now() - pending.time > 2000 || !isActive() || interactionBlocked ||
+        Math.abs(pending.x - context.x) > 4 || Math.abs(pending.y - context.y) > 4 ||
+        composingRef.current || richEditor.current !== document.activeElement ||
+        !pending.menu.editor || draftRef.current?.id !== pending.menu.editor.id || draftRef.current?.session !== pending.session ||
+        menuRef.current) return;
+    const nativeMenu = captureMenu(pending.menu.screen, pending.menu.ids, draftRef.current ?? undefined);
+    showMenu({ ...pending.menu, editor: { ...pending.menu.editor, range: nativeMenu.editor?.range,
+      spellingId: context.id, misspelledWord: context.word } });
+  };
+
+  useEffect(() => window.workspaceShell.onSpellingContext(context => spellingHandler.current(context)), []);
+
   function contextMenu(event: ReactMouseEvent<HTMLDivElement>) {
     const editing = draftRef.current;
     const editorTarget = event.target instanceof Node && richEditor.current?.contains(event.target);
-    event.preventDefault();
+    pendingEditorMenu.current = null;
     const screen = clientToLocal(event.clientX, event.clientY);
     if (editing && editorTarget) {
-      if (!composingRef.current) openMenu(screen, [editing.id], editing);
+      if (!composingRef.current && isActive() && !interactionBlocked) {
+        pendingEditorMenu.current = { menu: captureMenu(screen, [editing.id], editing), session: editing.session,
+          time: performance.now(), x: event.clientX, y: event.clientY };
+      } else event.preventDefault();
       return;
     }
+    event.preventDefault();
     if (gestureRef.current || !finishDraft(false)) return;
     pointerRef.current = { x: event.clientX, y: event.clientY };
     const world = toWorld(screen, cameraRef.current);
@@ -1169,6 +1199,13 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     const current = menuRef.current;
     if (!current) return;
     dismissMenu(true);
+    if (action === 'add-to-dictionary') {
+      if (current.editor?.spellingId && current.editor.misspelledWord &&
+          draftRef.current?.id === current.editor.id && !composingRef.current) {
+        void window.workspaceShell.learnSpelling(current.editor.spellingId).catch(showOperationError);
+      }
+      return;
+    }
     if (action === 'fix-width' || action === 'flexible-width') {
       changeTextWidth(action, current);
       return;
@@ -2022,13 +2059,15 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
             if (mask?.boxes.has(id) && id !== draftId) return null;
             const className = 'wb-text wb-label' + (box.width !== undefined ? ' wb-text-fixed' : '');
             return id === draftId && draft ? (
-              <div key={'rich-' + id} ref={richEditor} contentEditable suppressContentEditableWarning role="textbox"
+              <div key={'rich-' + id} ref={richEditor} contentEditable spellCheck suppressContentEditableWarning role="textbox"
                 aria-label="Edit text" aria-multiline="true" aria-invalid={draftTooLong || undefined}
                 aria-describedby={draftTooLong ? 'wb-text-error' : undefined}
                 className={className + ' wb-editor'} data-canvas-editor data-box-id={draft.isNew ? undefined : id}
                 data-board-color={box.color} data-board-font={box.font} style={{ ...boundsStyle(rect), minWidth: Math.min(16, rect.w) }}
                 data-selection={selectedIds.has(id) ? 'true' : undefined}
                 onCompositionStart={() => {
+                  pendingEditorMenu.current = null;
+                  dismissMenu(false);
                   compositionSnapshot.current = richEditor.current ? readRichText(richEditor.current) : null;
                   composingRef.current = true; compositionStartText.current = draftRef.current?.box.text ?? '';
                 }}
@@ -2077,6 +2116,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
       </div>
       {inspector}
       {menu && <CanvasContextMenu position={menu.screen} selectionCount={menu.ids.length}
+        addToDictionary={!!menu.editor?.misspelledWord}
         widthAction={menuWidthAction}
         aiAction={!menu.editor && menu.ids.length ? selectionAiProtected(board, menu.ids) ? 'allow-ai' : 'prohibit-ai' : undefined}
         canDuplicate={!menu.editor && menu.ids.length > 0}
