@@ -170,7 +170,6 @@ describe('workspace shell IPC and menu', () => {
   });
   const refreshMenu = vi.fn();
   const newBoard = vi.fn();
-  const sendEdit = vi.fn();
   const target = { isDestroyed: () => false, webContents } as unknown as BrowserWindow;
   const trustedEvent = { sender: webContents } as unknown as IpcMainInvokeEvent;
   const setup = () => initWorkspaceShell({
