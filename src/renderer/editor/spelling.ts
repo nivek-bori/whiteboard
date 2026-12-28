@@ -32,7 +32,9 @@ export function observeSpelling(container: HTMLElement) {
     if (disposed || composing === root || !root.isConnected) return;
     const text = readRichText(root).text;
     const previous = states.get(root);
-    if (previous?.text === text && previous.marks.every(mark => mark.range.startContainer.isConnected)) return;
+    if (previous?.text === text && previous.marks.every(mark =>
+      root.contains(mark.range.startContainer) && root.contains(mark.range.endContainer) &&
+      mark.range.toString() === mark.word)) return;
     if (previous) remove(previous);
     const state: RootState = { text, version: (previous?.version ?? 0) + 1, marks: [] };
     const version = state.version;

@@ -47,6 +47,8 @@ test('custom spelling contexts learn the clicked word without changing the edito
   });
 
   await setEditorRange(desk.draft, 10, 15);
+  await expect.poll(() => page.evaluate(() => [...(CSS.highlights.get('wb-spelling') ?? [])].map(range => range.toString())))
+    .toContain('mispeling');
   await page.mouse.click(at.x, at.y, { button: 'right' });
   await expect.poll(() => desk.app.evaluate(({ BrowserWindow }) =>
     Reflect.get(BrowserWindow.getAllWindows()[0].webContents, 'testSpellingContext'))).toMatchObject({
@@ -61,6 +63,8 @@ test('custom spelling contexts learn the clicked word without changing the edito
   expect(await readEditorSelection(desk.draft)).toMatchObject({ start: 0, end: 9 });
 
   await setEditorRange(desk.draft, 10, 15);
+  await expect.poll(() => page.evaluate(() => [...(CSS.highlights.get('wb-spelling') ?? [])].map(range => range.toString())))
+    .toContain('mispeling');
   await page.mouse.click(at.x, at.y, { button: 'right' });
   await expect(action).toBeVisible();
   await action.click();
@@ -149,4 +153,27 @@ test('loaded and reopened static text has custom spelling ranges without typing'
   await expect.poll(words).toEqual(['mispeling', 'recieve']);
   await desk.open(file);
   await expect.poll(words).toEqual(['mispeling', 'recieve']);
+});
+
+test('spelling range spans formatting and survives equal-text DOM replacement', async ({ desk }) => {
+  const file = join(desk.dir, 'formatted-spelling.whiteboard');
+  await writeFile(file, JSON.stringify({ schemaVersion: 1, boxes: {
+    label: { text: 'mispeling', x: 320, y: 280, formats: [{ start: 0, end: 3, bold: true }] },
+  }, arrows: {} }));
+  await desk.open(file);
+  const marked = () => desk.page.evaluate(() => [...(CSS.highlights.get('wb-spelling') ?? [])]
+    .map(range => ({ text: range.toString(), collapsed: range.collapsed })));
+  await expect.poll(marked).toEqual([{ text: 'mispeling', collapsed: false }]);
+  await desk.box('mispeling').dblclick();
+  await expect.poll(marked).toEqual([{ text: 'mispeling', collapsed: false }]);
+  await desk.draft.press('Meta+Enter');
+  await expect.poll(marked).toEqual([{ text: 'mispeling', collapsed: false }]);
+  await desk.box('mispeling').evaluate(root => {
+    const bold = document.createElement('b');
+    bold.textContent = 'mis';
+    const italic = document.createElement('i');
+    italic.textContent = 'peling';
+    root.replaceChildren(bold, italic);
+  });
+  await expect.poll(marked).toEqual([{ text: 'mispeling', collapsed: false }]);
 });

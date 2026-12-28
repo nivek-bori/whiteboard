@@ -116,7 +116,7 @@ type OpenMenu = {
   screen: Point;
   world: Point;
   ids: readonly string[];
-  editor?: { id: string; range?: Range };
+  editor?: { id: string; range?: EditorRange };
   spelling?: SpellingHit;
 };
 
@@ -495,11 +495,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     if (editor && draftRef.current?.id === editor.id) {
       const rich = richEditor.current;
       rich?.focus({ preventScroll: true });
-      if (rich && editor.range && rich.contains(editor.range.commonAncestorContainer)) {
-        const selection = document.getSelection();
-        selection?.removeAllRanges();
-        selection?.addRange(editor.range);
-      }
+      if (rich && editor.range) selectRichRange(rich, editor.range);
     } else focusViewport();
   }
 
@@ -1146,9 +1142,10 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   function captureMenu(screen: Point, ids: readonly string[], editing?: Draft): OpenMenu {
     const selection = document.getSelection();
     const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
+    const rich = richEditor.current;
     return { screen, ids, world: toWorld(screen, cameraRef.current),
       editor: editing && { id: editing.id,
-        range: range && richEditor.current?.contains(range.commonAncestorContainer) ? range.cloneRange() : undefined } };
+        range: range && rich?.contains(range.commonAncestorContainer) ? readRichText(rich).range ?? undefined : undefined } };
   }
 
   function showMenu(next: OpenMenu) {
