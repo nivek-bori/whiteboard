@@ -522,9 +522,9 @@ function menuAction(action: FileAction) {
   };
 }
 
-function sendEdit(action: NativeEdit['action']) {
+function sendEdit(action: NativeEdit['action'], holdId?: string) {
   if (rendererReady && window && !window.isDestroyed()) {
-    const edit: NativeEdit = { action, paneId: documents.focusedPaneId };
+    const edit: NativeEdit = { action, paneId: documents.focusedPaneId, ...(holdId === undefined ? {} : { holdId }) };
     window.webContents.send(ipc.edit, edit);
   }
 }
@@ -754,9 +754,10 @@ ipcMain.handle(historyIpc.name, (event, token: unknown, name: string, path: unkn
   });
 });
 
-async function applyHistory(source: BoardFile & { history: HistorySession }, path: string[], action: HistoryStep | 'restore', id?: number) {
-  if (!await requestEditor(source, 'finish')) return false;
+async function applyHistory(source: BoardFile & { history: HistorySession }, path: string[], action: HistoryStep | 'restore', id?: number, isValid = () => true) {
+  if (!await requestEditor(source, 'finish') || !isValid()) return false;
   await source.observe();
+  if (!isValid()) return false;
   if (source.blocksCodexEdits) throw new Error('Finish the current action or resolve the file conflict first.');
   const { board, generation, revision } = source.snapshot();
   const history = source.history.scope(path);
@@ -777,11 +778,17 @@ function queueFileAction<T>(operation: () => Promise<T>) {
   actionQueue = result.then(() => {}, () => {});
   return result;
 }
-ipcMain.handle(historyIpc.step, (event, token: unknown, direction: HistoryStep, path: unknown = []) => {
+function validEditHold(event: IpcMainEvent | IpcMainInvokeEvent, holdId: unknown) {
+  return holdId === undefined || (typeof holdId === 'string' && workspaceShell.isActiveRepeat(event.sender, holdId));
+}
+
+ipcMain.handle(historyIpc.step, (event, token: unknown, direction: HistoryStep, path: unknown = [], holdId: unknown) => {
+  const isValid = () => validEditHold(event, holdId);
+  if (!isValid()) return false;
   const source = historyDocument(event, token);
   if (!isChatBoardPath(path)) throw new Error('Invalid whiteboard path.');
   if (direction !== 'undo' && direction !== 'redo') throw new Error('Unknown history action.');
-  return queueFileAction(() => applyHistory(source, path, direction));
+  return queueFileAction(async () => isValid() && applyHistory(source, path, direction, undefined, isValid));
 });
 ipcMain.handle(historyIpc.restore, (event, token: unknown, id: number, path: unknown = []) => {
   const source = historyDocument(event, token);
@@ -925,8 +932,8 @@ ipcMain.on(ipc.editorResult, (event, result: EditorResult) => {
   editorRequests.delete(result.id);
   request.resolve(result);
 });
-ipcMain.on(ipc.nativeEdit, (event, action: 'undo' | 'redo') => {
-  if (!trusted(event)) return;
+ipcMain.on(ipc.nativeEdit, (event, action: 'undo' | 'redo', holdId: unknown) => {
+  if (!trusted(event) || !validEditHold(event, holdId)) return;
   if (action === 'undo') event.sender.undo();
   if (action === 'redo') event.sender.redo();
 });

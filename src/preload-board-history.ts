@@ -8,6 +8,6 @@ const bridge: HistoryBridge = {
   name: (token, name, path) => ipcRenderer.invoke(historyIpc.name, token, name, path),
   preview: (token, id, path) => ipcRenderer.invoke(historyIpc.preview, token, id, path),
   restore: (token, id, path) => ipcRenderer.invoke(historyIpc.restore, token, id, path),
-  step: (token, action, path) => ipcRenderer.invoke(historyIpc.step, token, action, path),
+  step: (token, action, path, holdId) => ipcRenderer.invoke(historyIpc.step, token, action, path, holdId),
 };
 contextBridge.exposeInMainWorld('boardHistory', bridge);

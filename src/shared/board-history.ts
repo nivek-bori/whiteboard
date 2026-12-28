@@ -14,7 +14,7 @@ export interface HistoryBridge {
   name(token: string, name: string, path?: readonly string[]): Promise<void>;
   preview(token: string, id: number, path?: readonly string[]): Promise<Board>;
   restore(token: string, id: number, path?: readonly string[]): Promise<boolean>;
-  step(token: string, action: HistoryStep, path?: readonly string[]): Promise<boolean>;
+  step(token: string, action: HistoryStep, path?: readonly string[], holdId?: string): Promise<boolean>;
 }
 export const historyIpc = {
   list: 'board-history:list', name: 'board-history:name', preview: 'board-history:preview',

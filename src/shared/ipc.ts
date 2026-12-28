@@ -60,6 +60,7 @@ export interface PaneReplacement {
 export interface NativeEdit {
   action: 'undo' | 'redo';
   paneId: string | null;
+  holdId?: string;
 }
 
 export interface EditorUpdate {
@@ -104,12 +105,12 @@ export interface BoardBridge {
   update(update: EditorUpdate): void;
   acknowledgeReload(response: ReloadResponse): void;
   editorResult(result: EditorResult): void;
-  nativeEdit(action: 'undo' | 'redo'): void;
+  nativeEdit(action: 'undo' | 'redo', holdId?: string): void;
   duplicatePane(sourcePaneId: string, paneId: string): Promise<WindowState>;
   focusPane(paneId: string | null): void;
   closePane(paneId: string): Promise<boolean>;
   onState(callback: (state: WindowState) => void): () => void;
   onPaneReplace(callback: (replacement: PaneReplacement) => void): () => void;
   onEditorRequest(callback: (request: EditorRequest) => void): () => void;
-  onEdit(callback: (action: NativeEdit['action'], paneId: NativeEdit['paneId']) => void): () => void;
+  onEdit(callback: (action: NativeEdit['action'], paneId: NativeEdit['paneId'], holdId?: string) => void): () => void;
 }

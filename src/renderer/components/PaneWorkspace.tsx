@@ -124,7 +124,7 @@ function BoardView({hub,id,token,blocked,busy,action,showChat,showGraph,showSubw
       } catch (error) { reportError(error); return false; }
     }} onActivity={active=>subwindow ? hub.subwindowActivity(id,token,editor,active) : hub.activity(id,token,active)}
     onTextEditEnd={session=>hub.finishTextEdit(id,token,session)}
-    onHistoryStep={direction=>window.boardHistory.step(token,direction,path)}>
+    onHistoryStep={(direction,holdId)=>window.boardHistory.step(token,direction,path,holdId)}>
     <FileStatus state={doc.state} requestError={null}
       blocked={busy || doc.state.saving || !!editor.current?.isPointerActive()}
       onAction={operation=>action(id,operation)} />

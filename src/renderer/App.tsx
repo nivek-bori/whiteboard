@@ -241,19 +241,19 @@ export default function App() {
     try { localStorage.setItem(zenKey,zen?'1':'0'); } catch { /* The preference lasts for this session. */ }
     void window.workspaceShell.setZen(zen).catch(()=>{});
   },[zen]);
-  useEffect(()=>window.boards.onEdit((action,id)=>{
+  useEffect(()=>window.boards.onEdit((action,id,holdId)=>{
     if (capturing.current) return;
     const target = document.activeElement;
     if (target?.closest('[data-workspace-shortcut-recording]')) return;
     if (target instanceof HTMLElement && (target.matches('textarea,input') || target.isContentEditable)) {
-      if (target.closest('[data-canvas-editor]')) hub.editor()?.editHistory(action);
-      else window.boards.nativeEdit(action);
+      if (target.closest('[data-canvas-editor]')) hub.editor()?.editHistory(action,holdId);
+      else window.boards.nativeEdit(action,holdId);
     } else if (!blocked && id && id===hub.active) {
       const editor=hub.editor(id);
-      if (editor) editor.editHistory(action);
+      if (editor) editor.editHistory(action,holdId);
       else if (hub.bindings.get(id)?.tool==='subwindow') {
         const doc=hub.forPane(id);
-        if (doc) void window.boardHistory.step(doc.local.token,action,boardViewPath(hub.bindings.get(id))).catch(reportError);
+        if (doc) void window.boardHistory.step(doc.local.token,action,boardViewPath(hub.bindings.get(id)),holdId).catch(reportError);
       }
     }
   }),[blocked,hub]);

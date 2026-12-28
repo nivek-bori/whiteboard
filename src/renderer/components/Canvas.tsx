@@ -71,7 +71,7 @@ export type CanvasProps = {
   typewriter?: boolean;
   savingStatus?: 'saving' | 'unsaved';
   onTextWidthState?(state: TextWidthState): void;
-  onHistoryStep(direction:'undo'|'redo'): Promise<unknown>;
+  onHistoryStep(direction:'undo'|'redo', holdId?: string): Promise<unknown>;
   onCommit(board: Board, textEdit?: string): void | boolean;
   onTextEditEnd?(session: string): void;
   onActivity(active: boolean): void;
@@ -95,7 +95,7 @@ export type CanvasHandle = {
   setAiProtection(protectedValue: boolean): void;
   toggleLocalGraph(): void;
   selectGraphNode(id: string): void;
-  editHistory(action: 'undo' | 'redo'): void;
+  editHistory(action: 'undo' | 'redo', holdId?: string): void;
   setTextWidth(mode: 'fixed' | 'flexible'): void;
 };
 
@@ -1760,18 +1760,18 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     }
   }
 
-  function editHistory(action: 'undo' | 'redo') {
+  function editHistory(action: 'undo' | 'redo', holdId?: string) {
     if (!isActive() || interactionBlocked) return;
     if (gestureRef.current || composingRef.current) return;
     const focused = document.activeElement;
     if (focused?.closest('[data-workspace-shortcut-recording]')) return;
     if (focused instanceof HTMLElement && (focused.isContentEditable || focused.matches('textarea, input'))) {
       if (typewriter && focused === richEditor.current) { blockedTyping(); return; }
-      window.boards?.nativeEdit(action);
+      window.boards?.nativeEdit(action, holdId);
     } else if (!draftRef.current && !rootRef.current?.closest('[inert]') && !focused?.closest('[data-workspace-controls]')) {
       dismissMenu(true);
       setOperationError(null);
-      void onHistoryStep(action).catch(showOperationError);
+      void onHistoryStep(action, holdId).catch(showOperationError);
     }
   }
 

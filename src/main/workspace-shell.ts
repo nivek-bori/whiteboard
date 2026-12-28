@@ -10,6 +10,7 @@ import {
 import type { ChatShortcutResult, NativeEditAction, ShortcutAction, TextWidthState, WorkspaceShortcuts, WorkspaceToggle } from '../shared/workspace-shell';
 
 const isMac = process.platform === 'darwin';
+const modifierKeys = new Set(['Meta', 'Control', 'Alt', 'Shift', 'AltGraph']);
 const settingsFilename = 'workspace-shell.json';
 const pageZoomShortcuts = new Set(['CommandOrControl+=', 'CommandOrControl+Plus', 'CommandOrControl+-', 'CommandOrControl+0']);
 
@@ -86,6 +87,13 @@ function writeShortcuts(userData: string, shortcuts: WorkspaceShortcuts) {
   }
 }
 
+interface ShortcutRepeat {
+  holdId: string;
+  modifiers: number;
+  previous?: number;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
 interface WorkspaceShellOptions {
   userData: string;
   window: () => BrowserWindow | null;
@@ -100,6 +108,14 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
   let typewriter = false;
   let textWidthState: TextWidthState = null;
   const watched = new WeakSet<WebContents>();
+  const repeatsByContents = new WeakMap<WebContents, Map<string, ShortcutRepeat>>();
+
+  function stopRepeats(contents: WebContents) {
+    const repeats = repeatsByContents.get(contents);
+    if (!repeats) return;
+    for (const repeat of repeats.values()) clearTimeout(repeat.timer);
+    repeats.clear();
+  }
 
   function stopRecording(contents: WebContents) {
     if (recording !== contents) return;
@@ -180,6 +196,7 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
         if (recording === contents) recording = null;
       });
     }
+    stopRepeats(contents);
     contents.setIgnoreMenuShortcuts(true);
     recording = contents;
   });
@@ -190,16 +207,35 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
   });
 
   return {
-    attachShortcuts(target: BrowserWindow, newBoard: () => void, sendEdit: (action: 'undo' | 'redo') => void) {
-      const repeats = new Map<string, { previous: number; timer?: ReturnType<typeof setTimeout> }>();
-      target.webContents.on('before-input-event', (event, key) => {
-        if (key.type === 'keyUp') {
-          const repeat = repeats.get(key.code);
-          if (repeat?.timer) clearTimeout(repeat.timer);
-          repeats.delete(key.code);
-          return;
+    isActiveRepeat(contents: WebContents, holdId: string) {
+      if (contents === recording || contents.isDestroyed()) return false;
+      return [...(repeatsByContents.get(contents)?.values() ?? [])].some(repeat => repeat.holdId === holdId);
+    },
+    attachShortcuts(target: BrowserWindow, newBoard: () => void, sendEdit: (action: 'undo' | 'redo', holdId?: string) => void) {
+      const contents = target.webContents;
+      const repeats = new Map<string, ShortcutRepeat>();
+      repeatsByContents.set(contents, repeats);
+      const cancelRepeats = () => stopRepeats(contents);
+      target.on('blur', cancelRepeats);
+      contents.on('blur', cancelRepeats);
+      contents.on('before-mouse-event', (_event, mouse) => {
+        if (mouse.type === 'mouseDown') cancelRepeats();
+      });
+      contents.on('did-start-navigation', details => {
+        if (details.isMainFrame) cancelRepeats();
+      });
+      contents.on('render-process-gone', cancelRepeats);
+      contents.once('destroyed', cancelRepeats);
+      contents.on('before-input-event', (event, key) => {
+        const modifiers = Number(key.meta) | Number(key.control) << 1 | Number(key.alt) << 2 | Number(key.shift) << 3;
+        for (const [code, repeat] of repeats) {
+          if (repeat.modifiers !== modifiers ||
+              (key.type === 'keyUp' && (key.code === code || modifierKeys.has(key.key)))) {
+            clearTimeout(repeat.timer);
+            repeats.delete(code);
+          }
         }
-        if (recording === target.webContents || key.type !== 'keyDown' || key.isComposing) return;
+        if (recording === contents || key.type !== 'keyDown' || key.isComposing) return;
         const chord = shortcutFromKey({
           key: key.key, code: key.code, metaKey: key.meta, ctrlKey: key.control,
           altKey: key.alt, shiftKey: key.shift,
@@ -209,8 +245,11 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
         }
         if (chord === 'CommandOrControl+Z' || chord === 'CommandOrControl+Shift+Z') {
           event.preventDefault();
-          const action = () => sendEdit(chord === 'CommandOrControl+Z' ? 'undo' : 'redo');
-          repeatAction(key.code, key.isAutoRepeat, action);
+          const action = chord === 'CommandOrControl+Z' ? 'undo' : 'redo';
+          repeatAction(key.code, modifiers, key.isAutoRepeat, holdId => {
+            if (holdId === undefined) sendEdit(action);
+            else sendEdit(action, holdId);
+          });
           return;
         }
         // These are handled against the live pane geometry in the renderer.
@@ -224,7 +263,7 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
         // Electron also suppresses the corresponding menu accelerator.
         event.preventDefault();
         if (command === 'zoom-in' || command === 'zoom-out' || command === 'duplicate') {
-          repeatAction(key.code, key.isAutoRepeat, () => toggle(command));
+          repeatAction(key.code, modifiers, key.isAutoRepeat, () => toggle(command));
           return;
         }
         if (key.isAutoRepeat) return;
@@ -233,22 +272,18 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
         else if (nativeEdit) toggle('native-edit', nativeEdit);
       });
 
-      function repeatAction(code: string, isAutoRepeat: boolean, action: () => void) {
-        if (!isAutoRepeat) {
-          repeats.set(code, { previous: 0 });
-          action();
-          return;
-        }
-        const now = performance.now();
+      function repeatAction(code: string, modifiers: number, isAutoRepeat: boolean, action: (holdId?: string) => void) {
         const repeat = repeats.get(code);
-        if (!repeat) {
-          repeats.set(code, { previous: now });
+        if (!isAutoRepeat) {
+          clearTimeout(repeat?.timer);
+          repeats.set(code, { holdId: randomUUID(), modifiers });
           action();
           return;
         }
-        if (repeat.timer) return;
-        action();
-        if (!repeat.previous) {
+        if (!repeat || repeat.timer) return;
+        const now = performance.now();
+        action(repeat.holdId);
+        if (repeat.previous === undefined) {
           repeat.previous = now;
           return;
         }
@@ -257,8 +292,8 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
         if (interval < 8 || interval > 500) return;
         const fasterInterval = Math.max(1, Math.round(interval * 0.9));
         const tick = () => {
-          if (repeats.get(code) !== repeat) return;
-          action();
+          if (repeats.get(code) !== repeat || contents === recording) return;
+          action(repeat.holdId);
           repeat.timer = setTimeout(tick, fasterInterval);
         };
         repeat.timer = setTimeout(tick, fasterInterval);
