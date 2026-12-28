@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ipcMain } from 'electron';
+import { ipcMain, webContents as allWebContents } from 'electron';
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initWorkspaceShell, workspaceWindowOptions } from '../../src/main/workspace-shell';
@@ -12,7 +12,7 @@ import {
 } from '../../src/shared/workspace-shell';
 import type { ShortcutAction, WorkspaceShortcuts } from '../../src/shared/workspace-shell';
 
-vi.mock('electron', () => ({ ipcMain: { handle: vi.fn() } }));
+vi.mock('electron', () => ({ ipcMain: { handle: vi.fn() }, webContents: { getAllWebContents: vi.fn(() => []) } }));
 
 const customShortcuts: WorkspaceShortcuts = {
   new: 'CommandOrControl+Shift+L',
@@ -211,42 +211,32 @@ describe('workspace shell IPC and menu', () => {
   });
   afterEach(() => rmSync(profile, { recursive: true, force: true }));
 
-  it('learns only the latest native word once and rejects untrusted or empty contexts', () => {
-    const shell = setup();
-    shell.attachSpellingContext(target);
-    const context = (word: string, frame: unknown = webContents.mainFrame) => {
-      webContents.emit('context-menu', {}, { isEditable: true, frame, misspelledWord: word, x: 12, y: 24 });
-      return webContents.send.mock.calls.at(-1)?.[1] as { id: string; word: string };
-    };
-    const first = context('firstunknownword');
-    expect(first.word).toBe('firstunknownword');
-    const second = context('secondunknownword');
-    expect(() => invoke(channels.learnSpelling, first.id)).toThrow('expired');
-    expect(() => invokeFrom({ sender: webContents } as unknown as IpcMainInvokeEvent, channels.learnSpelling, second.id)).toThrow('expired');
-    expect(invoke(channels.learnSpelling, second.id)).toBeUndefined();
-    expect(webContents.session.addWordToSpellCheckerDictionary).toHaveBeenCalledExactlyOnceWith('secondunknownword');
-    expect(() => invoke(channels.learnSpelling, second.id)).toThrow('expired');
-    const empty = context('');
-    expect(() => invoke(channels.learnSpelling, empty.id)).toThrow('expired');
-    webContents.emit('context-menu', {}, { isEditable: true, frame: {}, misspelledWord: 'badframe', x: 12, y: 24 });
-    expect(() => invoke(channels.learnSpelling, empty.id)).toThrow('expired');
-    expect(webContents.session.addWordToSpellCheckerDictionary).toHaveBeenCalledTimes(1);
+  it('learns validated words only from the trusted renderer and refreshes matching sessions', () => {
+    setup();
+    const other = { isDestroyed: () => false, session: {}, send: vi.fn() };
+    vi.mocked(allWebContents.getAllWebContents).mockReturnValue([webContents, other] as never);
+    for (const word of ['', 'two words', 'a\n', 'a'.repeat(129), 'a\u200bb']) {
+      expect(() => invoke(channels.learnSpelling, word)).toThrow('Invalid spelling word');
+    }
+    expect(() => invokeFrom({ sender: webContents } as unknown as IpcMainInvokeEvent, channels.learnSpelling, 'customname')).toThrow('Invalid spelling word');
+    expect(webContents.session.addWordToSpellCheckerDictionary).not.toHaveBeenCalled();
+    expect(invoke(channels.learnSpelling, 'customname')).toBeUndefined();
+    expect(webContents.session.addWordToSpellCheckerDictionary).toHaveBeenCalledExactlyOnceWith('customname');
+    expect(webContents.send).toHaveBeenCalledWith(channels.spellingChanged, 'customname');
+    expect(other.send).not.toHaveBeenCalled();
   });
 
-  it('reports dictionary failure and invalidates contexts on navigation', () => {
+  it('does not broadcast a failed dictionary write and ignores context from other frames', () => {
     const shell = setup();
     shell.attachSpellingContext(target);
-    webContents.emit('context-menu', {}, { isEditable: true, frame: webContents.mainFrame, misspelledWord: 'unknownword', x: 1, y: 2 });
-    const id = (webContents.send.mock.calls.at(-1)?.[1] as { id: string }).id;
+    webContents.emit('context-menu', {}, { isEditable: true, frame: {}, misspelledWord: 'wrongframe', x: 1, y: 2 });
+    expect(webContents.send).not.toHaveBeenCalled();
     webContents.session.addWordToSpellCheckerDictionary.mockReturnValue(false);
-    expect(() => invoke(channels.learnSpelling, id)).toThrow('Could not add');
-    expect(() => invoke(channels.learnSpelling, id)).toThrow('expired');
-    webContents.emit('context-menu', {}, { isEditable: true, frame: webContents.mainFrame, misspelledWord: 'nextword', x: 1, y: 2 });
-    const nextId = (webContents.send.mock.calls.at(-1)?.[1] as { id: string }).id;
-    webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
-    expect(() => invoke(channels.learnSpelling, nextId)).toThrow('expired');
+    expect(() => invoke(channels.learnSpelling, 'unknownword')).toThrow('Could not add');
+    expect(webContents.send).not.toHaveBeenCalled();
+    webContents.emit('context-menu', {}, { isEditable: true, frame: webContents.mainFrame, misspelledWord: 'unknownword', x: 1, y: 2 });
+    expect(webContents.send).toHaveBeenCalledWith(channels.spellingContext, { word: 'unknownword', x: 1, y: 2 });
   });
-
 
   it('keeps native macOS chrome and routes workspace menu items', () => {
     if (isMac) {

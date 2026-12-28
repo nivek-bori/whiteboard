@@ -13,6 +13,7 @@ A disposable loaded board containing `mispeling recieve hello` produced exactly 
 ## Checks
 
 - TypeScript check passed.
+- Final audit updated the existing IPC tests for exact-word learning; workspace-shell unit tests passed (50), including trusted sender, invalid words, failed writes and same-session refresh broadcasts.
 - Unicode segmentation unit tests passed (2).
 - Packaged spelling e2e passed (3), covering loaded, editing, committed and reopened text, native-context-empty dictionary fallback, static exact-word dictionary action, Copy selection, failure handling and formatting-only DOM replacement.
 - Persisted undo regression passed (1).
