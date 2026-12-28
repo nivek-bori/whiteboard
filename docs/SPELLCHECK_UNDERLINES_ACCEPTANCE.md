@@ -25,4 +25,4 @@ A disposable loaded board containing `mispeling recieve hello` produced exactly 
 
 The native dictionary API retains previously verified macOS persistence. Routine tests stub learning without changing the user's dictionary. Separate app dictionaries and cross-device synchronization are outside the feature.
 
-Final production commit: . Bundle signature verified after copying final package.
+Final production commit: 8815bae. Bundle signature verified after copying final package.
