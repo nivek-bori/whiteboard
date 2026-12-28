@@ -693,7 +693,7 @@ function createWindow(coldLaunch = false) {
     },
   });
   window = target;
-  workspaceShell.attachShortcuts(target, menuAction('new'));
+  workspaceShell.attachShortcuts(target, menuAction('new'), sendEdit);
 
   target.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   target.webContents.on('will-navigate', (event) => event.preventDefault());

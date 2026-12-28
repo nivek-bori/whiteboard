@@ -190,7 +190,7 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
   });
 
   return {
-    attachShortcuts(target: BrowserWindow, newBoard: () => void) {
+    attachShortcuts(target: BrowserWindow, newBoard: () => void, sendEdit: (action: 'undo' | 'redo') => void) {
       target.webContents.on('before-input-event', (event, key) => {
         if (recording === target.webContents || key.type !== 'keyDown' || key.isComposing) return;
         const chord = shortcutFromKey({
@@ -199,6 +199,11 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
         }, isMac);
         if (key.meta && !['Meta', 'Control', 'Alt', 'Shift'].includes(key.key)) {
           target.webContents.send(workspaceShellChannels.shortcutConsumed);
+        }
+        if (chord === 'CommandOrControl+Z' || chord === 'CommandOrControl+Shift+Z') {
+          event.preventDefault();
+          sendEdit(chord === 'CommandOrControl+Z' ? 'undo' : 'redo');
+          return;
         }
         // These are handled against the live pane geometry in the renderer.
         if (isMac && isPaneShortcut(chord)) return;
@@ -210,7 +215,7 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
         // Consume workspace accelerators and keep Chromium's page zoom inactive.
         // Electron also suppresses the corresponding menu accelerator.
         event.preventDefault();
-        if (key.isAutoRepeat) return;
+        if (key.isAutoRepeat && command !== 'zoom-in' && command !== 'zoom-out' && command !== 'duplicate') return;
         if (command === 'new') newBoard();
         else if (command) toggle(command, isClipboardAction(command) ? nativeEdit : undefined);
         else if (nativeEdit) toggle('native-edit', nativeEdit);
