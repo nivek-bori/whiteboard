@@ -122,6 +122,18 @@ describe('routing prototype', () => {
     expect(clearanceFailures(retained!, longScene, paddingAt(1))).toEqual([]);
   });
 
+  it('keeps the complete obstacle index for managed Tree routes and reports enclosed targets', () => {
+    const board = emptyBoard(2);
+    board.arrows.edge = { from: source.id, to: farTarget.id };
+    board.trees = { tree: { x: 0, y: 0, layout: 'tree', members: [source.id, farTarget.id],
+      order: { roots: [source.id], children: { [source.id]: [farTarget.id] } } } };
+    const policy = { kind: 'managed', settled: true } as const;
+    const routes = getArrowRoutes(board, longScene, 1, undefined, undefined, policy);
+    expect(routes.blocked).toEqual([]);
+    expect(clearanceFailures(routes.arrows[0].geometry, longScene, paddingAt(1))).toEqual([]);
+    expect(getArrowRoutes(board, enclosedScene, 1, undefined, undefined, policy)).toEqual({ arrows: [], blocked: ['edge'] });
+  });
+
   it('returns no route to an endpoint enclosed by multiple blockers in a 300-object scene', () => {
     expect(enclosedScene).toHaveLength(300);
     expect(canvasArrowRouter(enclosedScene, 1).bound(source, farTarget)).toBeNull();

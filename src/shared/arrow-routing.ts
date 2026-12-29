@@ -5,6 +5,28 @@ import {
 } from './geometry';
 
 export type ArrowEndpoint = { id: string; rect: Rect };
+export type ArrowPortSide = 'top' | 'right' | 'bottom' | 'left';
+export type ArrowPort = { side: ArrowPortSide; fraction: number };
+export type TreeRouteConstraints = {
+  from?: ArrowPort;
+  to?: ArrowPort;
+  accept: (geometry: ArrowGeometry) => boolean;
+};
+
+export function portPoint({ x, y, w, h }: Rect, { side, fraction }: ArrowPort): Point {
+  if (side === 'top' || side === 'bottom') return { x: x + w * fraction, y: side === 'top' ? y : y + h };
+  return { x: side === 'left' ? x : x + w, y: y + h * fraction };
+}
+
+function portGuard(rect: Rect, port: ArrowPort, distance: number): Point {
+  const point = portPoint(rect, port);
+  switch (port.side) {
+    case 'top': return { ...point, y: point.y - distance };
+    case 'right': return { ...point, x: point.x + distance };
+    case 'bottom': return { ...point, y: point.y + distance };
+    case 'left': return { ...point, x: point.x - distance };
+  }
+}
 type RectangleIndex = { bounds: Rect; items: readonly ArrowEndpoint[] }
   | { bounds: Rect; left: RectangleIndex; right: RectangleIndex };
 
@@ -195,7 +217,7 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
   let index: RectangleIndex | undefined;
   const padding = obstaclePadding + strokeRadius;
 
-  function route(source: ArrowEndpoint, target: ArrowEndpoint | undefined, cursor: Point): ArrowGeometry | ArrowShaft | null {
+  function route(source: ArrowEndpoint, target: ArrowEndpoint | undefined, cursor: Point, constraints?: TreeRouteConstraints): ArrowGeometry | ArrowShaft | null {
     const from = source.rect;
     const to = target?.rect ?? { ...cursor, w: 0, h: 0 };
     const showHead = target !== undefined;
@@ -206,11 +228,19 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
     const clear = (a: Point, b: Point, found?: Set<ArrowEndpoint>, extraPadding = 0) => {
       return !obstacleOnSegment(obstacles, a, b, padding + extraPadding, source.id, target?.id, found);
     };
-    const directShaft = clipArrowShaft(from, to);
+    const fromPort = constraints?.from && portPoint(from, constraints.from);
+    const toPort = constraints?.to && portPoint(to, constraints.to);
+    const clipped = clipArrowShaft(from, to);
+    const directShaft = clipped && { start: fromPort ?? clipped.start, end: toPort ?? clipped.end };
+    const candidateHead = (shaft: ArrowShaft, blocked: (a: Point, b: Point) => boolean) => {
+      const candidate = checkedHead(shaft, minimumArm, standardArm, from, to, blocked);
+      return candidate && (!constraints || constraints.accept(candidate)) ? candidate : null;
+    };
     if (directShaft) {
       const { start, end } = directShaft;
-      const shaftClear = clear(start, end, discovered);
-      const head = showHead ? checkedHead(directShaft, minimumArm, standardArm, from, to, (a, b) => !clear(a, b, discovered)) : null;
+      const shaftClear = clear(start, end, discovered)
+        && (!constraints || (!entersEndpoint(start, end, from) && !entersEndpoint(start, end, to)));
+      const head = showHead ? candidateHead(directShaft, (a, b) => !clear(a, b, discovered)) : null;
       if (shaftClear && (!showHead || head)) return head ?? directShaft;
     }
 
@@ -227,7 +257,23 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
       const fromGuard = expand(from, strokeRadius + WAYPOINT_GAP + room);
       const toGuard = target && expand(to, strokeRadius + WAYPOINT_GAP + room);
       const startPoints = [...corners(fromGuard), ...faceCenters(fromGuard)];
+      if (constraints?.from) startPoints.push(portGuard(from, constraints.from, strokeRadius + WAYPOINT_GAP + room));
       const endPoints = toGuard ? [...corners(toGuard), ...faceCenters(toGuard)] : [cursor];
+      if (constraints?.to) endPoints.push(portGuard(to, constraints.to, strokeRadius + WAYPOINT_GAP + room));
+      const guides: Point[] = [];
+      if (constraints && directShaft) {
+        const { start, end } = directShaft;
+        const span = distance(start, end);
+        if (span > WAYPOINT_GAP) {
+          const nx = -(end.y - start.y) / span, ny = (end.x - start.x) / span;
+          for (const factor of [0.15, -0.15, 0.4, -0.4, 0.8, -0.8, 1.4, -1.4]) {
+            for (const t of [0.25, 0.5, 0.75]) {
+              guides.push({ x: start.x + (end.x - start.x) * t + nx * span * factor,
+                y: start.y + (end.y - start.y) * t + ny * span * factor });
+            }
+          }
+        }
+      }
       const active = new Set<ArrowEndpoint>();
       let limit = GRAPH_SIZES[0];
       for (let tier = 0; ; tier += 1) {
@@ -240,7 +286,7 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
           active.add(item);
         }
         const known = discovered.size;
-        const points = [...startPoints, ...endPoints];
+        const points = [...startPoints, ...endPoints, ...guides];
         for (const { rect } of active) {
           const guard = expand(rect, padding);
           points.push(...corners(expand(guard, WAYPOINT_GAP + room)), ...additionalPorts(fromGuard, guard));
@@ -257,13 +303,15 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
         });
         const resolved = findRoute(vertices, {
           start(point) {
-            const shaft = clipArrowShaft(from, { ...point, w: 0, h: 0 });
-            if (shaft && (!target || !segmentIntersectsRect(shaft.start, point, to, strokeRadius))
-              && clear(shaft.start, point, discovered)) return shaft.start;
+            const start = fromPort ?? clipArrowToPoint(from, point);
+            if (start && (!target || !segmentIntersectsRect(start, point, to, strokeRadius))
+              && (!fromPort || !entersEndpoint(start, point, from))
+              && clear(start, point, discovered)) return start;
           },
           finish(point) {
-            const shaft = target ? clipArrowShaft({ ...point, w: 0, h: 0 }, to)
-              : { start: point, end: cursor };
+            const shaft = toPort ? { start: point, end: toPort }
+              : target ? clipArrowShaft({ ...point, w: 0, h: 0 }, to) : { start: point, end: cursor };
+            if (toPort && entersEndpoint(point, toPort, to)) return;
             if (!shaft || segmentIntersectsRect(point, shaft.end, from, strokeRadius)
               || !clear(point, shaft.end, discovered)) return;
             return shaft;
@@ -283,7 +331,7 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
                 && clear(a, b, discovered, margin);
             });
             if (!shaft || !showHead) return shaft;
-            return checkedHead(shaft, minimumArm, standardArm, from, to, (a, b) => !clear(a, b, discovered));
+            return candidateHead(shaft, (a, b) => !clear(a, b, discovered));
           },
         });
         if (resolved) return resolved;
@@ -328,6 +376,10 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
       }
       return checkedHead(shaft, minimumArm, standardArm, source.rect, target.rect,
         (a, b) => obstacleOnSegment(obstacles, a, b, padding, source.id, target.id));
+    },
+    tree(source: ArrowEndpoint, target: ArrowEndpoint, constraints: TreeRouteConstraints): ArrowGeometry | null {
+      const result = route(source, target, { x: target.rect.x + target.rect.w / 2, y: target.rect.y + target.rect.h / 2 }, constraints);
+      return result && 'left' in result ? result : null;
     },
     bound(source: ArrowEndpoint, target: ArrowEndpoint): ArrowGeometry | null {
       const result = route(source, target, { x: target.rect.x + target.rect.w / 2, y: target.rect.y + target.rect.h / 2 });

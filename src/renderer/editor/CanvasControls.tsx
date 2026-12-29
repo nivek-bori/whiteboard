@@ -1,4 +1,5 @@
 import { useId, type MouseEvent } from 'react';
+import type { ComponentMode } from './component-layout';
 import type { Tool } from './gestures';
 
 const tools = [
@@ -24,6 +25,7 @@ type ControlsProps = {
   active: Tool;
   localGraphOpen?: boolean;
   toggleLocalGraph(): void;
+  componentLayout?: { enabled: boolean; incomplete: boolean; mode?: ComponentMode; change(mode: ComponentMode): void };
   percent: number;
   zoomOpen: boolean;
   savingStatus?: 'saving' | 'unsaved';
@@ -32,8 +34,9 @@ type ControlsProps = {
   onZoom(action: 'in' | 'out' | 'fit'): void;
 };
 
-export function CanvasControls({ active, percent, zoomOpen, savingStatus, localGraphOpen, toggleLocalGraph, onTool, onToggleZoom, onZoom }: ControlsProps) {
+export function CanvasControls({ active, percent, zoomOpen, savingStatus, localGraphOpen, toggleLocalGraph, componentLayout, onTool, onToggleZoom, onZoom }: ControlsProps) {
   const zoomActionsId = useId();
+  const layoutHint = componentLayout?.incomplete ? 'Select every box in each selected component to change its layout' : undefined;
   const savingLabel = savingStatus === 'saving' ? 'Saving…' : 'Unsaved changes';
   return (
     <>
@@ -50,6 +53,13 @@ export function CanvasControls({ active, percent, zoomOpen, savingStatus, localG
             <rect x="3" y="3" width="7" height="5" rx="1"/><path d="M6.5 8v11h7M6.5 12h7"/><rect x="14" y="9.5" width="7" height="5" rx="1"/><rect x="14" y="16.5" width="7" height="5" rx="1"/>
           </svg>
         </button>}
+        {componentLayout && <div className="wb-component-layout" role="group" aria-label="Component layout"
+          title={layoutHint} aria-description={layoutHint}>
+          <button type="button" disabled={!componentLayout.enabled} aria-label="Tree layout"
+            aria-pressed={componentLayout.mode === 'tree'} onClick={() => componentLayout.change('tree')}>Tree</button>
+          <button type="button" disabled={!componentLayout.enabled} aria-label="Graph layout"
+            aria-pressed={componentLayout.mode === 'graph'} onClick={() => componentLayout.change('graph')}>Graph</button>
+        </div>}
       </div>
       <div className="wb-zoom-control" data-canvas-zoom>
         {zoomOpen && (

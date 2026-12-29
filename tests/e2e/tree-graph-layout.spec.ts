@@ -6,7 +6,7 @@ import { _electron as electron, type ElectronApplication, type Locator } from 'p
 import type { ActiveBoard } from '../../src/shared/board';
 import { firstPane, splitPane } from '../../src/shared/pane-layout';
 import type { WorkspaceSession } from '../../src/shared/workspace-session';
-import { binary, Desktop, disk, interior } from './desktop';
+import { binary, Desktop, disk, drag, interior } from './desktop';
 import { setEditorRange } from './text-editor-helpers';
 
 test.skip(process.env.WHITEBOARD_LAYOUT_E2E !== '1', 'Requires the isolated managed layout build');
@@ -41,22 +41,23 @@ async function close(app: ElectronApplication, crash = false) {
   await closed;
 }
 
-async function workspace() {
+async function workspace(initial = board, split = true) {
   const dir = await mkdtemp(join(tmpdir(), 'whiteboard-managed-layout-'));
   const profile = join(dir, 'profile');
   await mkdir(profile);
   const file = join(dir, 'Managed.whiteboard');
-  await writeFile(file, JSON.stringify(board));
+  await writeFile(file, JSON.stringify(initial));
   const document = 'board';
-  let root = splitPane(firstPane, 'main', 'duplicate', 'right')!;
-  root = splitPane(root, 'main', 'sub', 'bottom')!;
+  const root = split ? splitPane(splitPane(firstPane, 'main', 'duplicate', 'right')!, 'main', 'sub', 'bottom')! : firstPane;
   const seed: WorkspaceSession = {
     version: 1,
     documents: [{ id: document, path: await realpath(file), boardFormat: 2 }],
     layout: { root, active: 'main', panes: [
       { id: 'main', kind: 'board', document, camera: { x: 12, y: 12, scale: 1 } },
-      { id: 'duplicate', kind: 'board', document, camera: { x: 48, y: 32, scale: .8 } },
-      { id: 'sub', kind: 'subwindow', document, owner: 'a', ownerPath: ['a'], source: 'main', camera: { x: 12, y: 12, scale: 1 } },
+      ...(split ? [
+        { id: 'duplicate', kind: 'board' as const, document, camera: { x: 48, y: 32, scale: .8 } },
+        { id: 'sub', kind: 'subwindow' as const, document, owner: 'a', ownerPath: ['a'], source: 'main', camera: { x: 12, y: 12, scale: 1 } },
+      ] : []),
     ] },
   };
   await writeFile(join(profile, 'last-workspace.json'), JSON.stringify(seed));
@@ -218,6 +219,167 @@ test('release reaches disk and reopens at its accepted pose without animation fr
     await expect.poll(() => point(reopened)).toEqual(expected);
     const durable = await disk(fixture.file);
     expect(await desk.page.evaluate(async () => (await window.boards.start()).board)).toEqual(durable);
+    await close(desk.app);
+    desk = undefined;
+    passed = true;
+  } finally {
+    if (desk) await close(desk.app, true).catch(() => {});
+    if (passed) await rm(fixture.dir, { recursive: true, force: true });
+    else await info.attach('retained-fixture-directory', { body: fixture.dir, contentType: 'text/plain' });
+  }
+});
+
+test('mode controls switch only complete selections as one action and highlight an actual rejected cycle', async ({}, info) => {
+  const initial: ActiveBoard = {
+    ...board,
+    boxes: { ...board.boxes,
+      c: { x: 55, y: 250, text: 'Third' },
+      d: { x: 195, y: 240, text: 'Fourth' },
+      e: { x: 140, y: 335, text: 'Fifth' },
+    },
+    arrows: { ...board.arrows, cd: { from: 'c', to: 'd' }, de: { from: 'd', to: 'e' } },
+    trees: { ...board.trees, other: {
+      layout: 'tree', members: ['c', 'd', 'e'], x: 0, y: 0,
+      order: { roots: ['c'], children: { c: ['d'], d: ['e'] } },
+    } },
+  };
+  const fixture = await workspace(initial, false);
+  let desk: Desktop | undefined;
+  let passed = false;
+  try {
+    desk = await fixture.launch();
+    const { page } = desk;
+    const box = (id: string) => page.locator(`[data-box-id="${id}"]`);
+    const selected = page.locator('[data-box-id][data-selection="true"]');
+    const tree = page.getByRole('button', { name: 'Tree layout' });
+    const graph = page.getByRole('button', { name: 'Graph layout' });
+    const world = page.locator('.wb-world');
+    const camera = () => world.evaluate(element => getComputedStyle(element).transform);
+    async function select(ids: string[]) {
+      for (const [index, id] of ids.entries()) await box(id).click({ modifiers: index ? ['Shift'] : [] });
+    }
+    await select(['a', 'b', 'c']);
+    await expect(tree).toBeDisabled();
+    await expect(graph).toBeDisabled();
+    await box('d').click({ modifiers: ['Shift'] });
+    await box('e').click({ modifiers: ['Shift'] });
+    await expect(graph).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Local graph', exact: true })).toBeVisible();
+    const before = await camera();
+    const current = () => page.evaluate(() => window.boards.start());
+    const untouched = await current();
+    await tree.click();
+    expect((await current()).generation).toBe(untouched.generation);
+    await graph.click();
+    await expect(graph).toHaveAttribute('aria-pressed', 'true');
+    await expect(selected).toHaveCount(5);
+    expect(await camera()).toBe(before);
+    await desk.menu('Save');
+    const modes = async () => Object.values((await disk(fixture.file)).trees ?? {}).map(group => group.layout);
+    await expect.poll(modes).toEqual(['graph', 'graph']);
+    const history = (direction: 'undo' | 'redo') => page.evaluate(async direction => {
+      return window.boardHistory.step((await window.boards.start()).token, direction);
+    }, direction);
+    expect(await history('undo')).toBe(true);
+    await expect.poll(modes).toEqual(['tree', 'tree']);
+
+    await page.keyboard.press('a');
+    await drag(page, await interior(box('e')), await interior(box('c')));
+    await expect(page.getByRole('alert').filter({ hasText: 'cycle-free layout' })).toBeVisible();
+    await expect(page.locator('[data-box-id][data-cycle-witness]')).toHaveCount(3);
+    await expect(page.locator('[data-arrow-id="cd"][data-cycle-witness]')).toBeVisible();
+    await expect(page.locator('[data-arrow-id="de"][data-cycle-witness]')).toBeVisible();
+    expect(Object.keys((await disk(fixture.file)).arrows)).toHaveLength(3);
+
+    expect(await history('redo')).toBe(true);
+    await expect.poll(modes).toEqual(['graph', 'graph']);
+    await page.keyboard.press('a');
+    await drag(page, await interior(box('e')), await interior(box('c')));
+    await page.keyboard.press('v');
+    await desk.menu('Save');
+    await expect.poll(async () => Object.keys((await disk(fixture.file)).arrows).length).toBe(4);
+    await select(['a', 'b', 'c', 'd', 'e']);
+    const cyclicCamera = await camera();
+    const cyclicBoard = await disk(fixture.file);
+    await tree.click();
+    await expect(page.getByRole('alert').filter({ hasText: 'cycle-free layout' })).toBeVisible();
+    await expect(page.locator('[data-box-id][data-cycle-witness]')).toHaveCount(3);
+    await expect(page.locator('[data-arrow-id][data-cycle-witness]')).toHaveCount(3);
+    await expect(selected).toHaveCount(5);
+    expect(await camera()).toBe(cyclicCamera);
+    expect(await disk(fixture.file)).toEqual(cyclicBoard);
+    await close(desk.app);
+    desk = undefined;
+    passed = true;
+  } finally {
+    if (desk) await close(desk.app, true).catch(() => {});
+    if (passed) await rm(fixture.dir, { recursive: true, force: true });
+    else await info.attach('retained-fixture-directory', { body: fixture.dir, contentType: 'text/plain' });
+  }
+});
+
+test('managed crossing gaps exclude both paint and halo while the continuous shaft stays pickable', async ({}, info) => {
+  const initial: ActiveBoard = {
+    schemaVersion: 2,
+    boxes: {
+      left: { x: 45, y: 190, width: 65, text: 'Left' },
+      right: { x: 450, y: 190, width: 65, text: 'Right' },
+      top: { x: 245, y: 45, width: 65, text: 'Top' },
+      bottom: { x: 245, y: 350, width: 65, text: 'Bottom' },
+    },
+    arrows: {
+      a: { from: 'left', to: 'right', color: 'red' },
+      b: { from: 'top', to: 'bottom', color: 'blue' },
+    },
+    trees: {
+      horizontal: { layout: 'graph', x: 0, y: 0, members: ['left', 'right'] },
+      vertical: { layout: 'tree', x: 0, y: 0, members: ['top', 'bottom'], order: { roots: ['top'], children: { top: ['bottom'] } } },
+    },
+  };
+  const fixture = await workspace(initial, false);
+  let desk: Desktop | undefined;
+  let passed = false;
+  try {
+    desk = await fixture.launch();
+    const { page } = desk;
+    const painted = page.locator('[data-arrow-id="a"]');
+    const gap = async (fraction = .28) => painted.evaluate((element, fraction) => {
+      const path = element as SVGPathElement;
+      const commands = path.getAttribute('d')!.trim().split(/\s+/);
+      if (commands[0] !== 'M' || commands[3] !== 'L' || commands[6] !== 'M') throw new Error('Expected a split straight shaft');
+      const x = Number(commands[4]) + (Number(commands[7]) - Number(commands[4])) * fraction;
+      const point = new DOMPoint(x, Number(commands[5]));
+      const screen = point.matrixTransform(path.getScreenCTM()!);
+      return { x: screen.x, y: screen.y, pathX: point.x, pathY: point.y };
+    }, fraction);
+    await expect(painted).toHaveAttribute('d', /^M [^Q]+ M [^Q]+ M /);
+    const center = await gap(.5);
+    await page.mouse.click(center.x, center.y);
+    await expect(page.locator('[data-arrow-id][data-selection]')).toHaveCount(1);
+    const hit = await gap();
+    await page.mouse.click(hit.x, hit.y);
+    await expect(painted).toHaveAttribute('data-selection', 'true');
+    const halo = page.locator('.wb-connector-selection');
+    await expect(halo).toHaveCount(1);
+    await expect(halo).toHaveAttribute('d', (await painted.getAttribute('d'))!);
+    for (const [surface, accent] of [['#16181c', '#76afff'], ['#f9f9fb', '#2549b1']]) {
+      await page.evaluate(([surface, accent]) => {
+        document.documentElement.style.setProperty('--wb-surface', surface);
+        document.documentElement.style.setProperty('--wb-selection', accent);
+      }, [surface, accent]);
+      const clear = await page.locator('[data-arrow-id="a"], .wb-connector-selection').evaluateAll((elements, hit) =>
+        elements.every(element => !(element as SVGPathElement).isPointInStroke(new DOMPoint(hit.pathX, hit.pathY))), hit);
+      expect(clear).toBe(true);
+    }
+
+    const zoom = page.getByRole('button', { name: 'Zoom 100%' });
+    await zoom.click();
+    await page.getByRole('button', { name: 'Zoom In', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Zoom 100%' })).toHaveCount(0);
+    const zoomed = await gap();
+    expect(zoomed.pathX).toBeGreaterThan(110);
+    await expect(halo).toHaveAttribute('d', (await painted.getAttribute('d'))!);
+    expect(await disk(fixture.file)).toEqual(initial);
     await close(desk.app);
     desk = undefined;
     passed = true;

@@ -109,8 +109,11 @@ describe('scope layout runtime', () => {
     expect(clock.callbacks.size).toBe(0);
     expect(runtime.begin('left', ['a', 'q'])).toBe(true);
     expect(runtime.begin('right', ['b'])).toBe(false);
+    const held = latest();
+    expect(start.settled).toBe(true);
+    expect(held).toEqual({ ...start, settled: false });
     expect(runtime.pin('left', { a: start.positions.a, q: start.positions.q })).toBe(true);
-    expect(latest()).toBe(start);
+    expect(latest()).toBe(held);
     expect(runtime.sleeping).toBe(true);
     const pins = { a: { x: 190.1234, y: 100.1 }, q: { x: 210.4, y: 10.5 } };
     runtime.pin('left', pins);
