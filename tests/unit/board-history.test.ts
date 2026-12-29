@@ -5,15 +5,15 @@ import { deflateRawSync } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { BoardHistory, CHECKPOINT_MS } from '../../src/main/board-history';
-import { parseBoard, serializeBoard, type Board } from '../../src/shared/board';
+import { parseBoard, serializeBoard, type Board, type LegacyBoard } from '../../src/shared/board';
 import { moveNodes } from '../../src/shared/commands';
 import type { UntitledHistoryIdentity } from '../../src/shared/workspace-session';
 
-const fixture = (n: number): Board => ({ schemaVersion: 1, boxes: { a: { x: 0, y: 0, text: String(n) } }, arrows: {} });
+const fixture = (n: number): LegacyBoard => ({ schemaVersion: 1, boxes: { a: { x: 0, y: 0, text: String(n) } }, arrows: {} });
 let dir: string;
 let histories: BoardHistory[];
 let time: number;
-function open(file = 'first', board = fixture(0), recovered?: UntitledHistoryIdentity) {
+function open(file = 'first', board: Board = fixture(0), recovered?: UntitledHistoryIdentity) {
   const store = new BoardHistory(dir, file ? join(dir, file) : null, board, () => time, recovered);
   histories.push(store);
   return store;
@@ -178,7 +178,7 @@ it('rejects a stale writer without damaging redo', () => {
   expect(step(first, 'redo')).toBe('1');
 });
 
-function grouped(x: number, text = 'A'): Board {
+function grouped(x: number, text = 'A'): LegacyBoard {
   return {
     schemaVersion: 1,
     boxes: { a: { x, y: 0, text }, b: { x: 10, y: 20, text: 'B' }, note: { x: 8, y: 9, text: 'Note' } },

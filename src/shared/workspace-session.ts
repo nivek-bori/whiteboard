@@ -61,7 +61,7 @@ export interface UntitledHistoryIdentity {
   scopes?: { path: string[]; track: string; document: string }[];
 }
 
-export type WorkspaceDocument = { id: string } & ({ path: string } | { board?: Board; history?: UntitledHistoryIdentity });
+export type WorkspaceDocument = { id: string } & ({ path: string; boardFormat?: 2 } | { board?: Board; history?: UntitledHistoryIdentity });
 
 export interface WorkspaceSession {
   version: 1;

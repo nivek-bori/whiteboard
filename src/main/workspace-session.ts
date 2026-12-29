@@ -1,20 +1,35 @@
-import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
-import { basename, isAbsolute, join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { validateBoard } from '../shared/board';
 import { isPaneId } from '../shared/ipc';
 import type { Box } from '../shared/pane-layout';
 import {
   checkedBounds, checkedUntitledHistory, checkedWorkspaceLayout, maxWorkspacePanes, pruneWorkspace, record,
-  type WorkspaceDocument, type WorkspaceSession,
+  type UntitledHistoryIdentity, type WorkspaceDocument, type WorkspaceSession,
 } from '../shared/workspace-session';
 import { writePreference } from './write-preference';
-import { BoardFile, errorMessage, readBoardFile } from './board-file';
+import { BoardFile, errorMessage, preserveLegacyFile, readBoardFile, type OpenFile } from './board-file';
+import { HistorySession } from './history-session';
+import { migrateLegacyBoard } from '../shared/board-topology';
 import { isSameFile } from './pane-documents';
 
 const filename = 'last-workspace.json';
 const maxBytes = 32 * 1024 * 1024;
 
-export function readWorkspace(userData: string): { session?: WorkspaceSession; notices: string[] } {
+export function isIsolatedV2Profile(profile: string, temporaryRoot = tmpdir()) {
+  if (!profile) return false;
+  try {
+    const absolute = resolve(profile);
+    const canonical = lstatSync(absolute, { throwIfNoEntry: false }) ? realpathSync(absolute)
+      : join(realpathSync(dirname(absolute)), basename(absolute));
+    const location = relative(realpathSync(temporaryRoot), canonical);
+    return !!location && !isAbsolute(location) && location !== '..' && !location.startsWith('..' + sep);
+  } catch { return false; }
+}
+
+export function readWorkspace(userData: string, keepDigest = false): { session?: WorkspaceSession; notices: string[]; digest?: string } {
   let fd: number | undefined;
   try {
     fd = openSync(join(userData, filename), constants.O_RDONLY | constants.O_NONBLOCK);
@@ -43,7 +58,7 @@ export function readWorkspace(userData: string): { session?: WorkspaceSession; n
       if (!entry || !isPaneId(entry.id) || documents.has(entry.id)) continue;
       if ('path' in entry) {
         if (typeof entry.path === 'string' && entry.path.length <= 4096 && !entry.path.includes('\0') && isAbsolute(entry.path)) {
-          documents.set(entry.id, { id: entry.id, path: entry.path });
+          documents.set(entry.id, { id: entry.id, path: entry.path, ...(entry.boardFormat === 2 && { boardFormat: 2 }) });
         }
       } else {
         try {
@@ -58,6 +73,7 @@ export function readWorkspace(userData: string): { session?: WorkspaceSession; n
     return {
       session: available && { version: 1, layout: available, documents: [...documents.values()], bounds: checkedBounds(value.bounds) },
       notices,
+      ...(keepDigest && { digest: createHash('sha256').update(bytes).digest('hex') }),
     };
   } catch (error) {
     return { notices: fd === undefined && (error as NodeJS.ErrnoException).code === 'ENOENT'
@@ -67,9 +83,12 @@ export function readWorkspace(userData: string): { session?: WorkspaceSession; n
   }
 }
 
-export function saveWorkspace(userData: string, session: WorkspaceSession) {
+export function saveWorkspace(userData: string, session: WorkspaceSession, expectedDigest?: string) {
   if (Buffer.byteLength(JSON.stringify(session)) > maxBytes) {
     throw new Error('The workspace is too large to restore. Save larger untitled boards as files before closing.');
+  }
+  if (expectedDigest && createHash('sha256').update(readFileSync(join(userData, filename))).digest('hex') !== expectedDigest) {
+    throw new Error('The saved workspace changed after its migration backup was created.');
   }
   writePreference(userData, filename, session);
 }
@@ -78,17 +97,70 @@ export async function reopenWorkspace(
   session: WorkspaceSession,
   openablePath: (path: string) => Promise<string>,
   publish: (source: BoardFile) => void,
+  active?: {
+    userData: string;
+    digest?: string;
+    open: (file: OpenFile) => Promise<BoardFile>;
+    notice: (source: BoardFile, removed: ReturnType<typeof migrateLegacyBoard>['removedEdges'], backup?: string) => string;
+  },
 ) {
   const { layout } = session;
   const sources = new Map<string, BoardFile>();
   const named: BoardFile[] = [];
   const notices: string[] = [];
   const used = new Set(layout.panes.map(pane => pane.document));
+  if (!active && session.documents.some(document => used.has(document.id) && !('path' in document) &&
+    document.board?.schemaVersion === 2)) {
+    notices.push('The saved workspace contains an untitled version 2 whiteboard. Its recovery snapshot is preserved.');
+    return { layout: undefined, sources, notices, preserveSnapshot: true, migrationDigest: undefined };
+  }
+  const historyDirectory = active && join(active.userData, 'history');
+  const converting = session.documents.some(document => used.has(document.id) && !('path' in document) &&
+    document.board?.schemaVersion === 1);
+  let workspaceBackup: Awaited<ReturnType<typeof preserveLegacyFile>> | undefined;
+  if (active && historyDirectory && converting) {
+    if (!active.digest) throw new Error('The original workspace snapshot is unavailable.');
+    workspaceBackup = await preserveLegacyFile(join(active.userData, filename), active.digest, historyDirectory, filename);
+  }
   for (const document of session.documents) {
     if (!used.has(document.id)) continue;
     if (!('path' in document)) {
-      const history = document.board && checkedUntitledHistory(document.history, document.id);
-      sources.set(document.id, new BoardFile(null, publish, document.board, history));
+      try {
+        const history = document.board && checkedUntitledHistory(document.history, document.id);
+        if (!active || !historyDirectory) {
+          sources.set(document.id, new BoardFile(null, publish, document.board, history));
+          continue;
+        }
+        const board = document.board;
+        if (!board || board.schemaVersion === 2) {
+          sources.set(document.id, BoardFile.openActive(null, publish, board, history));
+          continue;
+        }
+        if (!workspaceBackup) throw new Error('The original workspace snapshot is unavailable.');
+        let legacy: UntitledHistoryIdentity | undefined;
+        let restored = board;
+        if (history) {
+          const archive = new HistorySession(historyDirectory, null, board, history, [], undefined, true);
+          try {
+            const latest = archive.recoverBoard();
+            if (latest.schemaVersion === 1) {
+              restored = latest;
+              legacy = history;
+            }
+          } catch {
+            notices.push('An untitled whiteboard was recovered from its workspace snapshot.');
+          } finally { archive.close(); }
+        }
+        const { board: converted, removedEdges } = migrateLegacyBoard(restored);
+        const source = BoardFile.openActive(null, publish, converted);
+        const journal = new HistorySession(historyDirectory, null, converted, undefined, [], legacy);
+        try { journal.flush(); } catch (error) { journal.close(); throw error; }
+        source.history = journal;
+        sources.set(document.id, source);
+        notices.push(active.notice(source, removedEdges, workspaceBackup.boardFile));
+      } catch (error) {
+        notices.push(`Couldn’t reopen an untitled whiteboard. ${errorMessage(error)}`);
+      }
       continue;
     }
     try {
@@ -98,15 +170,22 @@ export async function reopenWorkspace(
         if (await isSameFile(candidate.currentPath!, path)) { source = candidate; break; }
       }
       if (!source) {
-        source = new BoardFile(await readBoardFile(path), publish);
+        const raw = await readBoardFile(path);
+        if (document.boardFormat === 2 && raw.revision.board.schemaVersion !== 2) {
+          throw new Error('This workspace expected a version 2 whiteboard. The disk copy uses a different whiteboard format.');
+        }
+        source = active ? await active.open(raw) : new BoardFile(raw, publish);
         named.push(source);
+      } else if (document.boardFormat === 2 && source.diskFormat !== 2) {
+        throw new Error('This workspace expected a version 2 whiteboard. The disk copy uses a different whiteboard format.');
       }
       sources.set(document.id, source);
     } catch (error) {
       notices.push(`Couldn’t reopen “${basename(document.path)}”. ${errorMessage(error)}`);
     }
   }
-  return { layout: pruneWorkspace(layout, layout.panes.filter(pane => sources.has(pane.document))), sources, notices };
+  return { layout: pruneWorkspace(layout, layout.panes.filter(pane => sources.has(pane.document))), sources, notices,
+    preserveSnapshot: false, migrationDigest: workspaceBackup?.digest };
 }
 
 export function clampWorkspaceBounds(bounds: Box, display: Box): Box {

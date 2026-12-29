@@ -1,4 +1,5 @@
 import { type Board } from '../shared/board';
+import { migrateLegacyBoard } from '../shared/board-topology';
 import type { HistoryStep } from '../shared/board-history';
 import { boardAtPath, sameStructure, setBoardAtPath, stripSubboards, subboardPaths } from '../shared/subboard';
 import type { UntitledHistoryIdentity } from '../shared/workspace-session';
@@ -22,11 +23,12 @@ export class HistorySession {
   private readonly scopes = new Map<string, { path: string[]; history: HistorySession }>();
 
   constructor(private readonly directory: string, private path: string | null, initial: Board,
-    private readonly recovered?: UntitledHistoryIdentity, private readonly boardPath: readonly string[] = []) {
+    private readonly recovered?: UntitledHistoryIdentity, private readonly boardPath: readonly string[] = [], private readonly legacyRecovery?: UntitledHistoryIdentity,
+    private readonly preserveRecovery = false) {
     this.board = initial;
     this.initialPath = path;
     this.initial = stripSubboards(initial);
-    for (const { path } of recovered?.scopes ?? []) this.scope(path);
+    for (const { path } of recovered?.scopes ?? legacyRecovery?.scopes ?? []) this.scope(path);
   }
 
   private get children() { return [...this.scopes.values()].map(({ history }) => history); }
@@ -38,8 +40,9 @@ export class HistorySession {
     let scope = this.scopes.get(key);
     if (!scope) {
       const recovered = this.recovered?.scopes?.find(entry => entry.path.join('/') === key);
+      const legacy = this.legacyRecovery?.scopes?.find(entry => entry.path.join('/') === key);
       scope = { path: [...path], history: new HistorySession(this.directory,
-        this.path, stripSubboards(boardAtPath(board, path)), recovered, path) };
+        this.path, stripSubboards(boardAtPath(board, path)), recovered, path, legacy, this.preserveRecovery) };
       this.scopes.set(key, scope);
     }
     return scope.history;
@@ -47,7 +50,7 @@ export class HistorySession {
 
   flush() {
     try {
-      this.store ??= new BoardHistory(this.directory, this.initialPath, this.initial, undefined, this.recovered, this.boardPath);
+      this.store ??= new BoardHistory(this.directory, this.initialPath, this.initial, undefined, this.recovered, this.boardPath, this.legacyRecovery, this.preserveRecovery);
       while (this.pending.length) {
         const op = this.pending[0];
         if (op.type === 'record') this.store.record(op.board, op.external);
@@ -72,6 +75,7 @@ export class HistorySession {
 
   record(board: Board, external: boolean) {
     const previous = this.board;
+    if (board.schemaVersion !== previous.schemaVersion) throw new Error('This revision uses a different whiteboard format.');
     this.board = board;
     const paths = new Map([...subboardPaths(previous), ...subboardPaths(board)].map(path => [path.join('/'), path]));
     for (const path of paths.values()) {
@@ -97,6 +101,12 @@ export class HistorySession {
   prepare(direction: HistoryStep) {
     this.plan = this.flush().plan(direction) ?? undefined;
     return this.plan?.board;
+  }
+
+  editableVersion(id: number) {
+    const preview = this.flush().preview(id);
+    return this.board.schemaVersion === 2 && preview.schemaVersion === 1
+      ? migrateLegacyBoard(preview) : { board: preview, removedEdges: [] };
   }
 
   checkpointIfDue(): boolean {
@@ -134,8 +144,11 @@ export class HistorySession {
 
   private relocate(type: 'bind' | 'move-path', destination: string) {
     if (!this.boardPath.length) {
-      const storedPaths = this.path ? this.store?.scopedPaths(this.path) ?? [] : [];
-      for (const path of [...subboardPaths(this.board), ...storedPaths]) this.scope(path);
+      const mergingDestination = type === 'bind' && this.board.schemaVersion === 2;
+      const store = this.store ?? (mergingDestination ? this.flush() : undefined);
+      const storedPaths = this.path ? store?.scopedPaths(this.path) ?? [] : [];
+      const destinationPaths = mergingDestination ? store?.scopedPaths(destination) ?? [] : [];
+      for (const path of [...subboardPaths(this.board), ...storedPaths, ...destinationPaths]) this.scope(path);
     }
     this.path = destination;
     for (const child of this.children) child.relocate(type, destination);

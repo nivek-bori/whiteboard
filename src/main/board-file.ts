@@ -1,12 +1,15 @@
-import type { HistorySession } from './history-session';
+import { HistorySession } from './history-session';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID, type Hash } from 'node:crypto';
 import { constants, linkSync, lstatSync, readdirSync, unlinkSync, watch } from 'node:fs';
 import type { BigIntStats, FSWatcher } from 'node:fs';
-import { access, link, lstat, open, readFile, rename, unlink, type FileHandle } from 'node:fs/promises';
+import { access, link, lstat, mkdir, mkdtemp, open, readFile, rename, rm, unlink, type FileHandle } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
+import { backup, DatabaseSync } from 'node:sqlite';
 import { emptyBoard, parseBoard, parseBoardFile, serializeBoard } from '../shared/board';
-import type { Board } from '../shared/board';
+import type { ActiveBoard, Board } from '../shared/board';
+import { migrateLegacyBoard } from '../shared/board-topology';
+import { subboardPaths } from '../shared/subboard';
 import { imageIds, imageInfo, MAX_EMBEDDED_BASE64 } from '../shared/board-image';
 import { dataUrlPrefix, decodeImages, embeddedSize, lookup, readImage } from './image-store';
 import type { DocumentState, EditorUpdate, ReloadResponse } from '../shared/ipc';
@@ -37,9 +40,59 @@ export interface Revision {
   section?: ImageSection;
 }
 
-interface OpenFile {
+export interface OpenFile {
   path: string;
   revision: Revision;
+}
+
+interface LegacyBackup {
+  source: string;
+  digest: string;
+  boardFile: string;
+  historyFile: string;
+}
+
+const activation = Symbol('explicit legacy activation');
+
+async function syncFile(path: string, content?: Buffer) {
+  const handle = await open(path, content ? 'wx' : 'r+', 0o600);
+  try {
+    if (content) await handle.writeFile(content);
+    await handle.sync();
+  } finally { await handle.close(); }
+}
+
+export async function preserveLegacyFile(source: string, sourceDigest: string, historyDirectory: string, name: string): Promise<LegacyBackup> {
+  const { bytes } = await readStamped(source);
+  if (digest(bytes) !== sourceDigest) throw new TargetChanged(source);
+
+  await mkdir(historyDirectory, { recursive: true, mode: 0o700 });
+  const directory = await mkdtemp(join(historyDirectory, 'legacy-'));
+  const receipt = {
+    source,
+    digest: sourceDigest,
+    boardFile: join(directory, name),
+    historyFile: join(directory, 'board-history.sqlite'),
+  };
+  try {
+    await syncFile(receipt.boardFile, bytes);
+    const database = new DatabaseSync(join(historyDirectory, 'board-history.sqlite'));
+    try {
+      await backup(database, receipt.historyFile);
+    } finally { database.close(); }
+    await syncFile(receipt.historyFile);
+    const current = await captureDestination(source);
+    if (current.expected.digest !== receipt.digest) throw new TargetChanged(source);
+    await syncFile(join(directory, 'receipt.json'), Buffer.from(JSON.stringify(receipt)));
+    for (const path of [directory, historyDirectory]) {
+      const handle = await open(path, 'r');
+      try { await handle.sync(); } finally { await handle.close(); }
+    }
+  } catch (error) {
+    await rm(directory, { recursive: true, force: true }).catch(() => {});
+    throw error;
+  }
+  return receipt;
 }
 
 function isErrorCode(error: unknown, code: string) {
@@ -356,30 +409,66 @@ export class BoardFile {
   private autosavePauses = 0;
   private autosaveQueued = false;
   private io: Promise<unknown> = Promise.resolve();
+  private readonly legacyBackup?: LegacyBackup;
 
   // Track active typing for conflict fencing; every accepted input is journaled.
   private pendingTextEdit: string | null = null;
 
   // Keep the pre-reload baseline until the editor acknowledges applying a live
   // reload. A local gesture and the notification can cross in transit.
-  private pendingReload: { previous: Revision; fenced: boolean } | null = null;
+  private pendingReload: { previous: Revision; board: Board; fenced: boolean } | null = null;
 
   constructor(
     initial: OpenFile | null,
     private readonly onChange: (document: BoardFile) => void,
     recovered?: Board,
     readonly recoveredHistory?: UntitledHistoryIdentity,
+    migration?: { mode: typeof activation; board: ActiveBoard; backup?: LegacyBackup },
   ) {
     this.path = initial?.path ?? null;
     this.accepted = initial?.revision ?? null;
-    this.board = initial?.revision.board ?? recovered ?? emptyBoard();
+    this.board = migration?.board ?? initial?.revision.board ?? recovered ?? emptyBoard();
+    this.legacyBackup = migration?.backup;
+    if (migration?.mode !== activation) BoardFile.requireEditableFormat(this.board);
     if (!initial && recovered) this.generation = 1;
   }
 
+  static openActive(initial: OpenFile | null, onChange: (document: BoardFile) => void, recovered?: ActiveBoard,
+    identity?: UntitledHistoryIdentity) {
+    const board = initial?.revision.board ?? recovered ?? emptyBoard(2);
+    if (board.schemaVersion !== 2) throw new Error('Select a version 2 whiteboard.');
+    return new BoardFile(initial, onChange, recovered, identity, { mode: activation, board });
+  }
+
+  static requireEditableFormat(board: Board) {
+    if (board.schemaVersion !== 1) throw new Error('Editing this whiteboard format is currently unavailable.');
+  }
+
+  static async activateLegacy(source: OpenFile, historyDirectory: string, onChange: (document: BoardFile) => void) {
+    if (source.revision.board.schemaVersion !== 1) throw new Error('Select a version 1 whiteboard to migrate.');
+    const { board, removedEdges } = migrateLegacyBoard(source.revision.board);
+    const backup = await preserveLegacyFile(source.path, source.revision.digest, historyDirectory, 'source.whiteboard');
+    const history = new HistorySession(historyDirectory, source.path, board);
+    try {
+      const stored = history.flush().scopedPaths(source.path);
+      for (const path of [...subboardPaths(board), ...stored]) history.scope(path);
+      history.flush();
+    } catch (error) { history.close(); throw error; }
+    const document = new BoardFile(source, onChange, undefined, undefined, { mode: activation, board, backup });
+    document.history = history;
+    return { document, removedEdges, backup };
+  }
+
+  private get migrationPending() {
+    return this.accepted?.board.schemaVersion === 1 && this.board.schemaVersion === 2;
+  }
+
   get currentPath() { return this.path; }
+  get diskFormat() { return this.accepted?.board.schemaVersion; }
   adoptRecoveredBoard(board: Board) {
     if (this.path !== null || !this.recoveredHistory || this.active || this.pendingTextEdit !== null || this.closed) return;
     const restored = parseBoard(JSON.stringify(board));
+    if (restored.schemaVersion !== this.board.schemaVersion) return;
     if (serializeBoard(restored) === serializeBoard(this.board)) return;
     this.board = restored;
     this.generation++;
@@ -478,7 +567,7 @@ export class BoardFile {
   }
 
   private canAutosave() {
-    return !this.closed && this.autosavePauses === 0 && this.path !== null && (this.dirty || this.imageRewrite()) &&
+    return !this.closed && this.autosavePauses === 0 && this.path !== null && (this.dirty || (!this.migrationPending && this.imageRewrite())) &&
       !this.diskIssue && !this.saveError && !this.history?.error;
   }
 
@@ -521,7 +610,7 @@ export class BoardFile {
     const pending = this.pendingReload;
     if (!pending || pending.fenced) return;
     this.accepted = pending.previous;
-    this.board = pending.previous.board;
+    this.board = pending.board;
     pending.fenced = true;
     this.localConflict();
   }
@@ -543,6 +632,7 @@ export class BoardFile {
     }
     if (newer && update.board === undefined) return;
     const board = newer ? parseBoard(JSON.stringify(update.board)) : undefined;
+    if (board && board.schemaVersion !== this.board.schemaVersion) return;
     if (update.revision < this.revision && (update.active || update.generation > this.generation ||
         update.activityVersion > this.activityVersion)) {
       this.fenceReload();
@@ -585,7 +675,7 @@ export class BoardFile {
     const board = response.board === undefined ? undefined : parseBoard(JSON.stringify(response.board));
     this.fenceReload();
     this.pendingReload = null;
-    if (board && Number.isSafeInteger(response.generation) && response.generation >= this.generation) {
+    if (board && board.schemaVersion === this.board.schemaVersion && Number.isSafeInteger(response.generation) && response.generation >= this.generation) {
       // At the same generation this can echo a text preview already received.
       if (response.generation > this.generation || this.pendingTextEdit === null) {
         this.finishTextEdit();
@@ -603,7 +693,7 @@ export class BoardFile {
 
   private installRevision(revision: Revision, loadKind: 'external' | 'use-disk') {
     this.pendingReload = loadKind === 'external' && this.accepted
-      ? this.pendingReload ?? { previous: this.accepted, fenced: false }
+      ? this.pendingReload ?? { previous: this.accepted, board: this.board, fenced: false }
       : null;
     if (loadKind === 'use-disk') {
       this.pendingTextEdit = null;
@@ -633,9 +723,26 @@ export class BoardFile {
     if (this.closed || !path || !this.accepted) return false;
 
     try {
-      const read = await readBoardFile(path, useDisk ? undefined : this.accepted);
+      const read = await readBoardFile(path, useDisk || this.migrationPending ? undefined : this.accepted);
       if (this.closed) return false;
       const incoming = read.revision;
+      if (this.migrationPending && incoming.board.schemaVersion === 1) {
+        if (incoming.digest !== this.legacyBackup?.digest) {
+          this.localConflict();
+          this.changed();
+          return false;
+        }
+        this.accepted = incoming;
+        if (this.diskIssue) {
+          this.diskIssue = null;
+          this.scheduleSave();
+          this.changed();
+        }
+        return true;
+      }
+      if (incoming.board.schemaVersion !== this.board.schemaVersion) {
+        throw new Error('The disk copy uses a different whiteboard format.');
+      }
       if (useDisk) {
         this.active = false;
         this.installRevision(incoming, 'use-disk');
@@ -686,7 +793,7 @@ export class BoardFile {
   private async saveCurrent(automatic: boolean): Promise<WriteResult> {
     if (this.closed || !this.path || !this.accepted || (automatic && !this.canAutosave())) return 'blocked';
     if (!await this.reconcile() || (automatic && !this.canAutosave())) return 'blocked';
-    if (!this.dirty && !this.imageRewrite()) {
+    if (!this.dirty && !this.imageRewrite() && !this.migrationPending) {
       try { this.history?.flush(); } catch (error) { this.reportSaveError(error); return 'failed'; }
       this.saveError = null;
       this.changed();
@@ -724,7 +831,7 @@ export class BoardFile {
         throw new Error('Finish the current edit or resolve the file issue before renaming.');
       }
       this.history?.flush();
-      if (this.dirty && await this.write({ path, expected: { digest: this.accepted.digest, stamp: this.accepted.stamp } }, false) !== 'saved') {
+      if ((this.dirty || this.migrationPending) && await this.write({ path, expected: { digest: this.accepted.digest, stamp: this.accepted.stamp } }, false) !== 'saved') {
         throw new Error(this.snapshot().saveError ?? 'Save this whiteboard before renaming.');
       }
       if (this.blocksCodexEdits || this.dirty) throw new Error('The whiteboard changed during rename. Try again.');
@@ -766,7 +873,12 @@ export class BoardFile {
     this.failedDestination = null;
     this.changed();
     try {
-      const { digest, stamp, section } = await writeBoardFile(destination, canonical, ids, switchPath ? undefined : this.accepted ?? undefined, this.path);
+      if (!switchPath && this.migrationPending && (destination.path !== this.legacyBackup?.source ||
+          destination.expected.digest !== this.legacyBackup.digest)) throw new TargetChanged(destination.path);
+      const target = !switchPath && this.migrationPending
+        ? { path: destination.path, expected: { digest: this.legacyBackup!.digest } }
+        : destination;
+      const { digest, stamp, section } = await writeBoardFile(target, canonical, ids, switchPath ? undefined : this.accepted ?? undefined, this.path);
       if (this.closed) return 'blocked';
       this.accepted = { digest, canonical, board, stamp, section };
       wroteDestination = true;

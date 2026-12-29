@@ -2,8 +2,8 @@
 
 ## Entry gate and scope
 
-- **Status:** implementation contract only; no production code or v2 files changed by this document.
-- **Start after:** the coordinator accepts Phase 1 feasibility evidence and the user resolves whether deliberate reordering uses drag-start sibling thresholds or moving-sibling positions. The earlier replay review is superseded because solver fallback affected its observed reorder. Do not treat a request to continue as that unanswered decision.
+- **Status:** model and writer foundation implemented on `feat/tree-graph-model`; isolated activation and history integration are under packaged review. Normal launches remain v1. Live physics is not enabled.
+- **Review boundary:** Phase 1 feasibility evidence supports implementing the versioned foundation behind isolated activation. The current prototype uses drag-start sibling thresholds with bounded local yielding. Its ordering interaction remains under user review; the foundation does not finalize that interaction policy or enable production migration.
 - **Authority:** `TREE_GRAPH_EXECUTION.md` contains the latest decisions. Tree crossings below 30° are forbidden; Graph may retain shallow crossings. Crossing geometry belongs to later routing work, not persisted topology validation.
 - **Deliverable:** version-preserving readers, strict v2 validation, explicit legacy activation, shared topology commands, all writer guards, immutable legacy history access, and protected first v2 writes.
 - **Excluded:** live physics, pose-amendment IPC, new mode controls, crossing paint, and motion tuning. These are later phases.

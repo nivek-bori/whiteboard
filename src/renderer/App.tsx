@@ -51,6 +51,7 @@ export default function App() {
   const [modelPicker, setModelPicker] = useState(false);
   const [drag,setDrag] = useState<Drag|null>(null);
   const [error,setError] = useState('');
+  const [notice,setNotice] = useState('');
   const pending = useRef(false);
   const [busy,setBusy] = useState(false);
   const [restoredPane,setRestoredPane] = useState<string|null>(null);
@@ -285,12 +286,16 @@ export default function App() {
   },[binding,blocked]);
   useEffect(()=>{
     let mounted=true;
-    const offState=window.boards.onState(next=>hub.receive(next));
+    const offState=window.boards.onState(next=>{
+      hub.receive(next);
+      if (next.notice) setNotice(next.notice);
+    });
     const offReplace=window.boards.onPaneReplace(({paneId,state})=>{
       hub.bind(paneId,state);
       hub.focus(paneId,true);
       setPlacement(null);setModelPicker(false);setNaming(false);
       setNavigation(null);setDrag(null);setError('');
+      setNotice(state.notice ?? '');
       focusView(paneId);
     });
     const offCapture=window.boards.onWorkspaceCaptureCancelled(()=>{
@@ -556,6 +561,7 @@ export default function App() {
     {modelPicker && dialogOwner && createPortal(<ModelPicker onDismiss={()=>setModelPicker(false)}/>,dialogOwner)}
     {naming && state && dialogOwner && createPortal(<NamedVersionDialog token={state.token} ownerPath={boardPath} onDismiss={()=>{setNaming(false);restoreFocus();}}/>,dialogOwner)}
     {error && <div className="pane-error" role="alert">{error}<button onClick={()=>setError('')} aria-label="Dismiss error">×</button></div>}
+    {!error && notice && <div className="pane-error" role="status">{notice}<button onClick={()=>setNotice('')} aria-label="Dismiss notice">×</button></div>}
     {settings && <div className="workspace-settings-host">
       <WorkspaceSettings onDismiss={closeSettings} connection={connection}/>
     </div>}
