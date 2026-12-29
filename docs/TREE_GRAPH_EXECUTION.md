@@ -23,6 +23,8 @@ The three prototype workstreams own separate files. Packaging and git commits ar
 ## User decisions
 
 - 2026-12-28: prototype the plan's parent-local shared-child ordering policy; review its behavior before finalizing the v2 format.
+- 2026-12-28 confirmed after prototype refinement: use siblings' positions at drag start for deliberate reorder, even if they yield during the gesture. Update each affected parent's list for one physical shared child; do not change connections.
+- 2026-12-28 confirmed mode selection: enable switching only if every selected group is complete. Every object in each selected component must be selected; arrow selection does not determine eligibility. Any partial selected component disables switching for the whole selection.
 - 2026-12-28: crossing gaps apply only to arrow–arrow crossings; arrows must continue routing around boxes. Ordinary gaps apply at exactly 30 degrees and above.
 - 2026-12-28: the user explicitly forbids Tree crossings below 30 degrees. This supersedes the source plan's D24 and optional sub-30-degree adjustment policy. Graph arrows stay straight and may retain crossings below 30 degrees permanently. The minimum-angle rule is Tree-only. Full route validation must include this constraint; numeric tuning cannot weaken it.
 - Exceptional blocked-route presentation is not approved by the crossing discussion; preserve existing unavailable-route reporting during the prototype.
@@ -39,7 +41,7 @@ The three prototype workstreams own separate files. Packaging and git commits ar
 
 ## Integration gates
 
-- Phase 2 foundation is staged behind isolated developer activation following the history/version inspection. Shared-child ordering interaction remains under review before final production activation.
+- Phase 2 foundation is staged behind isolated developer activation following the history/version inspection. The user confirmed drag-start ordering and parent-local shared-child updates; implementation, durability and performance gates still precede production activation.
 - Phase 2 packaged migration, ordinary v1 editing, and mixed-workspace recovery checks passed against application source `9ea43f7` with the final test harness in `f67aa4b`.
 - The Phase 3 runtime and renderer integration passed independent review. Application source `db39577` passed the relevant packaged legacy/model flows with the corrected persisted-box Shift-drag assertion. Phase 4 main persistence remains separate, uncommitted work pending recovery re-review and packaged managed checks.
 - Phase 4 must establish immediate release durability and same-action pose amendments before feature activation.
