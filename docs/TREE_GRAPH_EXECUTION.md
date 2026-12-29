@@ -27,6 +27,7 @@ The three prototype workstreams own separate files. Packaging and git commits ar
 - Exceptional blocked-route presentation is not approved by the crossing discussion; preserve existing unavailable-route reporting during the prototype.
 - 2026-12-28: nearby unheld objects should yield into available space without traveling far from their original positions, so dragging one node around a component cannot destroy the arrangement. Revisit unbounded displacement propagation under this refinement.
 - 2026-12-28 clarification: on release, the component adapts to the dropped node's new location and the space it left behind, settling into a nice spread. It does not simply restore every pre-drag coordinate or keep a distorted arrangement. Deliberately dragging a parent still carries its descendants; unrelated branches stay near their existing positions. Prototype this behavior before finalizing ordering authoring. Permanent global anchors are not established by this request.
+- 2026-12-28 far Graph drop clarification: the rest of the Graph stays near its existing area, and physics brings the released far-away node back toward the Graph. Do not anchor that node at the distant drop or stretch the entire component across the gap. Exact pointer tracking still holds during the drag. This exception does not cancel ordinary local reflow or Tree descendant carrying.
 
 ## Verified integration corrections
 
