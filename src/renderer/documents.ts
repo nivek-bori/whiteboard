@@ -1,5 +1,5 @@
 import type { RefObject } from 'react';
-import { emptyBoard, hasOwn, validateBoard, type Board } from '../shared/board';
+import { hasOwn, validateBoard, type Board } from '../shared/board';
 import { chatScopeKey, type CodexDraft } from '../shared/codex-chat';
 import type { ChatContextInsertion } from '../shared/chat-context';
 import type { EditorRequest, EditorUpdate, WindowState } from '../shared/ipc';
@@ -80,7 +80,6 @@ type ViewHandle = {
   getViewState?(): PaneViewState;
   restoreViewState?(state: PaneViewState): void;
 };
-const blankSubboard = emptyBoard();
 const samePath = (left: readonly string[], right: readonly string[]) =>
   left.length === right.length && left.every((part, index) => part === right[index]);
 
@@ -302,7 +301,7 @@ export class Documents {
     for (const [id, view] of this.bindings) {
       if (view.tool !== 'subwindow' || view.token !== token) continue;
       const path = view.ownerPath ?? (view.owner ? [view.owner] : []);
-      const board = boardAtPath(doc.local.board, path) ?? blankSubboard;
+      const board = boardAtPath(doc.local.board, path);
       const mounted = this.subwindowPorts.get(id);
       if (mounted && mounted.board !== board && (reloaded || !sameBoard(mounted.board, board))) {
         mounted.board = board;
@@ -362,8 +361,9 @@ export class Documents {
     if (!doc || next.sequence <= doc.state.sequence) return;
     const current = doc.local;
     if (next.revision > current.revision) {
-      const keep = next.loadKind === 'external' && (current.active || current.generation > next.generation ||
-        current.activityVersion > next.activityVersion);
+      const downgrade = current.board.schemaVersion === 2 && next.board.schemaVersion !== 2;
+      const keep = downgrade || (next.loadKind === 'external' && (current.active || current.generation > next.generation ||
+        current.activityVersion > next.activityVersion));
       current.revision = next.revision;
       if (!keep) {
         current.generation = next.generation;
@@ -374,7 +374,8 @@ export class Documents {
       }
       if (next.loadKind === 'external') window.boards.acknowledgeReload({ ...current, accepted: !keep });
     }
-    doc.state = next;
+    doc.state = current.board.schemaVersion === 2 && next.board.schemaVersion !== 2
+      ? { ...next, board: current.board } : next;
     this.render();
   }
 
@@ -458,13 +459,14 @@ export class Documents {
     const mounted = this.subwindowPorts.get(id);
     const path = view?.ownerPath ?? (view?.owner ? [view.owner] : []);
     if (!doc || view?.tool !== 'subwindow' || view.token !== token || !samePath(path, ownerPath) ||
-        mounted?.port !== port) return false;
+        mounted?.port !== port || subboard.schemaVersion !== doc.local.board.schemaVersion) return false;
     this.updateScope(doc, ownerPath, subboard, id, textEdit);
     return true;
   }
 
   private updateScope(doc: DocumentRecord, path: readonly string[], value: Board, origin?: string, textEdit?: string) {
     const previous = doc.local.board;
+    if (value.schemaVersion !== previous.schemaVersion) return;
     const { token } = doc.local;
     const keepOwners = new Set<string>();
     const keepChild = (scope: readonly string[] | undefined) => {
@@ -543,6 +545,8 @@ export class Documents {
         allowed = ids.every(key => !this.editor(key)?.isPointerActive());
       } else if (request.action === 'apply-history' || request.action === 'apply-codex') {
         if (doc.local.revision !== request.revision || doc.local.generation !== request.generation || doc.local.active) return;
+        if (request.board.schemaVersion !== doc.local.board.schemaVersion) return;
+        validateBoard(request.board);
         const path = request.path;
         const root = setBoardAtPath(doc.local.board, path, request.board);
         const scoped = boardAtPath(root, path);

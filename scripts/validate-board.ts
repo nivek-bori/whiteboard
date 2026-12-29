@@ -11,8 +11,9 @@ async function validate(path: string) {
     } catch {
       throw new Error('invalid UTF-8; save the file as UTF-8 JSON');
     }
-    await decodeImages(parseBoardFile(text).images);
-    console.log(`Valid board: ${path}`);
+    const { board, images } = parseBoardFile(text);
+    await decodeImages(images);
+    console.log(`Valid board (v${board.schemaVersion}): ${path}`);
   } catch (error) {
     console.error(`${path}: ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 1;

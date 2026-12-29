@@ -1,7 +1,8 @@
 import { assertAiEditAllowed } from '../shared/ai-protection';
 import Ajv from 'ajv';
 import { parseTree, type Node, type ParseError } from 'jsonc-parser';
-import { emptyBoard, hasOwn, serializeBoard, SUBBOARD_MAX_DEPTH, validateBoard, type Board } from '../shared/board';
+import { emptyBoard, hasOwn, serializeBoard, SUBBOARD_MAX_DEPTH, validateBoard, type ActiveBoard, type Board } from '../shared/board';
+import { preflightTopology, type TopologyEdit } from '../shared/board-topology';
 import { maxCodexAnswerLength } from '../shared/codex-chat';
 import { colors, fonts, type BoardColor, type BoardFont } from '../shared/board-style';
 import { marks, type Mark } from '../shared/inline-format';
@@ -162,9 +163,16 @@ function requireArrow(board: Board, id: string) {
 }
 
 function requireUnusedId(board: Board, id: string) {
-  if (hasOwn(board.boxes, id) || hasOwn(board.arrows, id) || (board.trees && hasOwn(board.trees, id))) {
+  if (hasOwn(board.boxes, id) || hasOwn(board.arrows, id) || (board.trees && hasOwn(board.trees, id)) ||
+      (board.schemaVersion === 2 && board.detached && hasOwn(board.detached, id))) {
     throw new Error(`ID “${id}” is already in use.`);
   }
+}
+
+function applyTopologyEdit(board: ActiveBoard, edit: TopologyEdit): ActiveBoard {
+  const result = preflightTopology(board, edit);
+  if (!result.ok) throw new Error(result.message);
+  return result.board;
 }
 
 function editArrow(
@@ -172,6 +180,10 @@ function editArrow(
 ): Board {
   const { kind, id, from, to } = edit;
   const redirect = kind === 'redirect-arrow';
+  if (board.schemaVersion === 2) {
+    return applyTopologyEdit(board, redirect ? { kind: 'redirect', id, from, to }
+      : { kind: 'connect', id, arrow: { from, to } });
+  }
   if (redirect) requireArrow(board, id);
   else requireUnusedId(board, id);
 
@@ -240,13 +252,15 @@ function applyOperation(board: Board, edit: Operation): Board {
       return updateBox(board, id, { x: edit.x, y: edit.y });
     case 'remove-box':
       requireBox(board, id);
-      return removeEntity(board, id);
+      return board.schemaVersion === 2 ? applyTopologyEdit(board, { kind: 'remove', ids: [id] }) : removeEntity(board, id);
     case 'add-arrow':
     case 'redirect-arrow':
       return editArrow(board, edit);
     case 'remove-arrow':
       requireArrow(board, id);
-      return removeEntity(board, id);
+      return board.schemaVersion === 2 ? applyTopologyEdit(board, { kind: 'remove', ids: [id] }) : removeEntity(board, id);
+    default:
+      throw new Error(invalidReply);
   }
 }
 
@@ -255,12 +269,13 @@ function applyScopedOperation(board: Board, edit: Operation, path: string[], dep
   const id = path[depth];
   requireBox(board, id);
   const owner = board.boxes[id];
-  const subboard = owner.subboard ?? emptyBoard();
+  const subboard = owner.subboard ?? emptyBoard(board.schemaVersion);
   const next = applyScopedOperation(subboard, edit, path, depth + 1);
   return next === subboard ? board : setSubboard(board, id, next);
 }
 
 export function applyCodexProposal(board: Board, authoredText: string, proposal: CodexProposal): Board {
+  if (!Array.isArray(proposal.operations)) throw new Error(invalidReply);
   if (proposal.operations.length === 0) return board;
   if (proposal.operations.length > maxCodexOperations) {
     throw new Error(`Codex proposed more than ${maxCodexOperations} board operations. Try a smaller edit.`);
@@ -273,6 +288,7 @@ export function applyCodexProposal(board: Board, authoredText: string, proposal:
   for (const [index, edit] of proposal.operations.entries()) {
     let path: string[] = [];
     try {
+      if (!hasOwn(proposal.operations, String(index)) || typeof edit !== 'object' || !edit) throw new Error(invalidReply);
       path = readBoardPath(edit);
       const next = applyScopedOperation(updated, edit, path);
       validateBoard(next);
@@ -281,7 +297,7 @@ export function applyCodexProposal(board: Board, authoredText: string, proposal:
     } catch (error) {
       const detail = error instanceof Error ? error.message : 'Invalid operation.';
       const location = path.length ? ` in subboard “${path.join(' / ')}”` : '';
-      throw new Error(`Codex board operation ${index + 1} (${edit.kind})${location} is invalid. ${detail}`);
+      throw new Error(`Codex board operation ${index + 1} (${edit?.kind ?? 'unknown'})${location} is invalid. ${detail}`);
     }
   }
   if (updated === board || serializeBoard(updated) === serializeBoard(board)) {

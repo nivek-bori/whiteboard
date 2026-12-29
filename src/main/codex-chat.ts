@@ -297,6 +297,9 @@ export function initCodexChat(options: CodexChatOptions) {
           }
           const candidate = applyCodexProposal(target, editAuthorization, proposal);
           const live = stripSubboards(boardAtPath(current.board, boardPath));
+          if (live.schemaVersion !== base.schemaVersion) {
+            throw new Error('The board format changed while Codex was drafting. Send the message again to use the current board.');
+          }
           assertAiEditAllowed(source.board, setBoardAtPath(source.board, boardPath, candidate));
           assertDraftProtectionAfterTurn(base, candidate, live);
           draft = { id: randomUUID(), color: globalDraftColor, base, candidate };

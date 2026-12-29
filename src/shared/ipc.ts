@@ -44,6 +44,7 @@ export interface WindowState extends DocumentState {
   sequence: number;
   canUndo: boolean;
   historyFrame?: number;
+  notice?: string;
 }
 
 export const initialPaneId = 'main';

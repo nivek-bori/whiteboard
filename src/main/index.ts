@@ -17,14 +17,15 @@ import { initBoardImages } from './board-images';
 import { initBoardLibrary } from './board-library';
 import { initCodexChat } from './codex-chat';
 import { isChatBoardPath } from '../shared/codex-chat';
-import { BoardFile, errorMessage, readBoardFile, whiteboardFilename } from './board-file';
+import { BoardFile, errorMessage, readBoardFile, whiteboardFilename, type OpenFile } from './board-file';
 import { canonicalDestination, isSameFile, PaneDocuments } from './pane-documents';
 import { firstPane, leafIds, splitPane } from '../shared/pane-layout';
 import { checkedWorkspaceLayout, workspaceForBindings, type WorkspaceDocument, type WorkspaceLayout, type WorkspaceStart } from '../shared/workspace-session';
+import type { RemovedLegacyEdge } from '../shared/board-topology';
 import { boardAtPath, setBoardAtPath } from '../shared/subboard';
 import { imageIds } from '../shared/board-image';
 import { persistImages } from './image-store';
-import { clampWorkspaceBounds, readWorkspace, reopenWorkspace, saveWorkspace } from './workspace-session';
+import { clampWorkspaceBounds, isIsolatedV2Profile, readWorkspace, reopenWorkspace, saveWorkspace } from './workspace-session';
 
 declare const MAIN_WINDOW_WEBPACK_ENTRY: string;
 declare const MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY: string;
@@ -35,6 +36,8 @@ let workspaceWasReady = false;
 let startup: Promise<void> | undefined;
 let currentLayout: WorkspaceLayout | undefined;
 let startupNotices: string[] = [];
+let workspaceMigrationDigest: string | undefined;
+let preserveWorkspaceSnapshot = false;
 let savedWorkspace: ReturnType<typeof readWorkspace>;
 let editingTitle = false;
 let sequence = 0;
@@ -48,6 +51,7 @@ let workspaceShell: ReturnType<typeof initWorkspaceShell>;
 let library: ReturnType<typeof initBoardLibrary>;
 let chat: ReturnType<typeof initCodexChat>;
 const cataloguedPaths = new Map<string, string>();
+const migrationNotices = new WeakMap<BoardFile, string>();
 const documents = new PaneDocuments(releaseDocument);
 
 interface LivePane {
@@ -60,6 +64,7 @@ const editorRequests = new Map<number, { token: string; resolve: (result: Editor
 const filters = [{ name: 'Whiteboard', extensions: ['whiteboard'] }];
 
 const profile = app.commandLine.getSwitchValue('user-data-dir');
+const treeGraphV2 = app.commandLine.hasSwitch('tree-graph-v2') && isIsolatedV2Profile(profile);
 if (profile) app.setPath('userData', resolve(profile));
 // Keep automated desktop checks in their isolated profile, off the user's desktop.
 const backgroundTest = !!profile && process.env.WHITEBOARD_E2E_BACKGROUND === '1';
@@ -77,7 +82,7 @@ function updateWindowTitle() {
   target.setTitle(view ? view.filename?.replace(/\.whiteboard$/i, '') || 'Untitled' : 'Whiteboard');
 }
 
-function publish(source: BoardFile, replacedPane?: string): WindowState {
+function publish(source: BoardFile, replacedPane?: string, report?: string): WindowState {
   const target = window;
   if (!target || target.isDestroyed() || documents.document(source.token) !== source) return state(source);
   if (source.currentPath && source.currentPath !== cataloguedPaths.get(source.token)) {
@@ -89,6 +94,11 @@ function publish(source: BoardFile, replacedPane?: string): WindowState {
   const view = state(source);
   if (documents.active() === source) updateWindowTitle();
   if (rendererReady) {
+    const notice = report ?? migrationNotices.get(source);
+    if (notice) {
+      view.notice = notice;
+      migrationNotices.delete(source);
+    }
     if (replacedPane) target.webContents.send(ipc.paneReplace, { paneId: replacedPane, state: view });
     target.webContents.send(ipc.state, view);
   }
@@ -97,7 +107,7 @@ function publish(source: BoardFile, replacedPane?: string): WindowState {
 
 function bindDocument(paneId: string, source: BoardFile, replace = false): WindowState {
   if (!documents.document(source.token)) {
-    const history = new HistorySession(join(app.getPath('userData'), 'history'),
+    const history = source.history ?? new HistorySession(join(app.getPath('userData'), 'history'),
       source.currentPath, source.snapshot().board, source.recoveredHistory);
     source.history = history;
     try {
@@ -304,6 +314,33 @@ async function openablePath(path: string, catalog: boolean) {
   return canonical;
 }
 
+function migrationNotice(source: BoardFile, removed: RemovedLegacyEdge[], backup?: string, path: readonly string[] = []) {
+  const file = source.snapshot().filename ?? 'Untitled';
+  const edges = removed.map(edge => {
+    const scope = [...path, ...edge.scopePath];
+    return `${scope.length ? scope.join('/') + '/' : ''}${edge.arrowId} (${edge.reason})`;
+  }).join(', ');
+  const action = backup ? `“${file}” was opened in version 2. Backup at ${backup}.`
+    : `A legacy version of “${file}” was restored for editing.`;
+  return edges ? `${action} Removed arrows ${edges}.` : action;
+}
+
+function newDocument() {
+  return treeGraphV2 ? BoardFile.openActive(null, publish) : new BoardFile(null, publish);
+}
+
+async function openReadBoard(raw: OpenFile) {
+  if (!treeGraphV2) return new BoardFile(raw, publish);
+  if (raw.revision.board.schemaVersion === 2) return BoardFile.openActive(raw, publish);
+  const { document, removedEdges, backup } = await BoardFile.activateLegacy(raw, join(app.getPath('userData'), 'history'), publish);
+  migrationNotices.set(document, migrationNotice(document, removedEdges, backup.boardFile));
+  return document;
+}
+
+async function openNamedBoard(path: string) {
+  return openReadBoard(await readBoardFile(path));
+}
+
 async function openPath(path: string, pane = replacementPane(), catalog = false): Promise<boolean> {
   if (!pane || documents.pane(pane.id) !== pane.source) return false;
   const { id, source } = pane;
@@ -315,10 +352,13 @@ async function openPath(path: string, pane = replacementPane(), catalog = false)
       return true;
     }
 
-    if (!existing) await readBoardFile(absolute);
+    if (!existing) {
+      const raw = await readBoardFile(absolute);
+      if (!treeGraphV2) BoardFile.requireEditableFormat(raw.revision.board);
+    }
     return await leavePane(pane, async () => {
       const destination = await openablePath(path, catalog);
-      const next = await documents.findPath(destination) ?? new BoardFile(await readBoardFile(destination), publish);
+      const next = await documents.findPath(destination) ?? await openNamedBoard(destination);
       if (next !== source) bindDocument(id, next, true);
       return true;
     });
@@ -331,7 +371,7 @@ async function openPath(path: string, pane = replacementPane(), catalog = false)
 async function attachPath(path: string, paneId: string): Promise<WindowState> {
   if (!rendererReady || documents.pane(paneId) || documents.size === 0) throw new Error('This pane is unavailable.');
   const absolute = await openablePath(path, true);
-  const source = await documents.findPath(absolute) ?? new BoardFile(await readBoardFile(absolute), publish);
+  const source = await documents.findPath(absolute) ?? await openNamedBoard(absolute);
   return bindDocument(paneId, source);
 }
 
@@ -373,7 +413,7 @@ async function perform(action: FileAction, source: BoardFile | undefined, pane: 
     case 'new':
       if (!pane || pane.source !== source) return;
       await leavePane(pane, async () => {
-        bindDocument(pane.id, new BoardFile(null, publish), true);
+        bindDocument(pane.id, newDocument(), true);
         return true;
       });
       break;
@@ -432,7 +472,7 @@ async function leaveDocuments(
   try {
     const prepared = new Map<BoardFile, PreparedLeave>();
     for (const source of sources) {
-      const decision = await prepareLeave(source, closingWorkspace);
+      const decision = await prepareLeave(source, closingWorkspace && !preserveWorkspaceSnapshot);
       if (!decision) return false;
       const { generation, activityVersion } = source.snapshot();
       prepared.set(source, { decision, generation, activityVersion });
@@ -452,6 +492,7 @@ async function leaveDocuments(
 async function leaveWorkspace(target: BrowserWindow, close: () => boolean) {
   // A window closed before the renderer has mounted cannot replace the prior session.
   if (!workspaceWasReady) return close();
+  if (preserveWorkspaceSnapshot) return leaveDocuments(documents.all(), close, true);
   return leaveDocuments(documents.all(), async prepared => {
     const source = documents.active() ?? documents.all()[0];
     if (!source) return false;
@@ -472,8 +513,9 @@ async function leaveWorkspace(target: BrowserWindow, close: () => boolean) {
         if (choice?.generation !== generation || choice.activityVersion !== activityVersion) {
           throw new Error('A board changed while closing the workspace. Close again to review its latest edits.');
         }
-        if (document.currentPath) entry = { id: pane.id, path: document.currentPath };
-        else if (choice.decision === 'recover') {
+        if (document.currentPath) {
+          entry = { id: pane.id, path: document.currentPath, ...(document.diskFormat === 2 && { boardFormat: 2 }) };
+        } else if (choice.decision === 'recover') {
           const journal = document.history!;
           const history = journal.prepareRecovery(board);
           entry = { id: history.document, board, history };
@@ -484,7 +526,8 @@ async function leaveWorkspace(target: BrowserWindow, close: () => boolean) {
       pane.document = entry.id;
     }
     const { x, y, width: w, height: h } = target.getNormalBounds();
-    saveWorkspace(app.getPath('userData'), { version: 1, layout, documents: [...saved.values()], bounds: { x, y, w, h } });
+    saveWorkspace(app.getPath('userData'), { version: 1, layout, documents: [...saved.values()], bounds: { x, y, w, h } },
+      workspaceMigrationDigest);
     for (const { journal, history } of retained) journal.retainForWorkspace(history);
     return close();
   }, true);
@@ -576,13 +619,16 @@ function installMenu() {
 }
 
 async function restoreWorkspace(target: BrowserWindow, saved: ReturnType<typeof readWorkspace>) {
-  const reopened = saved.session && await reopenWorkspace(saved.session, path => openablePath(path, false), publish);
+  const reopened = saved.session && await reopenWorkspace(saved.session, path => openablePath(path, false), publish,
+    treeGraphV2 ? { userData: app.getPath('userData'), digest: saved.digest, open: openReadBoard, notice: migrationNotice } : undefined);
   if (target !== window || target.isDestroyed()) throw new Error('Whiteboard renderer unavailable.');
   const notices = [...saved.notices, ...(reopened?.notices ?? [])];
+  workspaceMigrationDigest = reopened?.migrationDigest;
+  preserveWorkspaceSnapshot = reopened?.preserveSnapshot ?? false;
   const layout: WorkspaceStart['layout'] = reopened?.layout ?? {
     root: firstPane, active: initialPaneId, panes: [{ id: initialPaneId, document: initialPaneId, kind: 'board' as const }],
   };
-  const sources = reopened?.layout ? reopened.sources : new Map([[initialPaneId, new BoardFile(null, publish)]]);
+  const sources = reopened?.layout ? reopened.sources : new Map([[initialPaneId, newDocument()]]);
   for (const pane of layout.panes) {
     const source = sources.get(pane.document)!;
     pane.document = source.token;
@@ -607,7 +653,7 @@ async function restoreWorkspace(target: BrowserWindow, saved: ReturnType<typeof 
         pendingOpens.push(path);
         continue;
       }
-      const source = existing ?? new BoardFile(await readBoardFile(absolute), publish);
+      const source = existing ?? await openNamedBoard(absolute);
       if (target !== window || target.isDestroyed()) throw new Error('Whiteboard renderer unavailable.');
       bindDocument(id, source);
       const pane = { id, document: source.token, kind: 'board' as const };
@@ -620,6 +666,13 @@ async function restoreWorkspace(target: BrowserWindow, saved: ReturnType<typeof 
     }
   }
   if (target !== window || target.isDestroyed()) throw new Error('Whiteboard renderer unavailable.');
+  for (const source of documents.all()) {
+    const notice = migrationNotices.get(source);
+    if (notice) {
+      notices.push(notice);
+      migrationNotices.delete(source);
+    }
+  }
   currentLayout = layout;
   startupNotices = notices;
 }
@@ -662,9 +715,11 @@ function createWindow(coldLaunch = false) {
   startup = undefined;
   currentLayout = undefined;
   startupNotices = [];
+  workspaceMigrationDigest = undefined;
+  preserveWorkspaceSnapshot = false;
   editingTitle = false;
   closingWindow = false;
-  savedWorkspace = readWorkspace(app.getPath('userData'));
+  savedWorkspace = readWorkspace(app.getPath('userData'), treeGraphV2);
   const bounds = savedWorkspace.session?.bounds;
   let geometry = {};
   const { workArea } = bounds
@@ -762,13 +817,15 @@ async function applyHistory(source: BoardFile & { history: HistorySession }, pat
   if (source.blocksCodexEdits) throw new Error('Finish the current action or resolve the file conflict first.');
   const { board, generation, revision } = source.snapshot();
   const history = source.history.scope(path);
-  const target = action === 'restore' ? history.flush().preview(id!) : history.prepare(action);
+  const restored = action === 'restore' ? history.editableVersion(id!) : undefined;
+  const target = restored?.board ?? (action === 'restore' ? undefined : history.prepare(action));
   if (!target) return false;
   try {
     const applied = await requestEditor(source, { action: 'apply-history', path,
       board: boardAtPath(setBoardAtPath(board, path, target), path), generation, revision });
     if (source.history.error) throw new Error(source.history.error);
     if (!applied) throw new Error('The board changed during the history action. Try again.');
+    if (restored?.removedEdges.length) publish(source, undefined, migrationNotice(source, restored.removedEdges, undefined, path));
     return true;
   } finally { source.history.cancelPlan(); }
 }

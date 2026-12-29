@@ -1,10 +1,12 @@
-import { link, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { BoardFile, type OpenFile } from '../../src/main/board-file';
 import { HistorySession } from '../../src/main/history-session';
-import { readWorkspace, reopenWorkspace, saveWorkspace, clampWorkspaceBounds } from '../../src/main/workspace-session';
-import { serializeBoard, type Board } from '../../src/shared/board';
+import { isIsolatedV2Profile, readWorkspace, reopenWorkspace, saveWorkspace, clampWorkspaceBounds } from '../../src/main/workspace-session';
+import { serializeBoard, type Board, type LegacyBoard } from '../../src/shared/board';
+import type { RemovedLegacyEdge } from '../../src/shared/board-topology';
 import { checkedWorkspaceLayout, workspaceForBindings, type WorkspaceSession } from '../../src/shared/workspace-session';
 import { firstPane, leafIds, metrics, resizePane, splitPane, type Layout } from '../../src/shared/pane-layout';
 
@@ -343,4 +345,146 @@ describe('last workspace', () => {
       expect(reopened.history!.prepare('undo')).toEqual(board('A'));
     } finally { reopened.close(); }
   });
+});
+
+it('preserves the mixed workspace snapshot when an embedded v2 board is gated for editing', async () => {
+  const session: WorkspaceSession = {
+    version: 1,
+    documents: [
+      { id: 'v1', board: board('Legacy') },
+      { id: 'v2', board: { schemaVersion: 2, boxes: {}, arrows: {} } },
+    ],
+    layout: {
+      root: twoPanes, active: 'second', panes: [
+        { id: 'main', document: 'v1', kind: 'board' },
+        { id: 'second', document: 'v2', kind: 'board' },
+      ],
+    },
+  };
+  saveWorkspace(dir, session);
+  const stored = readWorkspace(dir);
+  expect(stored.session?.documents).toEqual(session.documents);
+  const reopened = await reopenWorkspace(stored.session!, async path => path, () => {});
+  expect(reopened.sources.size).toBe(0);
+  expect(reopened.layout).toBeUndefined();
+  expect(reopened.preserveSnapshot).toBe(true);
+  expect(reopened.notices).toEqual([expect.stringMatching(/recovery snapshot is preserved/)]);
+});
+
+it('backs up and migrates the recovered untitled journal with raw nested markers, then reopens v2 as-is', async () => {
+  const initial: LegacyBoard = {
+    schemaVersion: 1,
+    boxes: { a: { x: 0, y: 0, text: 'Legacy A' }, b: { x: 10, y: 10, text: 'B' } },
+    arrows: { ab: { from: 'a', to: 'b' }, ba: { from: 'b', to: 'a' } },
+  };
+  const nested: LegacyBoard = { ...initial, boxes: { ...initial.boxes, a: { ...initial.boxes.a, subboard: initial } } };
+  const journal = new HistorySession(join(dir, 'history'), null, nested);
+  const scope = journal.scope(['a']).flush();
+  scope.named('Nested legacy marker');
+  const marker = scope.list().find(entry => entry.name === 'Nested legacy marker')!;
+  const identity = journal.prepareRecovery(nested);
+  const latest = { ...nested, boxes: { ...nested.boxes, a: { ...nested.boxes.a, text: 'Latest A' } } };
+  journal.record(latest, false);
+  journal.retainForWorkspace(identity);
+  journal.close();
+
+  const workspace = (document: WorkspaceSession['documents'][number]): WorkspaceSession => ({
+    version: 1, documents: [document],
+    layout: { root: firstPane, active: 'main', panes: [{ id: 'main', document: document.id, kind: 'board' }] },
+  });
+  const file = join(dir, 'last-workspace.json');
+  saveWorkspace(dir, workspace({ id: identity.document, board: nested, history: identity }));
+  const original = await readFile(file);
+  const saved = readWorkspace(dir, true);
+  const mode = {
+    userData: dir, digest: saved.digest,
+    open: async () => { throw new Error('Expected an untitled document.'); },
+    notice: (_source: BoardFile, removed: RemovedLegacyEdge[], backup?: string) => JSON.stringify({ removed, backup }),
+  };
+  const restored = await reopenWorkspace(saved.session!, async path => path, () => {}, mode);
+  const document = restored.sources.get(identity.document)!;
+  try {
+    const notice = JSON.parse(restored.notices[0]);
+    expect(notice.removed).toEqual([
+      { scopePath: [], arrowId: 'ba', reason: 'reverse-pair' },
+      { scopePath: ['a'], arrowId: 'ba', reason: 'reverse-pair' },
+    ]);
+    expect(await readFile(notice.backup)).toEqual(original);
+    expect(await readFile(file)).toEqual(original);
+    const converted = document.snapshot().board;
+    expect(converted).toMatchObject({ schemaVersion: 2, boxes: { a: { text: 'Latest A' } } });
+    expect(document.history!.scope(['a']).flush().preview(marker.id)).toEqual(initial);
+    expect(document.history!.prepare('undo')).toBeUndefined();
+    const recovery = document.history!.prepareRecovery(converted);
+    document.history!.retainForWorkspace(recovery);
+    await writeFile(file, original.toString() + ' ');
+    expect(() => saveWorkspace(dir, workspace({ id: recovery.document, board: converted, history: recovery }),
+      restored.migrationDigest)).toThrow(/changed/);
+    expect(await readFile(file, 'utf8')).toBe(original.toString() + ' ');
+    await writeFile(file, original);
+    saveWorkspace(dir, workspace({ id: recovery.document, board: converted, history: recovery }), restored.migrationDigest);
+    const savedV2 = readWorkspace(dir, true);
+    const reopened = await reopenWorkspace(savedV2.session!, async path => path, () => {}, { ...mode, digest: savedV2.digest });
+    const active = reopened.sources.get(recovery.document)!;
+    try {
+      expect(active.snapshot().board).toEqual(converted);
+      expect(reopened.notices).toEqual([]);
+      expect(active.recoveredHistory).toEqual(recovery);
+    } finally { active.close(); }
+  } finally { document.close(); }
+});
+
+it('reopens a known named v2 board exactly and refuses a v1 replacement before activation', async () => {
+  const path = join(dir, 'Named.whiteboard');
+  const current = { schemaVersion: 2 as const, boxes: { a: { text: 'Saved v2', x: 5, y: 7 } }, arrows: {} };
+  const layout: WorkspaceSession['layout'] = {
+    root: firstPane, active: 'main', panes: [{ id: 'main', document: 'named', kind: 'board' }],
+  };
+  await writeFile(path, serializeBoard(current));
+  saveWorkspace(dir, { version: 1, layout, documents: [{ id: 'named', path, boardFormat: 2 }] });
+  const saved = readWorkspace(dir, true);
+  expect(saved.session?.documents).toEqual([{ id: 'named', path, boardFormat: 2 }]);
+  const copies: number[] = [];
+  const mode = {
+    userData: dir, digest: saved.digest,
+    open: async (file: OpenFile) => {
+      copies.push(file.revision.board.schemaVersion);
+      return BoardFile.openActive(file, () => {});
+    },
+    notice: () => { throw new Error('Expected no migration notice.'); },
+  };
+  const reopened = await reopenWorkspace(saved.session!, async name => name, () => {}, mode);
+  const active = reopened.sources.get('named')!;
+  try {
+    expect(active.snapshot().board).toEqual(current);
+    expect(active.diskFormat).toBe(2);
+  } finally { active.close(); }
+
+  const replacement = serializeBoard(board('Unexpected v1'));
+  await writeFile(path, replacement);
+  const rejected = await reopenWorkspace(saved.session!, async name => name, () => {}, mode);
+  expect(rejected.notices).toEqual([expect.stringMatching(/expected a version 2 whiteboard/)]);
+  expect(rejected.sources.size).toBe(0);
+  expect(copies).toEqual([2]);
+  expect(await readFile(path, 'utf8')).toBe(replacement);
+  expect(await readdir(dir)).toEqual(expect.arrayContaining(['last-workspace.json', 'Named.whiteboard']));
+  expect(await readdir(dir)).not.toContain('history');
+});
+
+it('accepts an already-created canonical profile only below the temporary root', async () => {
+  const temporary = join(dir, 'temporary');
+  const profile = join(temporary, 'profile');
+  const sibling = join(dir, 'temporary-sibling');
+  await mkdir(profile, { recursive: true });
+  await mkdir(sibling);
+  await symlink(sibling, join(temporary, 'escape'));
+  await symlink(join(sibling, 'missing'), join(temporary, 'dangling'));
+  const canonical = await realpath(profile);
+  expect(isIsolatedV2Profile(canonical, temporary)).toBe(true);
+  expect(isIsolatedV2Profile(join(temporary, 'fresh-profile'), temporary)).toBe(true);
+  expect(isIsolatedV2Profile('', temporary)).toBe(false);
+  expect(isIsolatedV2Profile(temporary, temporary)).toBe(false);
+  expect(isIsolatedV2Profile(sibling, temporary)).toBe(false);
+  expect(isIsolatedV2Profile(join(temporary, 'escape'), temporary)).toBe(false);
+  expect(isIsolatedV2Profile(join(temporary, 'dangling'), temporary)).toBe(false);
 });

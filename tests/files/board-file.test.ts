@@ -244,7 +244,8 @@ describe('board file lifecycle', () => {
 
   it.each([
     ['partial JSON', '{"schemaVersion":', /line 1, column/],
-    ['unsupported version', '{"schemaVersion":2,"boxes":{},"arrows":{}}', /unsupported version/],
+    ['unsupported version', '{"schemaVersion":3,"boxes":{},"arrows":{}}', /unsupported version/],
+    ['a different editable format', '{"schemaVersion":2,"boxes":{},"arrows":{}}', /different whiteboard format/],
     ['dangling endpoint', '{"schemaVersion":1,"boxes":{"a":{"x":0,"y":0,"text":"A"}},"arrows":{"edge":{"from":"a","to":"b"}}}', /arrows\.edge\.to/],
     ['duplicate key', '{"schemaVersion":1,"boxes":{},"arrows":{},"arrows":{}}', /duplicate key/],
   ])('holds the last good model during %s and recovers', async (_name, invalid, message) => {

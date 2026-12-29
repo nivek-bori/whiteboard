@@ -3,7 +3,7 @@ import { mkdirSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
-import { validateBoard, type Arrow, type Board, type Box, type Tree } from '../shared/board';
+import { validateBoard, type Arrow, type Board, type Box, type Tree, type BoardVersion as FormatVersion } from '../shared/board';
 import type { BoardVersion, HistoryStep, VersionKind } from '../shared/board-history';
 import { appendRun, sameFormats, type FormatRun } from '../shared/inline-format';
 import { sameStructure, stripSubboards } from '../shared/subboard';
@@ -59,7 +59,7 @@ function hasChanges(previous: Board, patch: Patch) {
 }
 
 function sameFrame(before: Board, after: Board) {
-  return !hasChanges(before, difference(before, after));
+  return before.schemaVersion === after.schemaVersion && !hasChanges(before, difference(before, after));
 }
 
 function replaceEntries<T>(next: Record<string, T>, patch: Delta<T>) {
@@ -99,9 +99,12 @@ export class BoardHistory {
   private path: string | null;
   private closed = false;
   private retainedDocument?: string;
+  private readonly format: FormatVersion;
 
   constructor(directory: string, path: string | null, board: Board,
-    private now: () => number = () => Date.now(), recovered?: UntitledHistoryIdentity, private readonly boardPath?: readonly string[]) {
+    private now: () => number = () => Date.now(), recovered?: UntitledHistoryIdentity, private readonly boardPath?: readonly string[], private readonly legacyRecovery?: UntitledHistoryIdentity,
+    private readonly preserveRecovery = false) {
+    this.format = board.schemaVersion;
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(join(directory, 'board-history.sqlite'));
     this.path = path && this.trackKey(path);
@@ -150,8 +153,9 @@ export class BoardHistory {
           if (this.path !== null) {
             this.append(board, true);
           }
-          this.checkpoint();
+          if (!this.preserveRecovery) this.checkpoint();
         } else {
+          if (this.preserveRecovery) throw new Error('The archived workspace history is unavailable.');
           const id = randomUUID();
           const cursor = this.insert('INSERT INTO frame(owner,parent,distance,data) VALUES(?,NULL,0,?)', id, pack(board));
           const time = this.now();
@@ -159,6 +163,13 @@ export class BoardHistory {
           this.track = { id, cursor, edits: 0, checkpoint: cursor, time, checkpoint_marker: null };
           this.lastBoard = this.immutableBoard = board;
           this.mark('Initial version', 'initial');
+          if (this.format === 2) {
+            const legacy = path !== null
+              ? this.db.prepare('SELECT id FROM track WHERE path=?').get(this.trackKey(path, 1))
+              : this.legacyRecovery && this.db.prepare(`SELECT t.id FROM track t JOIN recovery r ON r.track=t.id
+                  WHERE t.path IS NULL AND t.id=? AND r.document=?`).get(this.legacyRecovery.track, this.legacyRecovery.document);
+            if (typeof legacy?.id === 'string') this.copyMarkers(legacy.id, id);
+          }
         }
       });
     } catch (error) { this.db.close(); throw error; }
@@ -212,7 +223,7 @@ export class BoardHistory {
     for (const patch of patches.reverse()) {
       replaceEntries(board.boxes, patch.boxes);
       replaceEntries(board.arrows, patch.arrows);
-      if (patch.hasTrees) { board.trees ??= {}; replaceEntries(board.trees, patch.trees); }
+      if (patch.hasTrees) { board.trees ??= {}; replaceEntries<Tree>(board.trees, patch.trees); }
       else delete board.trees;
     }
     validateBoard(board);
@@ -231,6 +242,7 @@ export class BoardHistory {
   private setCursorBoards(id: number) {
     this.pose = this.framePose(id);
     this.immutableBoard = this.reconstruct(id);
+    this.requireFormat(this.immutableBoard);
     const board = withPose(this.immutableBoard, this.pose && unpack(this.pose));
     this.lastBoard = this.boardPath ? stripSubboards(board) : board;
   }
@@ -245,7 +257,12 @@ export class BoardHistory {
     this.run('UPDATE track SET edits=0,checkpoint=?,time=?,checkpoint_marker=? WHERE id=?', t.checkpoint, time, t.checkpoint_marker, t.id);
   }
 
+  private requireFormat(board: Board) {
+    if (board.schemaVersion !== this.format) throw new Error('This revision uses a different whiteboard format.');
+  }
+
   private append(board: Board, external: boolean) {
+    this.requireFormat(board);
     const visible = difference(this.lastBoard, board);
     if (!hasChanges(this.lastBoard, visible)) {
       this.lastBoard = board;
@@ -333,6 +350,7 @@ export class BoardHistory {
     const { id, cursor } = this.track;
     const candidate = (target: number): Traversal | undefined => {
       const board = this.posedFrame(target, this.framePose(target));
+      this.requireFormat(board);
       if (!this.boardPath || !sameFrame(this.lastBoard, board)) return { from: cursor, to: target, direction, board };
     };
     if (direction === 'undo') {
@@ -365,18 +383,38 @@ export class BoardHistory {
     });
   }
 
-  private scopePrefix(file: string) {
-    return `scope:[${JSON.stringify(canonicalPath(file))},`;
+  private scopePrefix(file: string, format = this.format) {
+    return `${format === 2 ? 'v2:' : ''}scope:[${JSON.stringify(canonicalPath(file))},`;
   }
 
-  private trackKey(file: string) {
-    return this.boardPath?.length ? `${this.scopePrefix(file)}${JSON.stringify(this.boardPath)}]` : canonicalPath(file);
+  private trackKey(file: string, format = this.format) {
+    if (this.boardPath?.length) return `${this.scopePrefix(file, format)}${JSON.stringify(this.boardPath)}]`;
+    return (format === 2 ? 'v2:' : '') + canonicalPath(file);
   }
 
   scopedPaths(file: string): string[][] {
-    const prefix = this.scopePrefix(file);
-    return this.db.prepare('SELECT path FROM track WHERE substr(path, 1, length(?)) = ?')
-      .all(prefix, prefix).map(row => JSON.parse((row.path as string).slice(prefix.length, -1)));
+    const read = (format: FormatVersion): string[][] => {
+      const prefix = this.scopePrefix(file, format);
+      return this.db.prepare('SELECT path FROM track WHERE substr(path, 1, length(?)) = ?')
+        .all(prefix, prefix).map(row => JSON.parse((row.path as string).slice(prefix.length, -1)));
+    };
+    return this.format === 2 ? [...read(2), ...read(1)] : read(1);
+  }
+
+  private copyMarkers(source: string, destination: string) {
+    const copy = this.db.prepare(`INSERT INTO marker(track,frame,name,kind,time,pose)
+      SELECT ?,frame,name,kind,time,pose FROM marker WHERE id=?`);
+    const alias = this.db.prepare('INSERT INTO marker_alias(track,prior,marker) VALUES(?,?,?)');
+    const exists = this.db.prepare('SELECT 1 FROM marker_alias WHERE track=? AND prior=?');
+    for (const marker of this.db.prepare('SELECT id FROM marker WHERE track=? ORDER BY id').all(source)) {
+      if (!exists.get(destination, marker.id)) {
+        alias.run(destination, marker.id, copy.run(destination, marker.id).lastInsertRowid);
+      }
+    }
+    this.run(`INSERT OR IGNORE INTO marker_alias(track,prior,marker)
+      SELECT ?,earlier.prior,copied.marker FROM marker_alias AS earlier
+      JOIN marker_alias AS copied ON copied.track=? AND copied.prior=earlier.marker
+      WHERE earlier.track=?`, destination, destination, source);
   }
 
   bind(destination: string) {
@@ -400,17 +438,7 @@ export class BoardHistory {
         const id = randomUUID();
         this.run('INSERT INTO track(id,path,cursor,edits,checkpoint,time,checkpoint_marker) VALUES(?,?,?,?,?,?,?)',
           id, path, t.cursor, t.edits, t.checkpoint, t.time, t.checkpoint_marker);
-        const copyMarker = this.db.prepare(`INSERT INTO marker(track,frame,name,kind,time,pose)
-          SELECT ?,frame,name,kind,time,pose FROM marker WHERE id=?`);
-        const alias = this.db.prepare('INSERT INTO marker_alias(track,prior,marker) VALUES(?,?,?)');
-        for (const marker of this.db.prepare('SELECT id FROM marker WHERE track=? ORDER BY id').all(t.id)) {
-          alias.run(id, marker.id, copyMarker.run(id, marker.id).lastInsertRowid);
-        }
-        // Resolve IDs held before any earlier Save As directly to the latest copy.
-        this.run(`INSERT OR IGNORE INTO marker_alias(track,prior,marker)
-          SELECT ?, earlier.prior, copied.marker FROM marker_alias AS earlier
-          JOIN marker_alias AS copied ON copied.track=? AND copied.prior=earlier.marker
-          WHERE earlier.track=?`, id, id, t.id);
+        this.copyMarkers(t.id, id);
         this.run('INSERT INTO redo(track,frame) SELECT ?,frame FROM redo WHERE track=? ORDER BY id', id, t.id);
         this.run('INSERT INTO pose(track,frame,data) SELECT ?,frame,data FROM pose WHERE track=?', id, t.id);
         this.track = { ...t, id };
@@ -420,6 +448,17 @@ export class BoardHistory {
         this.run(`INSERT OR IGNORE INTO marker_alias(track,prior,marker)
           SELECT ?,prior,marker FROM marker_alias WHERE track=?`, this.track.id, old.id);
         this.run('DELETE FROM marker_alias WHERE track=?', old.id);
+      }
+      if (this.format === 2) {
+        const legacy = this.db.prepare('SELECT id,cursor FROM track WHERE path=?').get(this.trackKey(destination, 1));
+        if (typeof legacy?.id === 'string') {
+          this.copyMarkers(legacy.id, this.track.id);
+          if (!old) {
+            this.run(`INSERT INTO marker(track,frame,name,kind,time,pose)
+              VALUES(?,?,'Before replacement','automatic',?,(SELECT data FROM pose WHERE track=? AND frame=?))`,
+              this.track.id, legacy.cursor, this.now(), legacy.id, legacy.cursor);
+          }
+        }
       }
     });
     this.path = path;
@@ -455,7 +494,7 @@ export class BoardHistory {
     if (this.closed) return;
     this.closed = true;
     try {
-      if (this.path === null) this.atomic(() => {
+      if (this.path === null && !this.preserveRecovery) this.atomic(() => {
         const id = this.track.id;
         if (this.retainedDocument) {
           this.run('DELETE FROM recovery WHERE track=? AND document<>?', id, this.retainedDocument);

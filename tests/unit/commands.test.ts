@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptyBoard, serializeBoard } from '../../src/shared/board';
+import { emptyBoard, serializeBoard, type Board, type LegacyBoard } from '../../src/shared/board';
 import {
   addBox, canConnect, connect, moveNodes, orderedBoxes, redirectArrow, removeEntities, removeEntity,
   setTextWidths, styleSelection, toggleBoxesMark, updateBox,
@@ -8,7 +8,7 @@ import {
 const box = { x: 20, y: 40, text: 'Repeated label' };
 
 function chain() {
-  let board = emptyBoard();
+  let board: Board = emptyBoard();
   for (const id of ['a', 'b', 'c']) board = addBox(board, id, box);
   board = connect(board, 'ab', 'a', 'b');
   return connect(board, 'bc', 'b', 'c');
@@ -85,7 +85,7 @@ describe('graph transactions', () => {
 });
 
 it('keeps legacy metadata inert during ordinary move, connect and delete', () => {
-  const source = { ...chain(), trees: { legacy: {
+  const source = { ...chain() as LegacyBoard, trees: { legacy: {
     members: ['a', 'b'], x: 80, y: 60, layout: 'tree' as const, offsets: { a: { x: 10, y: 20 } },
   } } };
   const moved = moveNodes(source, ['a'], 10, -20);
@@ -126,5 +126,22 @@ describe('image boxes', () => {
     expect(marked.boxes.p).not.toHaveProperty('formats');
     expect(marked.boxes.t.formats).toEqual([{ start: 0, end: 4, bold: true }]);
     expect(toggleBoxesMark(board, ['p'], 'bold')).toBe(board);
+  });
+});
+
+describe('schema-v2 native graph transactions', () => {
+  it('shares Graph cycle, reverse pair, and deletion rules between preview and editing', () => {
+    let active: Board = emptyBoard(2);
+    for (const id of ['a', 'b', 'c']) active = addBox(active, id, box);
+    active = connect(active, 'ab', 'a', 'b');
+    active = connect(active, 'bc', 'b', 'c');
+    expect(canConnect(active, 'c', 'a')).toBe(true);
+    const cycle = connect(active, 'ca', 'c', 'a');
+    expect(cycle.trees).toMatchObject({ Component1: { layout: 'graph' } });
+    expect(canConnect(cycle, 'b', 'a')).toBe(false);
+    expect(connect(cycle, 'ba', 'b', 'a')).toBe(cycle);
+    expect(redirectArrow(cycle, 'ca', 'b', 'a')).toBe(cycle);
+    const reduced = removeEntities(cycle, ['ab', 'c']);
+    expect(reduced).toEqual({ schemaVersion: 2, boxes: { a: active.boxes.a, b: active.boxes.b }, arrows: {} });
   });
 });

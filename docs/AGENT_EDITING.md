@@ -6,6 +6,7 @@
 - `boxes` maps stable IDs to text labels. Resolve an ID from the file before editing. Two boxes can display the same text and still have different IDs.
 - `arrows` maps stable IDs to directed edges. Each edge stores `from` and `to` box IDs. The app derives the visible line and arrowhead from the boxes’ current layout.
 - Use UTF-8 JSON. Preserve unrelated IDs, text, fields, and edges. Camera, selection, and connector routes belong to the running app.
+- Preserve `schemaVersion` throughout the document. The validator reads v1 and v2 and reports the detected version. The worked edit below uses a v1 example.
 
 ```bash
 npm run board:validate -- examples/two-boxes.whiteboard
@@ -85,7 +86,7 @@ Check that the result has three boxes and two edges. `supports` still points fro
 - **Inline formatting** A box may include `formats`, an ordered list of disjoint ranges in its plain `text`. For example, `{"start":0,"end":4,"bold":true,"italic":true}` formats the first four UTF-16 code units. The end is exclusive. Keep each range within the string and clear of split surrogate pairs. Each range enables at least one of `bold`, `italic`, or `underline`. When rewriting text, adjust offsets for the part that moves.
 - **Appearance** Boxes and arrows accept an optional `color`: `black`, `grey`, `light-violet`, `violet`, `blue`, `light-blue`, `yellow`, `orange`, `green`, `light-green`, `light-red`, or `red`. Boxes also accept `font`: `draw`, `sans`, `serif`, `mono`, or `times`. Omitted styles use the default ink and IBM Plex Serif. `serif` and its legacy alias `times` also use IBM Plex Serif. Omit `width` for a flexible box that grows with its text. Set `width` in canvas units for a fixed box with wrapping.
 - **Lists** remain plain text, with indentation and `• `, positive decimal `. ` markers, or `☐ `/`☑ ` for to-dos. Inline format offsets still count the complete UTF-16 text, including markers and indentation. Indent and outdent actions move four spaces. Existing two-space indentation remains readable. The file stores plain text and optional inline format ranges. See [list editing](LIST_EDITING_GUIDE.md) for continuation, nesting, renumbering and literal-code behavior.
-- **Edge validity** Both ends must exist and differ. An ordered pair can appear once. The opposite direction is a separate ordered pair.
+- **Edge validity** Both ends must exist and differ. An ordered pair can appear once. V1 allows both directions between a pair of boxes. V2 allows only one.
 - **Validation** Exit 0 means the CLI accepted the file. Exit 1 reports a location and what to correct. Fix the temporary file before replacing the original.
 
 ## Images
@@ -117,7 +118,7 @@ Protection is local to each board. Protecting a parent access object protects it
 
 ## Subboards and storage
 
-The current file format stores nonempty subboards in a root-level `subboards` registry. An owner box identifies its child with a `subboardRef` string. Each registry record is a board with `schemaVersion: 1`, `boxes`, `arrows`, and optional legacy `trees`.
+The file stores subboards in a root-level `subboards` registry. An owner box identifies its child with a `subboardRef` string. Each registry record is a board with the root's `schemaVersion`, plus `boxes`, `arrows`, and optional `trees`.
 
 - **References** Resolve the owner’s `subboardRef` against the root registry at each level. Every entry needs exactly one parent. References must exist, form an acyclic ownership structure, and reach at most eight levels below the root. Keep existing reference strings when renaming labels or moving boxes.
 - **Local IDs** A child may reuse IDs from its ancestors or siblings. Arrows and legacy tree members resolve within their own board. The same text, coordinate, width, formatting and endpoint rules apply at every level.
@@ -129,7 +130,7 @@ The current file format stores nonempty subboards in a root-level `subboards` re
 
 **Control-C** opens Chat for the current root board or subboard. The application tracks the scope by document and owner-ID path internally. Each proposal uses IDs from that board and an empty operation `boardPath`. Prompts contain the assigned board’s immediate boxes and arrows. Ancestors, siblings and descendants stay outside the proposal’s scope. Deleting an owner detaches its child without changing the child's contents. Draft acceptance checks protection and merges compatible edits only within the assigned board. Each board has its own undo, redo, and version history.
 
-## Legacy tree metadata
+## V1 tree metadata
 
 Older files can carry a `trees` map. These records are inert. Box coordinates determine placement, and ordinary arrows may form directed cycles, subject to the rules for self-loops and duplicate ordered edges.
 
@@ -137,3 +138,12 @@ Older files can carry a `trees` map. These records are inert. Box coordinates de
 - **Move or connect** Change only the relevant box coordinates or arrow endpoints. Existing metadata never controls positions, connections or grouping during normal editing.
 - **Delete a member** Remove its ID from the member list and its entry from `offsets`. Remove an empty record. Leave surviving boxes and their coordinates in place.
 - **Copy a complete group** Copy the record only if all of its members are copied. Remap member IDs and offset keys to their new box IDs.
+
+## V2 components
+
+- **Membership** Derive groups by following arrows in either direction. Use one `trees` record per group with at least two boxes. Isolated boxes need no record.
+- **Tree mode** Set `layout` to `"tree"` and require a directed acyclic graph. Store every zero-indegree member in `order.roots`. In `order.children`, store each non-leaf box's immediate targets in deliberate order. A shared target appears in each of its parents' lists.
+- **Graph mode** Set `layout` to `"graph"` and omit `order`. Directed cycles of length three or more are allowed.
+- **Topology edits** Use `preflightTopology` from `src/shared/board-topology.ts` to connect, redirect, delete, or change a component's mode. This keeps component IDs and sibling order consistent with the edited arrows. Two ungrouped boxes connected by an arrow form a Graph.
+- **Compatibility fields** Preserve component `x`, `y`, and optional member-keyed `offsets` on unrelated edits. Move boxes by updating their own coordinates.
+- **Legacy conversion** The read-only validator and codecs preserve v1 cycles. Legacy conversion is explicit. It removes reverse pairs and DFS back edges to produce Trees, keeping each box at its saved coordinates.
