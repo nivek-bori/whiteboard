@@ -41,7 +41,7 @@ The three prototype workstreams own separate files. Packaging and git commits ar
 
 - Phase 2 foundation is staged behind isolated developer activation following the history/version inspection. Shared-child ordering interaction remains under review before final production activation.
 - Phase 2 packaged migration, ordinary v1 editing, and mixed-workspace recovery checks passed against application source `9ea43f7` with the final test harness in `f67aa4b`.
-- The committed Phase 3 runtime core passed independent review. Renderer integration and Phase 4 main persistence remain separate, uncommitted work pending full audits and packaged checks.
+- The Phase 3 runtime and renderer integration passed independent review. Application source `db39577` passed the relevant packaged legacy/model flows with the corrected persisted-box Shift-drag assertion. Phase 4 main persistence remains separate, uncommitted work pending recovery re-review and packaged managed checks.
 - Phase 4 must establish immediate release durability and same-action pose amendments before feature activation.
 - Phase 5 must address safe-route completeness beyond the current waypoint cap and preserve continuous picking.
 - Phases 6–7 require packaged evidence; solver-only timings never establish renderer performance.
