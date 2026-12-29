@@ -151,6 +151,15 @@ export function selectRichRange(root: HTMLElement, range: EditorRange, readAtom?
   root.ownerDocument.getSelection()?.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
 }
 
+export function richTextRange(root: HTMLElement, offsets: EditorRange): Range | null {
+  const { text, startPoint, endPoint } = scanRichText(root, offsets);
+  if (offsets.start < 0 || offsets.end > text.length || offsets.start >= offsets.end || !startPoint || !endPoint) return null;
+  const range = root.ownerDocument.createRange();
+  range.setStart(startPoint.node, startPoint.offset);
+  range.setEnd(endPoint.node, endPoint.offset);
+  return range;
+}
+
 export function observeCheckedTodos(root: HTMLElement) {
   const registry = CSS.highlights;
   const name = 'wb-checked-todo';

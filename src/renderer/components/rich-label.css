@@ -11,6 +11,14 @@
   text-decoration: line-through rgba(160, 160, 160, 0.28);
   text-decoration-thickness: 1px;
 }
+.wb-editor::spelling-error { text-decoration: none; }
+[data-spelling-root]::highlight(wb-spelling) {
+  text-decoration-line: underline;
+  text-decoration-style: wavy;
+  text-decoration-color: #dc3545;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
 
 .wb-image {
   display: block;
