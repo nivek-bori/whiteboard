@@ -4,7 +4,7 @@ import type { ChatContextInsertion } from '../shared/chat-context';
 import { closeLeaf, leafIds, movePane, replaceLeaf, replacePane, splitPane } from '../shared/pane-layout';
 import { boardAtPath } from '../shared/subboard';
 import type { FileAction } from '../shared/ipc';
-import type { TextWidthState, WorkspaceToggle } from '../shared/workspace-shell';
+import { shortcutFromKey, type TextWidthState, type WorkspaceToggle } from '../shared/workspace-shell';
 import { boardViewPath, Documents, paneTitle, type Snapshot, type ToolKind } from './documents';
 import { WorkspaceHeader } from './components/WorkspaceShell';
 import { WorkspaceSettings } from './components/WorkspaceSettings';
@@ -241,22 +241,38 @@ export default function App() {
     try { localStorage.setItem(zenKey,zen?'1':'0'); } catch { /* The preference lasts for this session. */ }
     void window.workspaceShell.setZen(zen).catch(()=>{});
   },[zen]);
-  useEffect(()=>window.boards.onEdit((action,id)=>{
-    if (capturing.current) return;
-    const target = document.activeElement;
-    if (target?.closest('[data-workspace-shortcut-recording]')) return;
-    if (target instanceof HTMLElement && (target.matches('textarea,input') || target.isContentEditable)) {
-      if (target.closest('[data-canvas-editor]')) hub.editor()?.editHistory(action);
-      else window.boards.nativeEdit(action);
-    } else if (!blocked && id && id===hub.active) {
-      const editor=hub.editor(id);
-      if (editor) editor.editHistory(action);
-      else if (hub.bindings.get(id)?.tool==='subwindow') {
-        const doc=hub.forPane(id);
-        if (doc) void window.boardHistory.step(doc.local.token,action,boardViewPath(hub.bindings.get(id))).catch(reportError);
+  useLayoutEffect(()=>{
+    const edit = (action:'undo'|'redo', id:string|null, holdId?:string) => {
+      if (capturing.current) return;
+      const target = document.activeElement;
+      if (target?.closest('[data-workspace-shortcut-recording]')) return;
+      if (target instanceof HTMLElement && (target.matches('textarea,input') || target.isContentEditable)) {
+        if (target.closest('[data-canvas-editor]')) hub.editor()?.editHistory(action,holdId);
+        else window.boards.nativeEdit(action,holdId);
+      } else if (!blocked && id && id===hub.active) {
+        const editor=hub.editor(id);
+        if (editor) editor.editHistory(action,holdId);
+        else if (hub.bindings.get(id)?.tool==='subwindow') {
+          const doc=hub.forPane(id);
+          if (doc) void window.boardHistory.step(doc.local.token,action,boardViewPath(hub.bindings.get(id)),holdId).catch(reportError);
+        }
       }
-    }
-  }),[blocked,hub]);
+    };
+    const isMac = navigator.platform.startsWith('Mac');
+    const key = (event:KeyboardEvent)=>{
+      if (event.isComposing || (event.target instanceof Element && event.target.closest('[data-workspace-shortcut-recording]'))) return;
+      const chord=shortcutFromKey(event,isMac);
+      if (chord!=='CommandOrControl+Z' && chord!=='CommandOrControl+Shift+Z') return;
+      event.preventDefault();
+      if (!event.repeat) edit(chord==='CommandOrControl+Z'?'undo':'redo',hub.active);
+    };
+    const offEdit=window.boards.onEdit(edit);
+    window.addEventListener('keydown',key,true);
+    return ()=>{
+      offEdit();
+      window.removeEventListener('keydown',key,true);
+    };
+  },[blocked,hub]);
   useEffect(()=>{
     if (!binding?.snapshot || blocked) return;
     const key = (e:KeyboardEvent)=>{

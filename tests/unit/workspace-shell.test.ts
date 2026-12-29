@@ -170,7 +170,8 @@ describe('workspace shell IPC and menu', () => {
   });
   const refreshMenu = vi.fn();
   const newBoard = vi.fn();
-  const target = { isDestroyed: () => false, webContents } as unknown as BrowserWindow;
+  const sendEdit = vi.fn();
+  const target = Object.assign(new EventEmitter(), { isDestroyed: () => false, webContents }) as unknown as BrowserWindow;
   const trustedEvent = { sender: webContents } as unknown as IpcMainInvokeEvent;
   const setup = () => initWorkspaceShell({
     userData: profile,
@@ -207,9 +208,13 @@ describe('workspace shell IPC and menu', () => {
     vi.clearAllMocks();
     webContents.session.addWordToSpellCheckerDictionary.mockReturnValue(true);
     webContents.removeAllListeners();
+    target.removeAllListeners();
     profile = mkdtempSync(join(tmpdir(), 'whiteboard-workspace-shell-'));
   });
-  afterEach(() => rmSync(profile, { recursive: true, force: true }));
+  afterEach(() => {
+    vi.useRealTimers();
+    rmSync(profile, { recursive: true, force: true });
+  });
 
   it('learns validated words only from the trusted renderer and refreshes matching sessions', () => {
     setup();
@@ -266,7 +271,7 @@ describe('workspace shell IPC and menu', () => {
 
   it('persists assignments and updates the renderer, menus and key routing immediately', () => {
     const menu = setup();
-    menu.attachShortcuts(target, newBoard);
+    menu.attachShortcuts(target, newBoard, sendEdit);
     for (const action of shortcutActions) expect(change(action, customShortcuts[action])).toEqual({ ok: true });
 
     expect(refreshMenu).toHaveBeenCalledTimes(shortcutActions.length);
@@ -308,7 +313,7 @@ describe('workspace shell IPC and menu', () => {
   });
 
   it('routes default canvas zoom aliases and Settings while consuming duplicate menu and browser actions', () => {
-    setup().attachShortcuts(target, newBoard);
+    setup().attachShortcuts(target, newBoard, sendEdit);
     expect(keyDown('=', 'Equal')).toHaveBeenCalledTimes(1);
     expect(keyDown('+', 'Equal', { shift: true })).toHaveBeenCalledTimes(1);
     expect(keyDown('+', 'NumpadAdd')).toHaveBeenCalledTimes(1);
@@ -325,8 +330,128 @@ describe('workspace shell IPC and menu', () => {
     );
   });
 
+  it('dispatches tagged Undo and Redo repeats while forwarding native key events', () => {
+    setup().attachShortcuts(target, newBoard, sendEdit);
+    for (const shift of [false, true]) {
+      for (const isAutoRepeat of [false, true, true]) {
+        expect(keyDown('z', 'KeyZ', { shift, isAutoRepeat })).not.toHaveBeenCalled();
+        expect(webContents.setIgnoreMenuShortcuts).toHaveBeenLastCalledWith(true);
+      }
+    }
+    expect(sendEdit.mock.calls).toEqual([
+      ['undo', expect.any(String)], ['undo', expect.any(String)],
+      ['redo', expect.any(String)], ['redo', expect.any(String)],
+    ]);
+    expect(keyDown('s', 'KeyS')).not.toHaveBeenCalled();
+    expect(webContents.setIgnoreMenuShortcuts).toHaveBeenLastCalledWith(false);
+    expect(webContents.send.mock.calls.filter(([channel]) => channel !== channels.shortcutConsumed)).toEqual([]);
+  });
+
+  it.each(['action key', 'modifier key', 'modifier change', 'blur', 'mouse', 'recording', 'navigation', 'renderer loss', 'destruction'])(
+    'cancels accelerated history repeats on %s and rejects stale deliveries', (reason) => {
+      vi.useFakeTimers();
+      const menu = setup();
+      menu.attachShortcuts(target, newBoard, sendEdit);
+      keyDown('z', 'KeyZ');
+      vi.advanceTimersByTime(100);
+      keyDown('z', 'KeyZ', { isAutoRepeat: true });
+      vi.advanceTimersByTime(40);
+      keyDown('z', 'KeyZ', { isAutoRepeat: true });
+      const holdId = sendEdit.mock.calls.at(-1)![1] as string;
+      expect(holdId).toEqual(expect.any(String));
+      expect(menu.isActiveRepeat(target.webContents, holdId)).toBe(true);
+      vi.advanceTimersByTime(72);
+      expect(sendEdit.mock.calls.length).toBeGreaterThan(3);
+      if (reason === 'action key') keyDown('z', 'KeyZ', { type: 'keyUp' });
+      else if (reason === 'modifier key') keyDown(isMac ? 'Meta' : 'Control', isMac ? 'MetaLeft' : 'ControlLeft', { type: 'keyUp', meta: false, control: false });
+      else if (reason === 'modifier change') keyDown('Shift', 'ShiftLeft', { shift: true });
+      else if (reason === 'blur') target.emit('blur');
+      else if (reason === 'mouse') webContents.emit('before-mouse-event', {}, { type: 'mouseDown' });
+      else if (reason === 'recording') invoke(channels.setShortcutRecording, true);
+      else if (reason === 'navigation') webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+      else if (reason === 'renderer loss') webContents.emit('render-process-gone');
+      else webContents.emit('destroyed');
+      expect(menu.isActiveRepeat(target.webContents, holdId)).toBe(false);
+      const count = sendEdit.mock.calls.length;
+      vi.advanceTimersByTime(500);
+      keyDown('z', 'KeyZ', { isAutoRepeat: true });
+      expect(sendEdit).toHaveBeenCalledTimes(count);
+      if (reason === 'recording') invoke(channels.setShortcutRecording, false);
+      if (reason === 'destruction' || reason === 'renderer loss' || reason === 'navigation') return;
+      keyDown('z', 'KeyZ');
+      expect(sendEdit).toHaveBeenCalledTimes(count);
+      keyDown('z', 'KeyZ', { isAutoRepeat: true });
+      const nextId = sendEdit.mock.calls.at(-1)![1] as string;
+      expect(nextId).not.toBe(holdId);
+      expect(menu.isActiveRepeat(target.webContents, nextId)).toBe(true);
+      expect(menu.isActiveRepeat(target.webContents, holdId)).toBe(false);
+    },
+  );
+
+  it('preserves history recording, composition, modifier and keyup guards', () => {
+    setup().attachShortcuts(target, newBoard, sendEdit);
+    for (const shift of [false, true]) {
+      for (const isAutoRepeat of [false, true]) {
+        for (const extra of [{ isComposing: true }, { type: 'keyUp' }, { alt: true }]) {
+          expect(keyDown('z', 'KeyZ', { shift, isAutoRepeat, ...extra })).not.toHaveBeenCalled();
+        }
+        if (isMac) {
+          expect(keyDown('z', 'KeyZ', { shift, isAutoRepeat, meta: false, control: true })).not.toHaveBeenCalled();
+          expect(keyDown('z', 'KeyZ', { shift, isAutoRepeat, control: true })).not.toHaveBeenCalled();
+        }
+      }
+    }
+    invoke(channels.setShortcutRecording, true);
+    for (const shift of [false, true]) {
+      for (const isAutoRepeat of [false, true]) {
+        expect(keyDown('z', 'KeyZ', { shift, isAutoRepeat })).not.toHaveBeenCalled();
+      }
+    }
+    expect(sendEdit).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('repeats zoom and duplicate with remapped bindings %s', (remapped) => {
+    setup().attachShortcuts(target, newBoard, sendEdit);
+    if (remapped) {
+      for (const action of ['zoom-in', 'zoom-out', 'duplicate'] as const) {
+        expect(change(action, customShortcuts[action])).toEqual({ ok: true });
+      }
+    }
+    webContents.send.mockClear();
+    for (const isAutoRepeat of [false, true, true]) {
+      expect(keyDown(remapped ? '+' : '=', 'Equal', { alt: remapped, shift: remapped, isAutoRepeat })).toHaveBeenCalledOnce();
+    }
+    for (const isAutoRepeat of [false, true, true]) {
+      expect(keyDown('-', 'Minus', { alt: remapped, isAutoRepeat })).toHaveBeenCalledOnce();
+    }
+    for (const isAutoRepeat of [false, true, true]) {
+      expect(keyDown('d', 'KeyD', { shift: remapped, isAutoRepeat })).toHaveBeenCalledOnce();
+    }
+    expect(webContents.send.mock.calls.filter(([channel]) => channel === channels.toggle)).toEqual(
+      ['zoom-in', 'zoom-out', 'duplicate'].flatMap(command => Array.from({ length: 3 }, () => [channels.toggle, command])),
+    );
+  });
+
+  it('consumes single-shot command repeats and leaves typing and deletion untouched', () => {
+    setup().attachShortcuts(target, newBoard, sendEdit);
+    for (const [key, code] of [['.', 'Period'], [',', 'Comma'], ['w', 'KeyW'], ['n', 'KeyN'], ['v', 'KeyV']]) {
+      for (const isAutoRepeat of [false, true, true]) {
+        expect(keyDown(key, code, { isAutoRepeat })).toHaveBeenCalledOnce();
+      }
+    }
+    expect(webContents.send.mock.calls.filter(([channel]) => channel === channels.toggle)).toEqual([
+      [channels.toggle, 'zen'], [channels.toggle, 'settings'], [channels.toggle, 'close-pane'], [channels.toggle, 'paste', 'paste'],
+    ]);
+    expect(newBoard).toHaveBeenCalledOnce();
+    for (const key of ['a', 'Backspace', 'Delete']) {
+      for (const isAutoRepeat of [false, true]) {
+        expect(keyDown(key, key === 'a' ? 'KeyA' : key, { meta: false, control: false, isAutoRepeat })).not.toHaveBeenCalled();
+      }
+    }
+  });
+
   it.skipIf(!isMac)('routes native macOS Control-S to the Air navigator and leaves Command-S for Save', () => {
-    setup().attachShortcuts(target, newBoard);
+    setup().attachShortcuts(target, newBoard, sendEdit);
     webContents.send.mockClear();
     const controlS = keyDown('s', 'KeyS', { meta: false, control: true });
     expect(controlS).toHaveBeenCalledTimes(1);
@@ -338,7 +463,7 @@ describe('workspace shell IPC and menu', () => {
   });
 
   it.skipIf(!isMac)('lets pane number keys reach the renderer and dismisses hints for native shortcuts', () => {
-    setup().attachShortcuts(target, newBoard);
+    setup().attachShortcuts(target, newBoard, sendEdit);
     webContents.send.mockClear();
     expect(keyDown('2', 'Digit2')).not.toHaveBeenCalled();
     expect(webContents.send).toHaveBeenCalledWith(channels.shortcutConsumed);
@@ -361,7 +486,7 @@ describe('workspace shell IPC and menu', () => {
 
   it('routes Zen Mode from its shortcut and a View checkbox that mirrors the renderer state', () => {
     const menu = setup();
-    menu.attachShortcuts(target, newBoard);
+    menu.attachShortcuts(target, newBoard, sendEdit);
     expect(keyDown('.', 'Period')).toHaveBeenCalledTimes(1);
     expect(webContents.send).toHaveBeenLastCalledWith(channels.toggle, 'zen');
     const item = () => menu.viewItems().find(({ id }) => id === 'zen')!;
@@ -385,7 +510,7 @@ describe('workspace shell IPC and menu', () => {
 
   it('projects the trusted renderer’s Typewriter preference into the View checkbox', () => {
     const menu = setup();
-    menu.attachShortcuts(target, newBoard);
+    menu.attachShortcuts(target, newBoard, sendEdit);
     const item = () => menu.viewItems().find(({ id }) => id === 'typewriter')!;
     expect(item()).toMatchObject({ label: 'Typewriter Mode', type: 'checkbox', checked: false });
     expect(item().accelerator).toBeUndefined();
@@ -399,8 +524,11 @@ describe('workspace shell IPC and menu', () => {
     invoke(channels.setTypewriter, true);
     expect(item().checked).toBe(true);
     expect(refreshMenu).toHaveBeenCalledTimes(1);
-    expect(keyDown('z', 'KeyZ')).not.toHaveBeenCalled();
-    expect(keyDown('Z', 'KeyZ', { shift: true })).not.toHaveBeenCalled();
+    for (const shift of [false, true]) {
+      expect(keyDown('z', 'KeyZ', { shift })).not.toHaveBeenCalled();
+      expect(keyDown('z', 'KeyZ', { shift, isAutoRepeat: true })).not.toHaveBeenCalled();
+    }
+    expect(sendEdit.mock.calls).toEqual([['undo', expect.any(String)], ['redo', expect.any(String)]]);
     expect(keyDown('Backspace', 'Backspace', { meta: false, control: false })).not.toHaveBeenCalled();
     expect(keyDown('Delete', 'Delete', { meta: false, control: false })).not.toHaveBeenCalled();
     expect(() => invoke(channels.setTypewriter, 'false')).toThrow();
@@ -488,7 +616,7 @@ describe('workspace shell IPC and menu', () => {
 
   it('routes Add to Chat Context through Edit and its platform chord', () => {
     const menu = setup();
-    menu.attachShortcuts(target, newBoard);
+    menu.attachShortcuts(target, newBoard, sendEdit);
     const item = menu.objectItems().find(({ id }) => id === 'add-chat-context')!;
     const accelerator = isMac ? 'CommandOrControl+Control+Shift+C' : 'CommandOrControl+Alt+Shift+C';
     expect(item).toMatchObject({ label: 'Add to Chat Context', accelerator });
@@ -530,7 +658,7 @@ describe('workspace shell IPC and menu', () => {
     const shortcuts = { ...defaultShortcuts, chat: 'CommandOrControl+Shift+J', switcher: 'Alt+K' };
     writeFileSync(join(profile, 'workspace-shell.json'), JSON.stringify({shortcuts}));
     const menu = setup();
-    menu.attachShortcuts(target, newBoard);
+    menu.attachShortcuts(target, newBoard, sendEdit);
     expect(readSettings().shortcuts).toEqual({ ...shortcuts, chat: 'Control+C' });
     expect(keyDown('c', 'KeyC', { meta: false, control: true })).toHaveBeenCalledOnce();
     expect(webContents.send).toHaveBeenLastCalledWith(channels.toggle, 'chat');
@@ -559,7 +687,7 @@ describe('workspace shell IPC and menu', () => {
 
   it('routes canvas and native clipboard commands independently after remapping', () => {
     const menu = setup();
-    menu.attachShortcuts(target, newBoard);
+    menu.attachShortcuts(target, newBoard, sendEdit);
     expect(keyDown('c', 'KeyC')).toHaveBeenCalledTimes(1);
     expect(webContents.send).toHaveBeenLastCalledWith(channels.toggle, 'copy', 'copy');
 
@@ -612,7 +740,7 @@ describe('workspace shell IPC and menu', () => {
 
   it('suspends command routing during recording and restores it after recording, navigation and renderer loss', () => {
     const menu = setup();
-    menu.attachShortcuts(target, newBoard);
+    menu.attachShortcuts(target, newBoard, sendEdit);
     invoke(channels.setShortcutRecording, true);
     expect(webContents.setIgnoreMenuShortcuts).toHaveBeenLastCalledWith(true);
     expect(keyDown('n', 'KeyN')).not.toHaveBeenCalled();

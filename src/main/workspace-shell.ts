@@ -9,6 +9,7 @@ import {
 import type { ChatShortcutResult, NativeEditAction, ShortcutAction, TextWidthState, WorkspaceShortcuts, WorkspaceToggle } from '../shared/workspace-shell';
 
 const isMac = process.platform === 'darwin';
+const modifierKeys = new Set(['Meta', 'Control', 'Alt', 'Shift', 'AltGraph']);
 const settingsFilename = 'workspace-shell.json';
 const pageZoomShortcuts = new Set(['CommandOrControl+=', 'CommandOrControl+Plus', 'CommandOrControl+-', 'CommandOrControl+0']);
 
@@ -85,6 +86,13 @@ function writeShortcuts(userData: string, shortcuts: WorkspaceShortcuts) {
   }
 }
 
+interface ShortcutRepeat {
+  holdId: string;
+  modifiers: number;
+  previous?: number;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
 interface WorkspaceShellOptions {
   userData: string;
   window: () => BrowserWindow | null;
@@ -99,6 +107,23 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
   let typewriter = false;
   let textWidthState: TextWidthState = null;
   const watched = new WeakSet<WebContents>();
+  const ignoredHistoryMenus = new WeakSet<WebContents>();
+  const repeatsByContents = new WeakMap<WebContents, Map<string, ShortcutRepeat>>();
+
+  function ignoreHistoryMenu(contents: WebContents, ignore: boolean) {
+    if (ignoredHistoryMenus.has(contents) === ignore) return;
+    if (ignore) ignoredHistoryMenus.add(contents);
+    else ignoredHistoryMenus.delete(contents);
+    if (contents !== recording && !contents.isDestroyed()) contents.setIgnoreMenuShortcuts(ignore);
+  }
+
+  function stopRepeats(contents: WebContents) {
+    ignoreHistoryMenu(contents, false);
+    const repeats = repeatsByContents.get(contents);
+    if (!repeats) return;
+    for (const repeat of repeats.values()) clearTimeout(repeat.timer);
+    repeats.clear();
+  }
 
   function stopRecording(contents: WebContents) {
     if (recording !== contents) return;
@@ -179,8 +204,9 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
         if (recording === contents) recording = null;
       });
     }
-    contents.setIgnoreMenuShortcuts(true);
     recording = contents;
+    stopRepeats(contents);
+    contents.setIgnoreMenuShortcuts(true);
   });
 
   ipcMain.handle(workspaceShellChannels.nativeEdit, (event, action: unknown) => {
@@ -209,15 +235,52 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
         contents.send(workspaceShellChannels.spellingContext, context);
       });
     },
-    attachShortcuts(target: BrowserWindow, newBoard: () => void) {
-      target.webContents.on('before-input-event', (event, key) => {
-        if (recording === target.webContents || key.type !== 'keyDown' || key.isComposing) return;
+    isActiveRepeat(contents: WebContents, holdId: string) {
+      if (contents === recording || contents.isDestroyed()) return false;
+      return [...(repeatsByContents.get(contents)?.values() ?? [])].some(repeat => repeat.holdId === holdId);
+    },
+    attachShortcuts(target: BrowserWindow, newBoard: () => void, sendEdit: (action: 'undo' | 'redo', holdId: string) => void) {
+      const contents = target.webContents;
+      const repeats = new Map<string, ShortcutRepeat>();
+      repeatsByContents.set(contents, repeats);
+      const cancelRepeats = () => stopRepeats(contents);
+      target.on('blur', cancelRepeats);
+      contents.on('blur', cancelRepeats);
+      contents.on('before-mouse-event', (_event, mouse) => {
+        if (mouse.type === 'mouseDown') cancelRepeats();
+      });
+      contents.on('did-start-navigation', details => {
+        if (details.isMainFrame) cancelRepeats();
+      });
+      contents.on('render-process-gone', cancelRepeats);
+      contents.once('destroyed', cancelRepeats);
+      contents.on('before-input-event', (event, key) => {
+        const modifiers = Number(key.meta) | Number(key.control) << 1 | Number(key.alt) << 2 | Number(key.shift) << 3;
+        for (const [code, repeat] of repeats) {
+          if (repeat.modifiers !== modifiers ||
+              (key.type === 'keyUp' && (key.code === code || modifierKeys.has(key.key)))) {
+            clearTimeout(repeat.timer);
+            repeats.delete(code);
+          }
+        }
+        if (recording === contents) return;
+        if (key.type !== 'keyDown' || key.isComposing) {
+          ignoreHistoryMenu(contents, false);
+          return;
+        }
         const chord = shortcutFromKey({
           key: key.key, code: key.code, metaKey: key.meta, ctrlKey: key.control,
           altKey: key.alt, shiftKey: key.shift,
         }, isMac);
         if (key.meta && !['Meta', 'Control', 'Alt', 'Shift'].includes(key.key)) {
           target.webContents.send(workspaceShellChannels.shortcutConsumed);
+        }
+        const history = chord === 'CommandOrControl+Z' || chord === 'CommandOrControl+Shift+Z';
+        ignoreHistoryMenu(contents, history);
+        if (history) {
+          const action = chord === 'CommandOrControl+Z' ? 'undo' : 'redo';
+          repeatAction(key.code, modifiers, key.isAutoRepeat, holdId => sendEdit(action, holdId), false);
+          return;
         }
         // These are handled against the live pane geometry in the renderer.
         if (isMac && isPaneShortcut(chord)) return;
@@ -229,11 +292,43 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
         // Consume workspace accelerators and keep Chromium's page zoom inactive.
         // Electron also suppresses the corresponding menu accelerator.
         event.preventDefault();
+        if (command === 'zoom-in' || command === 'zoom-out' || command === 'duplicate') {
+          repeatAction(key.code, modifiers, key.isAutoRepeat, () => toggle(command));
+          return;
+        }
         if (key.isAutoRepeat) return;
         if (command === 'new') newBoard();
         else if (command) toggle(command, isClipboardAction(command) ? nativeEdit : undefined);
         else if (nativeEdit) toggle('native-edit', nativeEdit);
       });
+
+      function repeatAction(code: string, modifiers: number, isAutoRepeat: boolean, action: (holdId: string) => void, dispatchInitial = true) {
+        const repeat = repeats.get(code);
+        if (!isAutoRepeat) {
+          clearTimeout(repeat?.timer);
+          const holdId = randomUUID();
+          repeats.set(code, { holdId, modifiers });
+          if (dispatchInitial) action(holdId);
+          return;
+        }
+        if (!repeat || repeat.timer) return;
+        const now = performance.now();
+        action(repeat.holdId);
+        if (repeat.previous === undefined) {
+          repeat.previous = now;
+          return;
+        }
+        const interval = now - repeat.previous;
+        repeat.previous = now;
+        if (interval < 8 || interval > 500) return;
+        const fasterInterval = Math.max(1, Math.round(interval * 0.9));
+        const tick = () => {
+          if (repeats.get(code) !== repeat || contents === recording) return;
+          action(repeat.holdId);
+          repeat.timer = setTimeout(tick, fasterInterval);
+        };
+        repeat.timer = setTimeout(tick, fasterInterval);
+      }
     },
     closePaneItem: (): MenuItemConstructorOptions => ({
       label: 'Close Pane', accelerator: 'CommandOrControl+W', click: () => toggle('close-pane'),

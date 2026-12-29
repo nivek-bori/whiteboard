@@ -32,14 +32,14 @@ const bridge: BoardBridge = {
   update: (update) => { ipcRenderer.send(ipc.update, update); },
   acknowledgeReload: (response) => { ipcRenderer.send(ipc.reload, response); },
   editorResult: (result) => { ipcRenderer.send(ipc.editorResult, result); },
-  nativeEdit: (action) => { ipcRenderer.send(ipc.nativeEdit, action); },
+  nativeEdit: (action, holdId) => { ipcRenderer.send(ipc.nativeEdit, action, holdId); },
   duplicatePane: (sourcePaneId, paneId) => ipcRenderer.invoke(ipc.duplicatePane, sourcePaneId, paneId),
   focusPane: (paneId) => { ipcRenderer.sendSync(ipc.focusPane, paneId); },
   closePane: (paneId) => ipcRenderer.invoke(ipc.closePane, paneId),
   onState: (callback) => subscribe(ipc.state, callback),
   onPaneReplace: (callback) => subscribe(ipc.paneReplace, callback),
   onEditorRequest: (callback) => subscribe(ipc.editor, callback),
-  onEdit: (callback) => subscribe<NativeEdit>(ipc.edit, ({ action, paneId }) => callback(action, paneId)),
+  onEdit: (callback) => subscribe<NativeEdit>(ipc.edit, ({ action, paneId, holdId }) => callback(action, paneId, holdId)),
 };
 
 contextBridge.exposeInMainWorld('boards', bridge);

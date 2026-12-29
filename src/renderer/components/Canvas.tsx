@@ -21,7 +21,7 @@ import { preservesText, typewriterAllowsInput } from '../../shared/typewriter';
 import { getTextWidthState, type SpellingContext, type TextWidthState } from '../../shared/workspace-shell';
 import { editList, listItems, normalizeListMarkers, type ListAction } from '../../shared/list-editing';
 import type { PaneViewState } from '../../shared/workspace-session';
-import { applyListInput, moveListMarkerCaret } from '../editor/list-input';
+import { applyListInput, moveListMarkerCaret, snapListPrefixSelection } from '../editor/list-input';
 import type { BoardStyle } from '../../shared/board-style';
 import type { CodexDraft } from '../../shared/codex-chat';
 import { addBox, canConnect, connect, removeEntities, removeEntity, setTextWidths, styleSelection, toggleBoxesMark, updateBox } from '../../shared/commands';
@@ -72,7 +72,7 @@ export type CanvasProps = {
   typewriter?: boolean;
   savingStatus?: 'saving' | 'unsaved';
   onTextWidthState?(state: TextWidthState): void;
-  onHistoryStep(direction:'undo'|'redo'): Promise<unknown>;
+  onHistoryStep(direction:'undo'|'redo', holdId?: string): Promise<unknown>;
   onCommit(board: Board, textEdit?: string): void | boolean;
   onTextEditEnd?(session: string): void;
   onActivity(active: boolean): void;
@@ -96,7 +96,7 @@ export type CanvasHandle = {
   setAiProtection(protectedValue: boolean): void;
   toggleLocalGraph(): void;
   selectGraphNode(id: string): void;
-  editHistory(action: 'undo' | 'redo'): void;
+  editHistory(action: 'undo' | 'redo', holdId?: string): void;
   setTextWidth(mode: 'fixed' | 'flexible'): void;
 };
 
@@ -938,6 +938,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
       const update = () => {
         const selection = document.getSelection();
         if (!selection?.rangeCount || !rich.contains(selection.anchorNode) || !rich.contains(selection.focusNode)) return;
+        if (!composingRef.current && !substitutingText.current) snapListPrefixSelection(rich, selection);
         savedRichSelection.current = selection.getRangeAt(0).cloneRange();
       };
       update();
@@ -1813,18 +1814,18 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     }
   }
 
-  function editHistory(action: 'undo' | 'redo') {
+  function editHistory(action: 'undo' | 'redo', holdId?: string) {
     if (!isActive() || interactionBlocked) return;
     if (gestureRef.current || composingRef.current) return;
     const focused = document.activeElement;
     if (focused?.closest('[data-workspace-shortcut-recording]')) return;
     if (focused instanceof HTMLElement && (focused.isContentEditable || focused.matches('textarea, input'))) {
       if (typewriter && focused === richEditor.current) { blockedTyping(); return; }
-      window.boards?.nativeEdit(action);
+      window.boards?.nativeEdit(action, holdId);
     } else if (!draftRef.current && !rootRef.current?.closest('[inert]') && !focused?.closest('[data-workspace-controls]')) {
       dismissMenu(true);
       setOperationError(null);
-      void onHistoryStep(action).catch(showOperationError);
+      void onHistoryStep(action, holdId).catch(showOperationError);
     }
   }
 
