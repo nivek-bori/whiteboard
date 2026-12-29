@@ -9,6 +9,7 @@ export const LAYOUT_STEP = 1 / 120;
 const LIMIT = 1e6;
 const PAD = 4;
 const EPS = 0.00001;
+const RESPONSE_RATE = 2.5;
 const compareIds = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
@@ -134,6 +135,11 @@ function rect(body: Body): LayoutBox {
   return { id, x, y, w, h };
 }
 
+function penetration(a: Body, b: Body, x = a.x, y = a.y) {
+  return Math.min((a.w + b.w) / 2 + PAD - Math.abs(x - b.x),
+    (a.h + b.h) / 2 + PAD - Math.abs(y - b.y));
+}
+
 function overlap(a: Body, b: Body) {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
@@ -180,7 +186,7 @@ export class LayoutPhysics {
   private quietTicks = 36;
   readonly diagnostics = {
     ticks: 0, substeps: 0, candidateContacts: 0, projections: 0, fallbackPlacements: 0, straightContacts: 0,
-    pinnedOverlaps: 0, movableOverlaps: 0, maxPenetration: 0, orderConflicts: 0, hierarchyConflicts: 0,
+    pinnedOverlaps: 0, movableOverlaps: 0, maxPenetration: 0, orderConflicts: 0, hierarchyConflicts: 0, maxSubstepMovement: 0,
   };
 
   constructor(boxes: readonly LayoutBox[], edges: readonly LayoutEdge[], orders: readonly LayoutOrder[] = []) {
@@ -200,7 +206,7 @@ export class LayoutPhysics {
         else this.children.set(from, [to]);
       }
     }
-    const frequency = Math.sqrt(Math.max(1, ...degree.values()) * 320);
+    const frequency = Math.sqrt(Math.max(1, ...degree.values()) * 320) * RESPONSE_RATE;
     this.microsteps = 2 ** Math.max(0, Math.ceil(Math.log2(LAYOUT_STEP * frequency / 0.5)));
     this.orders = layoutOrderPairs(orders);
   }
@@ -250,6 +256,7 @@ export class LayoutPhysics {
     }
     const boxes = this.hasGraphEdges ? this.nodes.map(rect) : [];
     const boxById = new Map(boxes.map(box => [box.id, box]));
+    boxes.sort((a, b) => a.x - b.x || compareIds(a.id, b.id));
     for (const { from, to, mode } of this.edges) {
       const dx = to.x - from.x;
       const dy = to.y - from.y;
@@ -262,9 +269,17 @@ export class LayoutPhysics {
       pairForce(from, to, force * (length ? dx / length : compareIds(to.id, from.id)), force * (length ? dy / length : 0));
       const shaft = clipArrowShaft(boxById.get(from.id)!, boxById.get(to.id)!);
       if (!shaft && length > EPS) continue;
+      const start = shaft?.start ?? from;
+      const end = shaft?.end ?? to;
+      const left = Math.min(start.x, end.x) - PAD;
+      const right = Math.max(start.x, end.x) + PAD;
+      const top = Math.min(start.y, end.y) - PAD;
+      const bottom = Math.max(start.y, end.y) + PAD;
       for (const obstacle of boxes) {
+        if (obstacle.x > right) break;
+        if (obstacle.x + obstacle.w < left || obstacle.y > bottom || obstacle.y + obstacle.h < top) continue;
         if (obstacle.id === from.id || obstacle.id === to.id) continue;
-        const hit = straightContact(shaft?.start ?? from, shaft?.end ?? to, obstacle);
+        const hit = straightContact(start, end, obstacle);
         if (!hit || hit.depth <= EPS) continue;
         this.diagnostics.straightContacts += 1;
         const impulse = Math.min(2200, hit.depth * 120);
@@ -308,17 +323,18 @@ export class LayoutPhysics {
       const force = 230 * (1 - gap / range) ** 2 / gap;
       pairForce(a, b, -force * xGap, -force * yGap);
     });
+    const responseStep = dt * RESPONSE_RATE;
     for (const body of this.nodes) {
       if (body.pin) continue;
-      body.vx = (body.vx + body.fx * dt) / (1 + 21 * dt);
-      body.vy = (body.vy + body.fy * dt) / (1 + 21 * dt);
-      move(body, 'x', body.x + body.vx * dt);
-      move(body, 'y', body.y + body.vy * dt);
+      body.vx = (body.vx + body.fx * responseStep) / (1 + 21 * responseStep);
+      body.vy = (body.vy + body.fy * responseStep) / (1 + 21 * responseStep);
+      move(body, 'x', body.x + body.vx * responseStep);
+      move(body, 'y', body.y + body.vy * responseStep);
     }
   }
 
   private clearContacts() {
-    for (let i = 0; i < 6; i += 1) {
+    for (let i = 0; i < 24; i += 1) {
       let projected = false;
       nearPairs(this.nodes, PAD, (a, b) => {
         this.diagnostics.candidateContacts += 1;
@@ -326,14 +342,15 @@ export class LayoutPhysics {
         if (!hit || (a.pin && b.pin)) return;
         const { axis, sign, depth } = hit;
         const share = a.pin || b.pin ? 1 : 0.5;
+        const correction = depth + (i < 6 || share === 1 ? 0 : Math.min(depth * 0.5, 0.5));
         const velocity = axis === 'x' ? 'vx' : 'vy';
         const approach = Math.min(0, (b[velocity] - a[velocity]) * sign) * sign * share;
         if (!a.pin) {
-          move(a, axis, a[axis] - sign * depth * share);
+          move(a, axis, a[axis] - sign * correction * share);
           a[velocity] += approach;
         }
         if (!b.pin) {
-          move(b, axis, b[axis] + sign * depth * share);
+          move(b, axis, b[axis] + sign * correction * share);
           b[velocity] -= approach;
         }
         projected = true;
@@ -344,18 +361,24 @@ export class LayoutPhysics {
     for (const body of this.nodes) {
       if (body.pin) continue;
       const nearby = this.nodes.filter(other => other !== body
-        && Math.abs(other.x - body.x) < (other.w + body.w) / 2 + 128
-        && Math.abs(other.y - body.y) < (other.h + body.h) / 2 + 128);
-      if (!nearby.some(other => overlap(body, other))) continue;
-      const candidates = nearby.flatMap(other => {
+        && Math.abs(other.x - body.x) < (other.w + body.w) / 2 + 128 + PAD
+        && Math.abs(other.y - body.y) < (other.h + body.h) / 2 + 128 + PAD);
+      if (!nearby.some(other => penetration(body, other) > EPS)) continue;
+      let found: Point | undefined;
+      let nearest = Infinity;
+      for (const other of nearby) {
         const x = (body.w + other.w) / 2 + PAD;
         const y = (body.h + other.h) / 2 + PAD;
-        return [{ x: other.x - x, y: body.y }, { x: other.x + x, y: body.y },
-          { x: body.x, y: other.y - y }, { x: body.x, y: other.y + y }];
-      }).sort((a, b) => Math.hypot(a.x - body.x, a.y - body.y) - Math.hypot(b.x - body.x, b.y - body.y));
-      const found = candidates.find(candidate => Math.hypot(candidate.x - body.x, candidate.y - body.y) <= 128
-        && Math.abs(candidate.x - body.w / 2) <= LIMIT && Math.abs(candidate.y - body.h / 2) <= LIMIT
-        && this.nodes.every(other => other === body || !overlap({ ...body, ...candidate }, other)));
+        for (const candidate of [{ x: other.x - x, y: body.y }, { x: other.x + x, y: body.y },
+          { x: body.x, y: other.y - y }, { x: body.x, y: other.y + y }]) {
+          const distance = Math.abs(candidate.x - body.x) + Math.abs(candidate.y - body.y);
+          if (distance >= nearest || distance > 128 || Math.abs(candidate.x - body.w / 2) > LIMIT
+            || Math.abs(candidate.y - body.h / 2) > LIMIT) continue;
+          if (nearby.some(other => penetration(body, other, candidate.x, candidate.y) > EPS)) continue;
+          nearest = distance;
+          found = candidate;
+        }
+      }
       if (!found) continue;
       Object.assign(body, found, { vx: 0, vy: 0 });
       this.diagnostics.fallbackPlacements += 1;
@@ -372,8 +395,9 @@ export class LayoutPhysics {
     const delta = Math.min(deficit, 0.5) * share;
     const preservesClearance = (body: Body, old: number) => !this.nodes.some(other => {
       if (other === a || other === b) return false;
-      const depth = overlap(body, other)?.depth;
-      return depth !== undefined && depth > (overlap({ ...body, [axis]: old }, other)?.depth ?? 0) + EPS;
+      const depth = penetration(body, other);
+      return depth > EPS && depth > Math.max(0, penetration(body, other,
+        axis === 'x' ? old : body.x, axis === 'y' ? old : body.y)) + EPS;
     });
     if (!a.pin) move(a, axis, startA - delta);
     if (!b.pin) move(b, axis, startB + delta);
@@ -386,18 +410,25 @@ export class LayoutPhysics {
 
   tick() {
     if (this.sleeping) return false;
-    const previous = this.nodes.map(({ x, y }) => ({ x, y }));
+    const dt = LAYOUT_STEP / this.microsteps;
+    let maxMovementSquared = 0;
     const d = this.diagnostics;
     d.ticks += 1;
     for (let i = 0; i < this.microsteps; i += 1) {
+      const previous = this.nodes.map(({ x, y }) => ({ x, y }));
       d.substeps += 1;
-      this.integrate(LAYOUT_STEP / this.microsteps);
+      this.integrate(dt);
       this.clearContacts();
       for (const { left, right } of this.orders.accepted) {
         this.prefer(this.byId.get(left)!, this.byId.get(right)!, 'x', 1);
       }
       for (const { from, to, mode } of this.edges) {
         if (mode === 'tree') this.prefer(from, to, 'y', (from.h + to.h) / 2 + 12);
+      }
+      for (const [index, body] of this.nodes.entries()) {
+        if (body.pin) continue;
+        const { x, y } = previous[index];
+        maxMovementSquared = Math.max(maxMovementSquared, (body.x - x) ** 2 + (body.y - y) ** 2);
       }
     }
     d.pinnedOverlaps = 0;
@@ -413,9 +444,15 @@ export class LayoutPhysics {
     d.orderConflicts = this.orders.accepted.filter(({ left, right }) => this.byId.get(right)!.x - this.byId.get(left)!.x < 1 - EPS).length;
     d.hierarchyConflicts = this.edges.filter(({ from, to, mode }) => mode === 'tree'
       && to.y - from.y < (from.h + to.h) / 2 + 12 - EPS).length;
-    const quiet = this.nodes.every((body, i) => body.pin
-      || (Math.hypot(body.vx, body.vy) < 0.5 && Math.hypot(body.x - previous[i].x, body.y - previous[i].y) < 0.01));
+    d.maxSubstepMovement = Math.sqrt(maxMovementSquared);
+    const quiet = d.maxSubstepMovement < 0.5 * dt && (!d.movableOverlaps || d.maxSubstepMovement < EPS);
     this.quietTicks = quiet ? this.quietTicks + 1 : 0;
+    if (this.sleeping) {
+      for (const body of this.nodes) {
+        body.vx = 0;
+        body.vy = 0;
+      }
+    }
     return true;
   }
 }

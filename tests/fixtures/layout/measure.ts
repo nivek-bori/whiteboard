@@ -1,5 +1,5 @@
 import { LAYOUT_STEP, LayoutPhysics, reorderLayoutLists, type LayoutOrder } from '../../../src/shared/layout-physics';
-import { branchedTree, sharedChild, workload } from './physics';
+import { branchedTree, ordinaryDrags, ordinaryScenes, sharedChild, workload } from './physics';
 
 function replay() {
   const { boxes, edges, drag } = sharedChild;
@@ -52,6 +52,10 @@ function timeWorkloads() {
       const times: number[] = [];
       let peakPenetration = 0;
       let maxConcurrentOverlaps = 0;
+      let maxMicrostep = 0;
+      let tailStart: ReturnType<LayoutPhysics['boxes']> | undefined;
+      let previous: ReturnType<LayoutPhysics['boxes']> | undefined;
+      const paths = boxes.map(() => 0);
       for (let i = 0; i < steps; i += 1) {
         if (i < 24) {
           const box = boxes[Math.floor(nodeCount / 3)];
@@ -63,8 +67,25 @@ function timeWorkloads() {
         times.push(performance.now() - start);
         peakPenetration = Math.max(peakPenetration, physics.diagnostics.maxPenetration);
         maxConcurrentOverlaps = Math.max(maxConcurrentOverlaps, physics.diagnostics.movableOverlaps);
+        if (steps > 120 && i >= steps - 121) {
+          const current = physics.boxes();
+          tailStart ??= current;
+          if (previous) {
+            maxMicrostep = Math.max(maxMicrostep, physics.diagnostics.maxSubstepMovement);
+            for (const [index, { x, y }] of current.entries()) {
+              paths[index] += Math.hypot(x - previous[index].x, y - previous[index].y);
+            }
+          }
+          previous = current;
+        }
       }
-      return { times, diagnostics: physics.diagnostics, sleeping: physics.sleeping, peakPenetration, maxConcurrentOverlaps };
+      const mostTravel = paths.indexOf(Math.max(...paths));
+      const tail = previous && tailStart && {
+        maxMicrostep,
+        path: paths[mostTravel],
+        net: Math.hypot(previous[mostTravel].x - tailStart[mostTravel].x, previous[mostTravel].y - tailStart[mostTravel].y),
+      };
+      return { times, diagnostics: physics.diagnostics, sleeping: physics.sleeping, peakPenetration, maxConcurrentOverlaps, tail };
     };
     run(60);
     const results = [run(120), run(120), run(120)];
@@ -77,7 +98,7 @@ function timeWorkloads() {
       diagnosticRun: results[0].diagnostics,
       settle: settle && {
         asleep: settle.sleeping, postReleaseMs: (settle.diagnostics.ticks - 24) * LAYOUT_STEP * 1000,
-        diagnostics: settle.diagnostics,
+        diagnostics: settle.diagnostics, tail: settle.tail,
       },
     };
     if (process.argv.includes('--jsonl')) console.log(JSON.stringify(result));
@@ -85,5 +106,37 @@ function timeWorkloads() {
   });
 }
 
-const result = process.argv.includes('--replay') ? replay() : timeWorkloads();
+function measureOrdinaryReleases() {
+  return ordinaryScenes().map(({ name, boxes, edges, orders, held }) => {
+    const warm = new LayoutPhysics(boxes, edges, orders);
+    warm.wake();
+    for (let i = 0; i < 720 && warm.tick(); i += 1) {}
+    if (!warm.sleeping || warm.diagnostics.movableOverlaps || warm.diagnostics.orderConflicts
+      || warm.diagnostics.hierarchyConflicts) throw new Error(`${name} did not reach a feasible equilibrium`);
+    const settled = warm.boxes();
+    const start = settled.find(box => box.id === held)!;
+    const selection = new Set([held]);
+    const releases = ordinaryDrags.map(([dx, dy]) => {
+      let movedOrders: readonly LayoutOrder[] = orders;
+      const physics = new LayoutPhysics(settled, edges, orders);
+      for (let i = 1; i <= 24; i += 1) {
+        physics.pin(held, { x: start.x + dx * i / 24, y: start.y + dy * i / 24 });
+        const centers = new Map(physics.boxes().map(box => [box.id, box.x + box.w / 2]));
+        movedOrders = reorderLayoutLists(movedOrders, centers, selection);
+        physics.setOrder(movedOrders, selection);
+        physics.tick();
+      }
+      physics.release();
+      for (let i = 0; i < 720 && physics.tick(); i += 1) {}
+      return {
+        dx, dy, asleep: physics.sleeping, postReleaseMs: (physics.diagnostics.ticks - 24) * LAYOUT_STEP * 1000,
+        diagnostics: physics.diagnostics,
+      };
+    });
+    return { name, warmTicks: warm.diagnostics.ticks, releases };
+  });
+}
+
+const result = process.argv.includes('--replay') ? replay()
+  : process.argv.includes('--ordinary') ? measureOrdinaryReleases() : timeWorkloads();
 if (!process.argv.includes('--jsonl')) console.log(JSON.stringify(result, null, 2));

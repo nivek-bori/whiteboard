@@ -55,3 +55,19 @@ export function branchedTree(count: number) {
   const orders = [...children].map(([id, members]) => ({ id, members }));
   return { boxes, edges, orders };
 }
+
+export const ordinaryDrags = [[0, 6], [6, 0], [12, -6], [18, 0], [0, 24], [24, -12]] as const;
+
+export function ordinaryScenes() {
+  const boxes = [
+    { id: 'p', x: 100, y: 100, w: 80, h: 48 },
+    { id: 'a', x: 20, y: 220, w: 80, h: 48 },
+    { id: 'b', x: 110, y: 220, w: 80, h: 48 },
+    { id: 'c', x: 210, y: 220, w: 80, h: 48 },
+  ];
+  const edges = ['a', 'b', 'c'].map((to): LayoutEdge => ({ from: 'p', to, mode: 'tree' }));
+  return [
+    { name: 'Tree siblings', boxes, edges, orders: [{ id: 'p', members: ['a', 'b', 'c'] }], held: 'b' },
+    { name: 'Graph triangle', ...workload(3, 3, 'graph'), orders: [], held: '001' },
+  ];
+}

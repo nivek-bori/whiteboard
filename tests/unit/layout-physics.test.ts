@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LayoutPhysics, straightContact, type LayoutBox } from '../../src/shared/layout-physics';
-import { workload } from '../fixtures/layout/physics';
+import { branchedTree, workload } from '../fixtures/layout/physics';
 
 const box = (id: string, x: number, y: number, w = 20, h = 20): LayoutBox => ({ id, x, y, w, h });
 const byId = (physics: LayoutPhysics, id: string) => physics.boxes().find(value => value.id === id)!;
@@ -63,6 +63,16 @@ describe('layout physics prototype', () => {
     expect(byId(reciprocal, 'p')).toEqual(box('p', -40, 20));
   });
 
+  it('accelerates an isolated parent step without visible child overshoot', () => {
+    const physics = new LayoutPhysics([box('p', 0, 0), box('s', 0, 78)], [{ from: 'p', to: 's', mode: 'tree' }]);
+    physics.pin('p', { x: 0, y: 40 });
+    let peak = 78;
+    while (physics.tick() && physics.diagnostics.ticks <= 120) peak = Math.max(peak, byId(physics, 's').y);
+    expect(byId(physics, 's').y).toBeCloseTo(118, 1);
+    expect(peak).toBeLessThan(120);
+    expect(physics.sleeping).toBe(true);
+  });
+
   it('uses finite bounded segment witnesses and reacts on both unpinned endpoints', () => {
     const start = { x: 20, y: 10 };
     const end = { x: 180, y: 10 };
@@ -117,4 +127,20 @@ it('rejects an order or hierarchy correction that moves the corrected pair into 
     physics.tick();
     expect(physics.diagnostics.movableOverlaps).toBe(0);
   }
+});
+
+it('clears a cold contact chain through reciprocal sweeps without relocating a single box', () => {
+  const { boxes, edges, orders } = branchedTree(40);
+  const physics = new LayoutPhysics(boxes, edges, orders);
+  const held = boxes[13];
+  let maxPenetration = 0;
+  for (let tick = 0; tick < 120; tick += 1) {
+    if (tick < 24) physics.pin(held.id, { x: held.x + tick * 4, y: held.y - tick * 2 });
+    if (tick === 24) physics.release();
+    physics.tick();
+    maxPenetration = Math.max(maxPenetration, physics.diagnostics.maxPenetration);
+  }
+  expect(physics.diagnostics.projections).toBeGreaterThan(0);
+  expect(physics.diagnostics.fallbackPlacements).toBe(0);
+  expect(maxPenetration).toBe(0);
 });
