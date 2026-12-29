@@ -1,5 +1,5 @@
 import {
-  forwardRef, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
+  forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
   type ClipboardEvent as ReactClipboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { flushSync } from 'react-dom';
@@ -18,7 +18,7 @@ import { ImageLabelField } from './ImageLabelField';
 import { convertMarkdown, insertMarkdown, type FormattedText } from '../../shared/markdown-paste';
 import { substituteEmDashes } from '../../shared/text-substitution';
 import { preservesText, typewriterAllowsInput } from '../../shared/typewriter';
-import { getTextWidthState, type TextWidthState } from '../../shared/workspace-shell';
+import { getTextWidthState, type SpellingContext, type TextWidthState } from '../../shared/workspace-shell';
 import { editList, listItems, normalizeListMarkers, type ListAction } from '../../shared/list-editing';
 import type { PaneViewState } from '../../shared/workspace-session';
 import { applyListInput, moveListMarkerCaret, snapListPrefixSelection } from '../editor/list-input';
@@ -52,6 +52,7 @@ import { localGraph } from '../../shared/local-graph';
 import { SelectionInspector } from './SelectionInspector';
 import { RichLabel } from './RichLabel';
 import { noteNativeLineBreak, observeCheckedTodos, readRichText, selectRichRange, writeEditorText, writeRichText, type EditorRange } from '../editor/rich-text';
+import { observeSpelling, type SpellingHit, type SpellingObserver } from '../editor/spelling';
 import { extendSelectionByParagraph, sameFormats, type Mark } from '../../shared/inline-format';
 import './canvas.css';
 
@@ -115,7 +116,8 @@ type OpenMenu = {
   screen: Point;
   world: Point;
   ids: readonly string[];
-  editor?: { id: string; range?: Range };
+  editor?: { id: string; range?: EditorRange };
+  spelling?: SpellingHit;
 };
 
 
@@ -187,6 +189,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   const routeMemory = useRef<ArrowRouteMemory>(new Map());
   const zoomOpenRef = useRef(false);
   const menuRef = useRef<OpenMenu | null>(null);
+  const pendingEditorMenu = useRef<{ menu: OpenMenu; session?: string; time: number; x: number; y: number } | null>(null);
+  const spellingHandler = useRef<(context: SpellingContext) => void>(() => {});
+  const spellingObserver = useRef<SpellingObserver | null>(null);
   const pointerRef = useRef<Point | null>(null);
   const inspectorTimer = useRef<number | undefined>(undefined);
   const inspectorPointer = useRef<Point | null>(null);
@@ -386,6 +391,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   }
 
   function changeDraft(next: Draft | null) {
+    pendingEditorMenu.current = null;
     if (next && !draftRef.current) {
       stopCameraAnimation();
       clipboardVersion.current += 1;
@@ -479,6 +485,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   }
 
   function dismissMenu(restoreFocus: boolean) {
+    pendingEditorMenu.current = null;
     const current = menuRef.current;
     if (!current) return;
     menuRef.current = null;
@@ -488,11 +495,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     if (editor && draftRef.current?.id === editor.id) {
       const rich = richEditor.current;
       rich?.focus({ preventScroll: true });
-      if (rich && editor.range && rich.contains(editor.range.commonAncestorContainer)) {
-        const selection = document.getSelection();
-        selection?.removeAllRanges();
-        selection?.addRange(editor.range);
-      }
+      if (rich && editor.range) selectRichRange(rich, editor.range);
     } else focusViewport();
   }
 
@@ -1137,39 +1140,89 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     }
   }
 
-  function openMenu(screen: Point, ids: readonly string[], editing?: Draft) {
+  function captureMenu(screen: Point, ids: readonly string[], editing?: Draft): OpenMenu {
     const selection = document.getSelection();
     const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
-    const next: OpenMenu = { screen, ids, world: toWorld(screen, cameraRef.current),
+    const rich = richEditor.current;
+    return { screen, ids, world: toWorld(screen, cameraRef.current),
       editor: editing && { id: editing.id,
-        range: range && richEditor.current?.contains(range.commonAncestorContainer) ? range.cloneRange() : undefined } };
+        range: range && rich?.contains(range.commonAncestorContainer) ? readRichText(rich).range ?? undefined : undefined } };
+  }
+
+  function showMenu(next: OpenMenu) {
     showZoom(false);
     setOperationError(null);
     menuRef.current = next;
     setMenu(next);
   }
 
+  function openMenu(screen: Point, ids: readonly string[], editing?: Draft) {
+    showMenu(captureMenu(screen, ids, editing));
+  }
+
+  spellingHandler.current = (context) => {
+    const pending = pendingEditorMenu.current;
+    pendingEditorMenu.current = null;
+    if (!pending || performance.now() - pending.time > 2000 || !isActive() || interactionBlocked ||
+        Math.abs(pending.x - context.x) > 4 || Math.abs(pending.y - context.y) > 4 ||
+        composingRef.current || richEditor.current !== document.activeElement ||
+        !pending.menu.editor || draftRef.current?.id !== pending.menu.editor.id || draftRef.current?.session !== pending.session ||
+        menuRef.current) return;
+    const nativeMenu = captureMenu(pending.menu.screen, pending.menu.ids, draftRef.current ?? undefined);
+    showMenu({ ...pending.menu, editor: { ...pending.menu.editor, range: nativeMenu.editor?.range } });
+  };
+
+  useEffect(() => window.workspaceShell.onSpellingContext(context => spellingHandler.current(context)), []);
+
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const observer = observeSpelling(viewport);
+    spellingObserver.current = observer;
+    const changed = window.workspaceShell.onSpellingChanged(word => observer.refresh(word));
+    const focus = () => observer.refresh();
+    window.addEventListener('focus', focus);
+    return () => {
+      observer.dispose();
+      spellingObserver.current = null;
+      changed();
+      window.removeEventListener('focus', focus);
+    };
+  }, []);
+
   function contextMenu(event: ReactMouseEvent<HTMLDivElement>) {
     const editing = draftRef.current;
     const editorTarget = event.target instanceof Node && richEditor.current?.contains(event.target);
-    event.preventDefault();
+    pendingEditorMenu.current = null;
     const screen = clientToLocal(event.clientX, event.clientY);
     if (editing && editorTarget) {
-      if (!composingRef.current) openMenu(screen, [editing.id], editing);
+      if (!composingRef.current && isActive() && !interactionBlocked) {
+        pendingEditorMenu.current = { menu: { ...captureMenu(screen, [editing.id], editing),
+          spelling: spellingObserver.current?.hit(event.clientX, event.clientY) ?? undefined }, session: editing.session,
+          time: performance.now(), x: event.clientX, y: event.clientY };
+      } else event.preventDefault();
       return;
     }
+    event.preventDefault();
     if (gestureRef.current || !finishDraft(false)) return;
     pointerRef.current = { x: event.clientX, y: event.clientY };
+    const spelling = spellingObserver.current?.hit(event.clientX, event.clientY) ?? undefined;
     const world = toWorld(screen, cameraRef.current);
     const id = hitBox(selectableLayout(layoutRef.current), world)?.id ?? arrowAt(world);
     if (id && !selectionRef.current.includes(id)) select([id]);
-    openMenu(screen, id ? selectionRef.current : []);
+    showMenu({ ...captureMenu(screen, id ? selectionRef.current : []), spelling });
   }
 
   function menuAction(action: CanvasMenuAction) {
     const current = menuRef.current;
     if (!current) return;
     dismissMenu(true);
+    if (action === 'add-to-dictionary') {
+      if (current.spelling && spellingObserver.current?.valid(current.spelling) && !composingRef.current) {
+        void window.workspaceShell.learnSpelling(current.spelling.word).catch(showOperationError);
+      }
+      return;
+    }
     if (action === 'fix-width' || action === 'flexible-width') {
       changeTextWidth(action, current);
       return;
@@ -2023,19 +2076,23 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
             if (mask?.boxes.has(id) && id !== draftId) return null;
             const className = 'wb-text wb-label' + (box.width !== undefined ? ' wb-text-fixed' : '');
             return id === draftId && draft ? (
-              <div key={'rich-' + id} ref={richEditor} contentEditable suppressContentEditableWarning role="textbox"
+              <div key={'rich-' + id} ref={richEditor} contentEditable spellCheck suppressContentEditableWarning role="textbox" data-spelling-root
                 aria-label="Edit text" aria-multiline="true" aria-invalid={draftTooLong || undefined}
                 aria-describedby={draftTooLong ? 'wb-text-error' : undefined}
                 className={className + ' wb-editor'} data-canvas-editor data-box-id={draft.isNew ? undefined : id}
                 data-board-color={box.color} data-board-font={box.font} style={{ ...boundsStyle(rect), minWidth: Math.min(16, rect.w) }}
                 data-selection={selectedIds.has(id) ? 'true' : undefined}
                 onCompositionStart={() => {
+                  pendingEditorMenu.current = null;
+                  dismissMenu(false);
                   compositionSnapshot.current = richEditor.current ? readRichText(richEditor.current) : null;
+                  if (richEditor.current) spellingObserver.current?.compositionStart(richEditor.current);
                   composingRef.current = true; compositionStartText.current = draftRef.current?.box.text ?? '';
                 }}
                 onCompositionEnd={() => {
                   composingRef.current = false;
                   syncRichText(undefined, compositionStartText.current ?? undefined);
+                  if (richEditor.current) spellingObserver.current?.compositionEnd(richEditor.current);
                   compositionStartText.current = null;
                   compositionSnapshot.current = null;
                 }}
@@ -2053,7 +2110,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
                 onCut={cutEditor}
                 onDrop={event => event.preventDefault()} />
             ) : (
-              <div key={id} className={className + (hasSubboard(box) ? ' wb-subwindow-owner' : '')} data-box-id={id} style={{ ...boundsStyle(rect), minWidth: Math.min(16, rect.w) }}
+              <div key={id} className={className + (hasSubboard(box) ? ' wb-subwindow-owner' : '')} data-box-id={id} data-spelling-root={box.image ? undefined : true} style={{ ...boundsStyle(rect), minWidth: Math.min(16, rect.w) }}
                 data-board-color={box.color} data-board-font={box.font}
                 data-selection={selectedIds.has(id) ? 'true' : undefined}>
                 <RichLabel box={box} onToggleTodo={offset => toggleTodo(id, offset)} />
@@ -2078,6 +2135,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
       </div>
       {inspector}
       {menu && <CanvasContextMenu position={menu.screen} selectionCount={menu.ids.length}
+        addToDictionary={!!menu.spelling}
         widthAction={menuWidthAction}
         aiAction={!menu.editor && menu.ids.length ? selectionAiProtected(board, menu.ids) ? 'allow-ai' : 'prohibit-ai' : undefined}
         canDuplicate={!menu.editor && menu.ids.length > 0}

@@ -5,7 +5,7 @@ import './canvas-context-menu.css';
 
 export type ClipboardAction = 'copy' | 'cut' | 'paste';
 export type TextWidthAction = 'fix-width' | 'flexible-width';
-export type CanvasMenuAction = ClipboardAction | TextWidthAction | 'duplicate' | 'prohibit-ai' | 'allow-ai';
+export type CanvasMenuAction = ClipboardAction | TextWidthAction | 'duplicate' | 'prohibit-ai' | 'allow-ai' | 'add-to-dictionary';
 
 const clipboardItems = [
   { action: 'copy', label: 'Copy' },
@@ -19,11 +19,12 @@ type ContextMenuProps = {
   widthAction?: TextWidthAction;
   aiAction?: 'prohibit-ai' | 'allow-ai';
   canDuplicate?: boolean;
+  addToDictionary?: boolean;
   onAction(action: CanvasMenuAction): void;
   onDismiss(restoreFocus: boolean): void;
 };
 
-export function CanvasContextMenu({ position, selectionCount, widthAction, aiAction, canDuplicate, onAction, onDismiss }: ContextMenuProps) {
+export function CanvasContextMenu({ position, selectionCount, widthAction, aiAction, canDuplicate, addToDictionary, onAction, onDismiss }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const items = useRef<HTMLButtonElement[]>([]);
 
@@ -43,7 +44,7 @@ export function CanvasContextMenu({ position, selectionCount, widthAction, aiAct
     menu.style.top = `${Math.max(inset, Math.min(position.y, shell.clientHeight - menu.offsetHeight - inset))}px`;
     items.current = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'));
     items.current[0]?.focus();
-  }, [position, selectionCount, widthAction]);
+  }, [position, selectionCount, widthAction, addToDictionary]);
 
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === 'Tab') {
@@ -73,6 +74,9 @@ export function CanvasContextMenu({ position, selectionCount, widthAction, aiAct
         if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) onDismiss(false);
       }}>
       {selectionCount > 1 && <div className="wb-context-count" role="presentation">{selectionCount} selected</div>}
+      {addToDictionary && <button type="button" role="menuitem" tabIndex={-1} onClick={() => onAction('add-to-dictionary')}>
+        Add to Dictionary
+      </button>}
       {clipboardItems.map(({ action, label }) => (
         <button key={action} type="button" role="menuitem" tabIndex={-1} aria-label={label}
           disabled={action !== 'paste' && !selectionCount}
