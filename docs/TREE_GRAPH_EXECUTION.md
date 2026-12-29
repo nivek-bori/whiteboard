@@ -25,6 +25,8 @@ The three prototype workstreams own separate files. Packaging and git commits ar
 - 2026-12-28: crossing gaps apply only to arrow–arrow crossings; arrows must continue routing around boxes. Ordinary gaps apply at exactly 30 degrees and above.
 - 2026-12-28: the user explicitly forbids Tree crossings below 30 degrees. This supersedes the source plan's D24 and optional sub-30-degree adjustment policy. Graph arrows stay straight and may retain crossings below 30 degrees permanently. The minimum-angle rule is Tree-only. Full route validation must include this constraint; numeric tuning cannot weaken it.
 - Exceptional blocked-route presentation is not approved by the crossing discussion; preserve existing unavailable-route reporting during the prototype.
+- 2026-12-28: nearby unheld objects should yield into available space without traveling far from their original positions, so dragging one node around a component cannot destroy the arrangement. Revisit unbounded displacement propagation under this refinement.
+- 2026-12-28 clarification: on release, the component adapts to the dropped node's new location and the space it left behind, settling into a nice spread. It does not simply restore every pre-drag coordinate or keep a distorted arrangement. Deliberately dragging a parent still carries its descendants; unrelated branches stay near their existing positions. Prototype this behavior before finalizing ordering authoring. Permanent global anchors are not established by this request.
 
 ## Verified integration corrections
 

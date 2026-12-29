@@ -44,3 +44,5 @@
 - Independent audit passed: sixteen focused tests, shared replay, and twelve ordinary releases. The resize regression rejects the previously reproduced artificial launch.
 - The dense 40-node Graph sleeps 3.65 seconds after release with zero overlap and fallback; it previously kept oscillating beyond six seconds. Small ordinary releases remain 467–575 ms. Other cold 40-node scenes and 300-node targets remain unresolved.
 - The source is still a prototype. Production simulation, new file-format activation and the remaining plan phases are not complete.
+- Variation packaging and isolated launch passed after this iteration. Zip SHA-256: `dfc3c4a98226617d6d818c17e57ac2ba21c1f0cce042a520346d4a6d62a29d41`. The synthetic v1 file remained unchanged and the renderer reported no page errors.
+- The user refined the motion requirement after reviewing the ordering question: local yielding during drag, adaptive reflow around the drop and vacated space after release, descendant carrying on parent drag, and stability of unrelated branches. The next prototype must exercise that complete interaction rather than choosing reorder thresholds alone.
