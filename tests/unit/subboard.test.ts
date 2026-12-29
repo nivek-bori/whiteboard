@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptyBoard, parseBoard, serializeBoard, type Board } from '../../src/shared/board';
+import { emptyBoard, parseBoard, serializeBoard, type Board, type LegacyBoard } from '../../src/shared/board';
 import { addBox, connect, removeEntity, setTextWidths, styleSelection, updateBox } from '../../src/shared/commands';
 import {
   copyFragment, duplicateSelection, encodeFragment, pasteFragment, readClipboardText,
@@ -14,7 +14,7 @@ const inner = (): Board => ({
   trees: { t: { members: ['a', 'b'], x: 0, y: 0, offsets: { b: { x: 5, y: 5 } } } },
 });
 
-const board = (subboard?: Board): Board => ({
+const board = (subboard?: Board): LegacyBoard => ({
   schemaVersion: 1,
   boxes: {
     owner: { x: 0, y: 0, text: 'Owner', ...(subboard && { subboard }) },
@@ -38,6 +38,16 @@ describe('subboard lens', () => {
     expect(getSubboard(owned, 'toString')).toEqual(emptyBoard());
     expect(getSubboard(owned, 'other')).not.toBe(getSubboard(owned, 'other'));
     expect(Object.getPrototypeOf(getSubboard(owned, 'other').boxes)).toBeNull();
+  });
+
+  it('uses the root version in missing scopes and detached empty owners', () => {
+    const root = emptyBoard(2);
+    root.boxes.owner = { x: 0, y: 0, text: 'Owner' };
+    expect(boardAtPath(root, ['owner', 'missing'])).toEqual(emptyBoard(2));
+    const removed = setBoardAtPath(root, [], emptyBoard(2), new Set(['owner']));
+    expect(removed.detached?.owner.subboard).toEqual(emptyBoard(2));
+    expect(() => setBoardAtPath(root, [], emptyBoard(1))).toThrow(/expected schemaVersion 2/);
+    expect(() => setSubboard(root, 'owner', emptyBoard(1))).toThrow(/boxes.owner.subboard.schemaVersion/);
   });
 
   it('reports whether a box owns a non-empty subboard', () => {

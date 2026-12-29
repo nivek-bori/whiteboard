@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptyBoard, serializeBoard } from '../../src/shared/board';
+import { emptyBoard, serializeBoard, type Board, type LegacyBoard } from '../../src/shared/board';
 import {
   addBox, canConnect, connect, moveNodes, orderedBoxes, redirectArrow, removeEntities, removeEntity,
   setTextWidths, styleSelection, toggleBoxesMark, updateBox,
@@ -8,7 +8,7 @@ import {
 const box = { x: 20, y: 40, text: 'Repeated label' };
 
 function chain() {
-  let board = emptyBoard();
+  let board: Board = emptyBoard();
   for (const id of ['a', 'b', 'c']) board = addBox(board, id, box);
   board = connect(board, 'ab', 'a', 'b');
   return connect(board, 'bc', 'b', 'c');
@@ -85,7 +85,7 @@ describe('graph transactions', () => {
 });
 
 it('keeps legacy metadata inert during ordinary move, connect and delete', () => {
-  const source = { ...chain(), trees: { legacy: {
+  const source = { ...chain() as LegacyBoard, trees: { legacy: {
     members: ['a', 'b'], x: 80, y: 60, layout: 'tree' as const, offsets: { a: { x: 10, y: 20 } },
   } } };
   const moved = moveNodes(source, ['a'], 10, -20);

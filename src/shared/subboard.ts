@@ -10,7 +10,7 @@ export function ownerBox(board: Board, id: string): Box | undefined {
 }
 
 export function getSubboard(board: Board, ownerId: string): Board {
-  return ownerBox(board, ownerId)?.subboard ?? emptyBoard();
+  return ownerBox(board, ownerId)?.subboard ?? emptyBoard(board.schemaVersion);
 }
 
 /** Resolve a board from its sequence of owning box IDs, with [] denoting the root. */
@@ -19,6 +19,9 @@ export function boardAtPath(root: Board, path: readonly string[]): Board {
 }
 
 export function setBoardAtPath(root: Board, path: readonly string[], value: Board, keepOwners?: ReadonlySet<string>): Board {
+  if (value.schemaVersion !== root.schemaVersion) {
+    throw new Error(`schemaVersion: expected schemaVersion ${root.schemaVersion}`);
+  }
   if (!path.length) return keepSubboards(root, value, keepOwners);
   const [owner, ...rest] = path;
   const current = getSubboard(root, owner);
@@ -43,7 +46,7 @@ function keepSubboards(current: Board, next: Board, keepOwners?: ReadonlySet<str
   for (const [id, box] of [...Object.entries(current.detached ?? {}), ...Object.entries(current.boxes)]) {
     if (hasOwn(next.boxes, id)) continue;
     if (box.subboard) detached[id] = box;
-    else if (keepOwners?.has(id)) detached[id] = { ...box, subboard: emptyBoard() };
+    else if (keepOwners?.has(id)) detached[id] = { ...box, subboard: emptyBoard(current.schemaVersion) };
   }
   const ids = Object.keys(detached);
   const previous = next.detached ?? {};
@@ -83,6 +86,9 @@ export function setSubboard(board: Board, ownerId: string, sub: Board): Board {
 function writeSubboard(board: Board, ownerId: string, sub: Board): Board {
   const owner = ownerBox(board, ownerId);
   const field = hasOwn(board.boxes, ownerId) ? 'boxes' : 'detached';
+  if (sub.schemaVersion !== board.schemaVersion) {
+    throw new Error(`${field}.${ownerId}.subboard.schemaVersion: expected schemaVersion ${board.schemaVersion}`);
+  }
   const nextSubboard = isEmptyBoard(sub) && (field === 'boxes' || !owner) ? undefined : sub;
   if (sameBoard(owner?.subboard, nextSubboard)) return board;
   const updated: Box = { ...(owner ?? { x: 0, y: 0, text: 'Untitled' }), subboard: nextSubboard };

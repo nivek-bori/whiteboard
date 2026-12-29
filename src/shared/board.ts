@@ -1,9 +1,11 @@
 import { appendRun, splitsSurrogate, type FormatRun } from './inline-format';
 import type { ErrorObject } from 'ajv';
 import { parseTree, printParseErrorCode, type Node, type ParseError } from 'jsonc-parser';
-import validateSchema from '../../schema/whiteboard-v1.validator';
+import validateLegacySchema from '../../schema/whiteboard-v1.validator';
+import validateActiveSchema from '../../schema/whiteboard-v2.validator';
 import type { BoardColor, BoardStyle } from './board-style';
 import type { BoardImage } from './board-image';
+import { validateActiveTopology } from './board-topology';
 
 export interface Box extends BoardStyle {
   aiProtected?: boolean;
@@ -35,19 +37,42 @@ export interface Tree {
   y: number;
 }
 
-export interface Board {
-  schemaVersion: 1;
+export interface TreeOrder {
+  roots: string[];
+  children: Record<string, string[]>;
+}
+
+export type ActiveComponent = Tree & (
+  { layout: 'tree'; order: TreeOrder } | { layout: 'graph'; order?: never }
+);
+
+interface BoardContents {
   boxes: Record<string, Box>;
   arrows: Record<string, Arrow>;
-  trees?: Record<string, Tree>;
   detached?: Record<string, Box>;
 }
+
+export interface LegacyBoard extends BoardContents {
+  schemaVersion: 1;
+  trees?: Record<string, Tree>;
+}
+
+export interface ActiveBoard extends BoardContents {
+  schemaVersion: 2;
+  trees?: Record<string, ActiveComponent>;
+}
+
+export type BoardVersion = 1 | 2;
+export type Board = LegacyBoard | ActiveBoard;
 
 export const BOARD_COORDINATE_LIMIT = 1_000_000;
 export const SUBBOARD_MAX_DEPTH = 8;
 
-export function emptyBoard(): Board {
-  return { schemaVersion: 1, boxes: Object.create(null), arrows: Object.create(null) };
+export function emptyBoard(version?: 1): LegacyBoard;
+export function emptyBoard(version: 2): ActiveBoard;
+export function emptyBoard(version: BoardVersion): Board;
+export function emptyBoard(version: BoardVersion = 1): Board {
+  return { schemaVersion: version, boxes: Object.create(null), arrows: Object.create(null) };
 }
 
 export function isEmptyBoard(board: Board): boolean {
@@ -59,7 +84,7 @@ export function hasOwn(object: object, key: string): boolean {
 }
 
 export function pruneLegacyTreeMembers(board: Board): Board {
-  if (!board.trees) return board;
+  if (board.schemaVersion !== 1 || !board.trees) return board;
   let trees = board.trees;
   for (const [id, tree] of Object.entries(board.trees)) {
     const members = tree.members.filter(member => hasOwn(board.boxes, member));
@@ -138,7 +163,7 @@ function rejectDuplicateKeys(root: Node, text: string): void {
   }
 }
 
-function schemaError(error: ErrorObject): Error {
+function schemaError(error: ErrorObject, version: BoardVersion, supported = false): Error {
   const path = jsonPath(error.instancePath);
   const params = error.params;
   let field = path || '$';
@@ -154,11 +179,17 @@ function schemaError(error: ErrorObject): Error {
       correction = 'unknown field; remove it';
       break;
     case 'const':
-      correction = 'unsupported version; use schemaVersion 1';
+      if (path === 'schemaVersion' && !supported) correction = 'unsupported version; use schemaVersion 1 or 2';
+      else if (path === 'schemaVersion' || path.endsWith('.schemaVersion')) {
+        correction = `unsupported version for this board scope; use schemaVersion ${version}`;
+      }
       break;
     case 'type':
-      if (path === 'schemaVersion') correction = 'expected schemaVersion 1';
+      if (path === 'schemaVersion' && !supported) correction = 'expected schemaVersion 1 or 2';
       if (params.type === 'number') correction = 'expected a finite number';
+      break;
+    case 'false schema':
+      if (path.endsWith('.order')) correction = 'remove order from the Graph component';
       break;
     case 'pattern':
     case 'propertyNames':
@@ -175,10 +206,10 @@ function schemaError(error: ErrorObject): Error {
       correction = `shorten the text to at most ${params.limit} Unicode code points`;
       break;
     case 'minItems':
-      correction = 'add at least one member to the tree';
+      if (version === 1) correction = 'add at least one member to the tree';
       break;
     case 'uniqueItems':
-      correction = 'remove duplicate tree members';
+      correction = path.endsWith('.members') ? 'remove duplicate tree members' : 'remove duplicate order entries';
       break;
     case 'enum':
       correction = `use one of ${params.allowedValues.join(', ')}`;
@@ -214,10 +245,16 @@ function checkSubboardDepth(root: unknown): void {
 
 export function validateBoard(value: unknown): asserts value is Board {
   checkSubboardDepth(value);
-  if (!validateSchema(value)) {
-    throw schemaError(validateSchema.errors![0]);
-  }
+  const version = isRecord(value) ? value.schemaVersion : undefined;
+  if (version === 2) {
+    if (!validateActiveSchema(value)) throw schemaError(validateActiveSchema.errors![0], 2, true);
+  } else if (!validateLegacySchema(value)) throw schemaError(validateLegacySchema.errors![0], 1, version === 1);
   validateGraph(value, '');
+}
+
+export function validateActiveBoard(value: unknown): asserts value is ActiveBoard {
+  validateBoard(value);
+  if (value.schemaVersion !== 2) throw new Error('schemaVersion: expected schemaVersion 2');
 }
 
 function validateGraph(value: Board, prefix: string): void {
@@ -286,6 +323,7 @@ function validateGraph(value: Board, prefix: string): void {
       }
     }
   }
+  if (value.schemaVersion === 2) validateActiveTopology(value, prefix);
   for (const { path, box } of entries) if (box.subboard) validateGraph(box.subboard, `${path}.subboard`);
 }
 
@@ -336,10 +374,16 @@ function inflateStoredBoard(file: Record<string, unknown>): Board {
   if (!isRecord(subboards)) throw new Error('subboards: expected a reference table');
   const registry = subboards as Record<string, unknown>;
   const seen = new Set<string>();
-  function inflateBoxes(value: Record<string, unknown>, path: string) {
+  function inflateBoxes(value: Record<string, unknown>, path: string, depth: number) {
     const boxes: Record<string, unknown> = Object.assign(Object.create(null), value);
     for (const [id, input] of Object.entries(boxes)) {
       if (!isRecord(input) || input.subboardRef === undefined) continue;
+      if (depth >= SUBBOARD_MAX_DEPTH) {
+        throw new Error(`${path}.${id}.subboardRef: subwindows can nest at most ${SUBBOARD_MAX_DEPTH} levels; remove this subboard`);
+      }
+      if (file.schemaVersion === 2 && hasOwn(input, 'subboard')) {
+        throw new Error(`${path}.${id}.subboardRef: provide either an inline subboard or a reference`);
+      }
       const ref = input.subboardRef;
       if (typeof ref !== 'string' || !Object.hasOwn(registry, ref)) {
         throw new Error(`${path}.${id}.subboardRef: reference is missing from the subboards table`);
@@ -347,19 +391,22 @@ function inflateStoredBoard(file: Record<string, unknown>): Board {
       if (seen.has(ref)) throw new Error(`subboards.${ref}: a subboard can have only one parent`);
       seen.add(ref);
       const { subboardRef: _ref, ...box } = input;
-      boxes[id] = { ...box, subboard: inflate(registry[ref], `subboards.${ref}`) };
+      boxes[id] = { ...box, subboard: inflate(registry[ref], `subboards.${ref}`, depth + 1) };
     }
     return boxes;
   }
-  function inflate(data: unknown, path: string): Board {
+  function inflate(data: unknown, path: string, depth: number): Board {
     if (!isRecord(data) || !isRecord(data.boxes)) throw new Error(`${path || '$'}: expected whiteboard data`);
     const at = path ? `${path}.` : '';
+    if (file.schemaVersion === 2 && hasOwn(data, 'subboards')) {
+      throw new Error(`${at}subboards: place the reference table on the root board`);
+    }
     const { subboards: _nested, ...board } = data;
-    board.boxes = inflateBoxes(data.boxes, `${at}boxes`);
-    if (isRecord(data.detached)) board.detached = inflateBoxes(data.detached, `${at}detached`);
+    board.boxes = inflateBoxes(data.boxes, `${at}boxes`, depth);
+    if (isRecord(data.detached)) board.detached = inflateBoxes(data.detached, `${at}detached`, depth);
     return board as unknown as Board;
   }
-  const board = inflate(root, '');
+  const board = inflate(root, '', 0);
   if (seen.size !== Object.keys(registry).length) throw new Error('subboards: remove records that have no parent reference');
   return board;
 }
@@ -368,16 +415,21 @@ function nullPrototypeBoard(value: Board): Board {
   for (const field of ['boxes', 'detached'] as const) {
     for (const box of Object.values(value[field] ?? {})) {
       if (!box.subboard) continue;
-      if (field === 'boxes' && isEmptyBoard(box.subboard)) delete box.subboard;
+      if (value.schemaVersion === 1 && field === 'boxes' && isEmptyBoard(box.subboard)) delete box.subboard;
       else box.subboard = nullPrototypeBoard(box.subboard);
     }
   }
   const board: Board = {
-    schemaVersion: 1,
+    ...value,
     boxes: Object.assign(Object.create(null), value.boxes),
     arrows: Object.assign(Object.create(null), value.arrows),
   };
-  if (value.trees !== undefined) board.trees = Object.assign(Object.create(null), value.trees);
+  if (value.trees !== undefined) {
+    board.trees = Object.assign(Object.create(null), value.trees);
+    if (board.schemaVersion === 2) for (const component of Object.values(board.trees!)) {
+      if (component.layout === 'tree') component.order.children = Object.assign(Object.create(null), component.order.children);
+    }
+  }
   if (value.detached !== undefined) board.detached = Object.assign(Object.create(null), value.detached);
   return board;
 }
@@ -404,7 +456,7 @@ function flattenBoard(board: Board, path: readonly string[], registry: Record<st
   return canonical as StoredBoard;
 }
 
-function canonicalBoxes(source: Record<string, Box>, preserveEmptySubboards = false): Record<string, Box> {
+function canonicalBoxes(source: Record<string, Box>, version: BoardVersion, preserveEmptySubboards = false): Record<string, Box> {
   const boxes: Record<string, Box> = Object.create(null);
   for (const id of Object.keys(source).sort()) {
     const original = source[id];
@@ -416,11 +468,15 @@ function canonicalBoxes(source: Record<string, Box>, preserveEmptySubboards = fa
     if (hasOwn(original, 'font') && font !== undefined) box.font = font;
     if (original.aiProtected !== undefined) box.aiProtected = original.aiProtected;
     if (original.image) box.image = { id: original.image.id, w: original.image.w, h: original.image.h };
-    if (original.formats?.length) {
+    if (version === 2 && original.formats !== undefined) {
+      box.formats = original.formats.map(({ start, end, bold, italic, underline }) => ({
+        start, end, ...(bold && { bold }), ...(italic && { italic }), ...(underline && { underline }),
+      }));
+    } else if (original.formats?.length) {
       box.formats = [];
       for (const run of original.formats) appendRun(box.formats, run.start, run.end, run);
     }
-    if (original.subboard && (preserveEmptySubboards || !isEmptyBoard(original.subboard))) {
+    if (original.subboard && (version === 2 || preserveEmptySubboards || !isEmptyBoard(original.subboard))) {
       box.subboard = canonicalBoard(original.subboard);
     }
     boxes[id] = box;
@@ -429,8 +485,8 @@ function canonicalBoxes(source: Record<string, Box>, preserveEmptySubboards = fa
 }
 
 function canonicalBoard(board: Board): Board {
-  const canonical = emptyBoard();
-  canonical.boxes = canonicalBoxes(board.boxes);
+  const canonical = emptyBoard(board.schemaVersion);
+  canonical.boxes = canonicalBoxes(board.boxes, board.schemaVersion);
   for (const id of Object.keys(board.arrows).sort()) {
     const original = board.arrows[id];
     const { from, to, color } = original;
@@ -439,22 +495,33 @@ function canonicalBoard(board: Board): Board {
     if (original.aiProtected !== undefined) canonical.arrows[id].aiProtected = original.aiProtected;
   }
   if (board.trees !== undefined) {
-    const trees: Record<string, Tree> = Object.create(null);
+    const trees: Record<string, Tree | ActiveComponent> = Object.create(null);
     for (const id of Object.keys(board.trees).sort()) {
       const { members, x, y, layout, offsets } = board.trees[id];
-      trees[id] = { members, x, y };
-      if (layout !== undefined) trees[id].layout = layout;
+      const tree = { members: board.schemaVersion === 2 ? [...members].sort() : members, x, y };
+      const fields: Tree = layout === undefined ? tree : { ...tree, layout };
       if (offsets !== undefined) {
         const ordered: NonNullable<Tree['offsets']> = Object.create(null);
         for (const member of Object.keys(offsets).sort()) {
           ordered[member] = { x: offsets[member].x, y: offsets[member].y };
         }
-        trees[id].offsets = ordered;
+        fields.offsets = ordered;
       }
+      const active = board.schemaVersion === 2 ? board.trees[id] : undefined;
+      if (active?.layout === 'tree') {
+        const { roots, children } = active.order;
+        trees[id] = { ...fields, layout: 'tree', order: {
+          roots,
+          children: Object.fromEntries(Object.keys(children).sort().map(parent => [parent, children[parent]])),
+        } };
+      } else trees[id] = fields;
     }
     canonical.trees = trees;
   }
-  const detached = Object.entries(board.detached ?? {}).filter(([, box]) => box.subboard);
-  if (detached.length) canonical.detached = canonicalBoxes(Object.fromEntries(detached), true);
+  if (board.schemaVersion === 2 && board.detached !== undefined) canonical.detached = canonicalBoxes(board.detached, 2);
+  if (board.schemaVersion === 1) {
+    const detached = Object.entries(board.detached ?? {}).filter(([, box]) => box.subboard);
+    if (detached.length) canonical.detached = canonicalBoxes(Object.fromEntries(detached), 1, true);
+  }
   return canonical;
 }
