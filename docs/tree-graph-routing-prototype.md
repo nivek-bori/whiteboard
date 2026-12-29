@@ -43,6 +43,13 @@ Apple M4 arm64, 16 GiB, macOS 27.3.1, Node 24.18.0, Vitest 4.1.12. Deterministic
 WHITEBOARD_ROUTING_TIMINGS=1 npx vitest run --disableConsoleIntercept tests/unit/layout-routing-prototype.test.ts tests/unit/arrow-routing.test.ts
 ```
 
+## Packaged routing and Local Graph checks
+
+- **Comparison** used isolated profiles and background Electron windows on the pre-fix baseline `45b784c` and routing iteration `376e20e`. The original six tests produced three failures on each build. The corrected tests passed all six against both packages.
+- **Free arrow preview** now samples the clear gap between the blocker and the target. At the observed 299% fit, the original 20-screen-pixel offset put the cursor 6.69 world units from the target, inside its 7.25-unit clearance guard. The test still validates shaft clearance, matching bound preview and final paths, bent-shaft picking, and overview clearance.
+- **Contextual Local Graph** now selects an object in the board before clicking blank canvas. Placing the graph pane focuses it, keeps its copied selection, and clears the board pane's selection without changing the graph. The test now exercises a real board-selection change before checking the graph's empty state.
+- **Graph navigation** now begins the precise-scroll step at scroll top after checking zoom anchoring. The old baseline reached the bottom before the scroll check. The routing iteration reached the final selection check, where the original expectation used the board pane's selection. The corrected test verifies that graph navigation preserves the selected graph node across wheel zoom, precise scrolling, and middle pan.
+
 ## Production seams and next validation
 
 | Seam | Minimal change and follow-up check |

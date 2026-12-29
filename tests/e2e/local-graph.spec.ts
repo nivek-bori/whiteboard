@@ -46,7 +46,10 @@ test('tree nodes and arrows open a one-hop graph; the contextual tool follows se
   await placeLocalGraph(desk);
   await expect(pane.locator('[data-local-arrow="bc"]')).toHaveAttribute('data-active','true');
   await expect(pane.locator('[data-local-node]')).toHaveCount(4);
-  await page.locator('[data-pane-id="main"] .wb-canvas-shell').click({ position: { x: 10, y: 10 } });
+  const boardNode = page.locator('[data-box-id="b"]');
+  await boardNode.click();
+  await expect(boardNode).toHaveAttribute('data-selection', 'true');
+  await page.getByTestId('canvas').click({ position: { x: 20, y: 80 } });
   await expect(pane).toBeVisible();
   await expect(pane.getByRole('status')).toHaveText('Select an object on the board to see its local graph.');
   await expect(pane.locator('[data-local-node]')).toHaveCount(0);
@@ -101,6 +104,10 @@ test('graph wheel zooms around the pointer, precise wheel scrolls and middle-pan
   await placeLocalGraph(desk);
   const pane = page.getByRole('complementary', { name: 'Local graph' });
   const graph = pane.getByLabel('Graph viewport');
+  const firstGraphNode = pane.locator('[data-local-node="a"]');
+  const lastGraphNode = pane.locator('[data-local-node="b"]');
+  await expect(firstGraphNode).toHaveAttribute('data-active', 'true');
+  await expect(lastGraphNode).toHaveAttribute('data-active', 'false');
   const percent = pane.locator('output');
   const point = await interior(graph);
   const worldPoint = () => graph.locator('svg').evaluate((element, point) => {
@@ -116,6 +123,7 @@ test('graph wheel zooms around the pointer, precise wheel scrolls and middle-pan
   expect(Math.abs(zoomed.y - initial.y)).toBeLessThan(1.5);
 
   const scrollTop = () => graph.evaluate(el => el.scrollTop);
+  await graph.evaluate(el => { el.scrollTop = 0; });
   const beforeScroll = await scrollTop();
   await sendWheel(desk, point, { dx: 2, dy: 12, precise: true, modifiers: ['shift', 'alt', 'meta'] });
   await expect.poll(scrollTop).toBeGreaterThan(beforeScroll);
@@ -130,7 +138,9 @@ test('graph wheel zooms around the pointer, precise wheel scrolls and middle-pan
   const graphScale = () => graph.locator('svg').evaluate(el => Number.parseFloat((el as SVGSVGElement).style.width) / 100);
   await sendWheel(desk, point, { dy: -31, precise: true, modifiers: ['control', 'shift'] });
   await expect.poll(graphScale).toBeCloseTo(expectedDetentScale(1, 1) * Math.exp(.31 * 1.15), 4);
-  await expect(desk.box('First')).toHaveAttribute('data-selection', 'true');
+  await expect(firstGraphNode).toHaveAttribute('data-active', 'true');
+  await expect(lastGraphNode).toHaveAttribute('data-active', 'false');
+  await expect(desk.box('First')).not.toHaveAttribute('data-selection', 'true');
   await expect(desk.box('Last')).not.toHaveAttribute('data-selection', 'true');
 });
 
