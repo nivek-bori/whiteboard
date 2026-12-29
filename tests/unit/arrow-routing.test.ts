@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { type ArrowEndpoint } from '../../src/shared/arrow-routing';
 import { emptyBoard, type Board } from '../../src/shared/board';
 import {
-  arrowSegments, arrowStrokeWidth, ARROW_OBSTACLE_PADDING, clipArrow, segmentIntersectsRect,
+  arrowSegments, arrowStrokeWidth, ARROW_OBSTACLE_PADDING, clipArrow, clipArrowShaft, segmentIntersectsRect,
   shaftSegments, type ArrowGeometry, type Rect,
 } from '../../src/shared/geometry';
 import { marqueeSelection } from '../../src/renderer/editor/marquee';
@@ -40,6 +40,9 @@ describe('connector routing', () => {
     expect(next.pieces?.slice(0, -1)).toEqual(first.pieces?.slice(0, -1));
     expect(next.end).not.toEqual(first.end);
     assertClear(next, [wall], 7.25);
+    const movedRouter = canvasArrowRouter(moved, 1);
+    expect(movedRouter.retain(source, movedTarget, next)).toEqual(next);
+    expect(movedRouter.retain(source, movedTarget, next, false)).toEqual(next);
     const bend = next.pieces!.find(piece => piece.control)!.control!;
     const blocker = endpoint('new-blocker', bend.x - 10, bend.y - 10, 20, 20);
     const blockedScene = [...moved, blocker];
@@ -70,6 +73,75 @@ describe('connector routing', () => {
     const router = canvasArrowRouter([source, target], 1);
     expect(router.bound(source, target)).toEqual(clipArrow(source.rect, target.rect, { minimumArm: 3 }));
     expect(router.bound(source, shortTarget)).toMatchObject({ start: { x: 60, y: 20 }, end: { x: 66, y: 20 } });
+    const verticalTarget = endpoint('vertical', 0, 100);
+    expect(canvasArrowRouter([source, verticalTarget], 1).bound(source, verticalTarget))
+      .toEqual(clipArrow(source.rect, verticalTarget.rect, { minimumArm: 3 }));
+  });
+
+  it.each([
+    [400, 200, { x: 200, y: 132.5 }, { x: 400, y: 267.5 }],
+    [-400, -200, { x: 0, y: 67.5 }, { x: -200, y: -67.5 }],
+    [200, 400, { x: 132.5, y: 200 }, { x: 267.5, y: 400 }],
+    [-200, -400, { x: 67.5, y: 0 }, { x: -67.5, y: -200 }],
+    [400, 400, { x: 200, y: 165 }, { x: 400, y: 435 }],
+  ] as const)('biases attachments to their side midpoint for target (%s, %s)', (x, y, start, end) => {
+    const from = endpoint('from', 0, 0, 200, 200);
+    const to = endpoint('to', x, y, 200, 200);
+    const router = canvasArrowRouter([from, to], 1);
+    const geometry = router.bound(from, to)!;
+    expect(geometry).toMatchObject({ start, end });
+    expect(router.bound(to, from)).toMatchObject({ start: end, end: start });
+    const cursor = { x: x + 100, y: y + 100 };
+    expect(canvasArrowRouter([from], 1).free(from, cursor)).toMatchObject({ start, end: cursor });
+  });
+
+  it('preserves 65% of fan spacing in each direction and allows duplicate connectors', () => {
+    const hub = endpoint('hub', 0, 0, 200, 300);
+    const leaves = [0, 90, 180, 270].map((y, i) => endpoint(`leaf-${i}`, 420, y));
+    const boxes = [hub, ...leaves];
+    const router = canvasArrowRouter(boxes, 1);
+    const original = leaves.map(leaf => clipArrowShaft(hub.rect, leaf.rect)!.start.y);
+    const outgoing = leaves.map(leaf => router.bound(hub, leaf)!.start.y);
+    const incoming = leaves.map(leaf => router.bound(leaf, hub)!.end.y);
+    expect(incoming).toEqual(outgoing);
+    for (let i = 1; i < leaves.length; i += 1) {
+      expect(outgoing[i] - outgoing[i - 1]).toBeGreaterThan(0);
+      expect(outgoing[i] - outgoing[i - 1]).toBeCloseTo(0.65 * (original[i] - original[i - 1]));
+    }
+    const board = boardFor(boxes);
+    board.arrows = { first: { from: hub.id, to: leaves[0].id }, second: { from: hub.id, to: leaves[0].id } };
+    const routes = getArrowRoutes(board, boxes);
+    expect(routes.arrows.map(arrow => arrow.geometry)).toEqual([router.bound(hub, leaves[0]), router.bound(hub, leaves[0])]);
+  });
+
+  it('keeps the original straight shaft when the biased shaft hits a blocker', () => {
+    const from = endpoint('from', 0, 0, 200, 200);
+    const to = endpoint('to', 400, 240, 200, 200);
+    const blocker = endpoint('blocker', 210, 137, 4, 4);
+    const biased = canvasArrowRouter([from, to], 1).bound(from, to)!;
+    expect(segmentIntersectsRect(biased.start, biased.end, blocker.rect, 7.25)).toBe(true);
+    const router = canvasArrowRouter([from, to, blocker], 1);
+    const fallback = router.bound(from, to)!;
+    expect(fallback).toEqual(clipArrow(from.rect, to.rect, { minimumArm: 3 }));
+    expect(router.retain(from, to, fallback)).toEqual(fallback);
+    assertClear(fallback, [blocker], 7.25);
+  });
+
+  it('can still detour through a narrow opening near an endpoint corner', () => {
+    const from = endpoint('from', 0, 0, 200, 200);
+    const to = endpoint('to', 480, 75, 60, 50);
+    const blockers = [
+      endpoint('top', -20, -30, 220, 30), endpoint('left', -20, 0, 20, 220),
+      endpoint('bottom', 0, 200, 240, 30), endpoint('upper', 200, -30, 110, 38),
+      endpoint('lower', 200, 32, 110, 230),
+    ];
+    const router = canvasArrowRouter([from, to, ...blockers], 1);
+    const geometry = router.bound(from, to)!;
+    expect(geometry.pieces?.some(piece => piece.control)).toBe(true);
+    expect(geometry.start.x).toBe(200);
+    expect(geometry.start.y).toBeGreaterThan(8 + 7.25);
+    expect(geometry.start.y).toBeLessThan(32 - 7.25);
+    assertClear(geometry, blockers, 7.25);
   });
 
   it('protects all shaft legs and both chevrons against interfering and overlapping boxes at overview zoom', () => {

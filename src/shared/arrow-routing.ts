@@ -159,9 +159,22 @@ function roundRoute(
   return { start, end, pieces: [...pieces, { end }] };
 }
 
-function entersEndpoint(a: Point, b: Point, rect: Rect): boolean {
+function entersEndpoint(a: Point, b: Point, rect: Rect, error = 0): boolean {
   const inset = Math.min(WAYPOINT_GAP, rect.w / 4, rect.h / 4);
-  return segmentIntersectsRect(a, b, rect, -inset);
+  return segmentIntersectsRect(a, b, rect, error - inset);
+}
+
+function midpointAttachment(point: Point, { x, y, w, h }: Rect): Point {
+  if (w === 0 || h === 0) return point;
+  const right = x + w;
+  const bottom = y + h;
+  const midX = x + w / 2;
+  const midY = y + h / 2;
+  const tolerance = 1e-9;
+  if (Math.min(Math.abs(point.x - x), Math.abs(point.x - right)) <= tolerance) {
+    return { x: point.x <= midX ? x : right, y: midY + 0.65 * (point.y - midY) };
+  }
+  return { x: midX + 0.65 * (point.x - midX), y: point.y <= midY ? y : bottom };
 }
 
 function checkedHead(
@@ -176,7 +189,6 @@ function checkedHead(
   return geometry;
 }
 
-/** A measured scene's reusable obstacle index. Ordinary arrows retain center-line clipping. */
 export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
   strokeRadius, minimumArm = 0, standardArm = 10.5, obstaclePadding = ARROW_OBSTACLE_PADDING,
 }: RoutingStyle) {
@@ -194,12 +206,19 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
     const clear = (a: Point, b: Point, found?: Set<ArrowEndpoint>, extraPadding = 0) => {
       return !obstacleOnSegment(obstacles, a, b, padding + extraPadding, source.id, target?.id, found);
     };
+    function checkDirect(shaft: ArrowShaft) {
+      const { start, end } = shaft;
+      const shaftClear = clear(start, end, discovered);
+      const head = showHead ? checkedHead(shaft, minimumArm, standardArm, from, to, (a, b) => !clear(a, b, discovered)) : null;
+      if (!shaftClear || entersEndpoint(start, end, from) || (target && entersEndpoint(start, end, to))) return null;
+      return showHead ? head : shaft;
+    }
+
     const directShaft = clipArrowShaft(from, to);
     if (directShaft) {
-      const { start, end } = directShaft;
-      const shaftClear = clear(start, end, discovered);
-      const head = showHead ? checkedHead(directShaft, minimumArm, standardArm, from, to, (a, b) => !clear(a, b, discovered)) : null;
-      if (shaftClear && (!showHead || head)) return head ?? directShaft;
+      const direct = checkDirect({ start: midpointAttachment(directShaft.start, from), end: midpointAttachment(directShaft.end, to) })
+        ?? checkDirect(directShaft);
+      if (direct) return direct;
     }
 
     if (!target && (pointInRect(cursor, from) || !clear(cursor, cursor))) return null;
@@ -211,7 +230,7 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
       return cost(a) - cost(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
     };
 
-    function search(room: number): ArrowGeometry | ArrowShaft | null {
+    function search(room: number, bias: boolean): ArrowGeometry | ArrowShaft | null {
       const fromGuard = expand(from, strokeRadius + WAYPOINT_GAP + room);
       const toGuard = target && expand(to, strokeRadius + WAYPOINT_GAP + room);
       const startPoints = [...corners(fromGuard), ...faceCenters(fromGuard)];
@@ -241,16 +260,19 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
         });
         const resolved = findRoute(vertices, {
           start(point) {
-            const shaft = clipArrowShaft(from, { ...point, w: 0, h: 0 });
-            if (shaft && (!target || !segmentIntersectsRect(shaft.start, point, to, strokeRadius))
-              && clear(shaft.start, point, discovered)) return shaft.start;
+            const clipped = clipArrowToPoint(from, point);
+            if (!clipped) return;
+            const start = bias ? midpointAttachment(clipped, from) : clipped;
+            if (!entersEndpoint(start, point, from) && (!target || !segmentIntersectsRect(start, point, to, strokeRadius))
+              && clear(start, point, discovered)) return start;
           },
           finish(point) {
-            const shaft = target ? clipArrowShaft({ ...point, w: 0, h: 0 }, to)
-              : { start: point, end: cursor };
-            if (!shaft || segmentIntersectsRect(point, shaft.end, from, strokeRadius)
-              || !clear(point, shaft.end, discovered)) return;
-            return shaft;
+            const clipped = target ? clipArrowToPoint(to, point) : cursor;
+            if (!clipped) return;
+            const end = bias ? midpointAttachment(clipped, to) : clipped;
+            if (segmentIntersectsRect(point, end, from, strokeRadius)
+              || (target && entersEndpoint(point, end, to)) || !clear(point, end, discovered)) return;
+            return { start: point, end };
           },
           connects(a, b) {
             return !segmentIntersectsRect(a, b, from, strokeRadius)
@@ -278,7 +300,7 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
 
     // Offset the visibility vertices before rounding so the curve can cut across the
     // corner safely. Retry at the real clearance when a corridor has less space.
-    return search(CORNER_ROOM) ?? search(0);
+    return search(CORNER_ROOM, true) ?? search(0, true) ?? search(CORNER_ROOM, false) ?? search(0, false);
   }
 
   return {
@@ -287,31 +309,36 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
       const obstacles = index ??= indexRectangles(boxes);
       if (coveredByOther(obstacles, source.rect, source.id, target.id)
         || coveredByOther(obstacles, target.rect, source.id, target.id)) return null;
-      const pieces = previous.pieces?.map(piece => ({ ...piece }));
-      const sourceAim = pieces?.[0].control ?? pieces?.[0].end
-        ?? { x: target.rect.x + target.rect.w / 2, y: target.rect.y + target.rect.h / 2 };
-      const last = pieces?.at(-1);
-      const targetAim = last?.control ?? pieces?.at(-2)?.end
-        ?? { x: source.rect.x + source.rect.w / 2, y: source.rect.y + source.rect.h / 2 };
-      const start = reattach ? clipArrowToPoint(source.rect, sourceAim) : previous.start;
-      const end = reattach ? clipArrowToPoint(target.rect, targetAim) : previous.end;
-      if (!start || !end) return null;
-      if (pieces?.length) pieces[pieces.length - 1] = { ...pieces[pieces.length - 1], end };
-      const shaft: ArrowShaft = { start, end, ...(pieces?.length && { pieces }) };
-      const clear = (a: Point, b: Point, error = 0) => !entersEndpoint(a, b, source.rect)
-        && !entersEndpoint(a, b, target.rect)
+      const pieces = previous.pieces;
+      const clear = (a: Point, b: Point, error = 0) => !entersEndpoint(a, b, source.rect, error)
+        && !entersEndpoint(a, b, target.rect, error)
         && !obstacleOnSegment(obstacles, a, b, padding + error, source.id, target.id);
-      let at = start;
-      for (const piece of pieces ?? [{ end }]) {
-        if (piece.control) {
-          for (const [a, b, error] of quadraticChords(at, piece.control, piece.end)) {
-            if (!clear(a, b, error)) return null;
-          }
-        } else if (!clear(at, piece.end)) return null;
-        at = piece.end;
+      function check(shaft: ArrowShaft) {
+        let at = shaft.start;
+        for (const piece of shaft.pieces ?? [{ end: shaft.end }]) {
+          if (piece.control) {
+            for (const [a, b, error] of quadraticChords(at, piece.control, piece.end)) {
+              if (!clear(a, b, error)) return null;
+            }
+          } else if (!clear(at, piece.end)) return null;
+          at = piece.end;
+        }
+        return checkedHead(shaft, minimumArm, standardArm, source.rect, target.rect,
+          (a, b) => obstacleOnSegment(obstacles, a, b, padding, source.id, target.id));
       }
-      return checkedHead(shaft, minimumArm, standardArm, source.rect, target.rect,
-        (a, b) => obstacleOnSegment(obstacles, a, b, padding, source.id, target.id));
+      if (!reattach) return check(previous);
+
+      const firstBend = pieces?.[1]?.control;
+      const lastBend = pieces?.at(-2)?.control;
+      const clipped = firstBend && lastBend
+        ? { start: clipArrowToPoint(source.rect, firstBend), end: clipArrowToPoint(target.rect, lastBend) }
+        : clipArrowShaft(source.rect, target.rect);
+      if (!clipped?.start || !clipped.end) return null;
+      function attach(start: Point, end: Point) {
+        return check({ start, end, ...(pieces?.length && { pieces: [...pieces.slice(0, -1), { end }] }) });
+      }
+      return attach(midpointAttachment(clipped.start, source.rect), midpointAttachment(clipped.end, target.rect))
+        ?? attach(clipped.start, clipped.end);
     },
     bound(source: ArrowEndpoint, target: ArrowEndpoint): ArrowGeometry | null {
       const result = route(source, target, { x: target.rect.x + target.rect.w / 2, y: target.rect.y + target.rect.h / 2 });
