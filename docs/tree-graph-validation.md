@@ -25,3 +25,22 @@
 - Existing routing exhausts its waypoint search on a feasible 170-blocker scene; search expansion is under development.
 - Production scoped release acknowledgements, pose amendments, crash reconciliation, native-text integration, full rendering performance, and v2 compatibility are not yet implemented.
 - Tree crossings below 30 degrees are forbidden. Graph crossings are exempt from this minimum. These corrected requirements supersede optional shallow-crossing adjustment in the source plan.
+
+## Iteration 2
+
+- Source: `376e20e1b861ac5be3b5eb99ef0de1bdfcffc47e`.
+- Expanded routing passed scoped review after an enclosed-target performance regression was fixed. The 170-blocker detour is now found and independently checked. The enclosed case still returns no route safely.
+- Solver review found no new correctness blocker in contact continuation, bounded fallback checks, constrained-motion sleep, or common response scaling. This approves an isolated prototype, not production layout.
+- Fourteen focused physics/prototype tests and typecheck passed. Routing validation passed 67 focused tests; the independent reviewer reran 26 relevant tests.
+- Rebuilt the variation app and zip; signature and archive integrity checks passed. Zip SHA-256: `42dbc5cc738467580d6a0bfb99c7e13dc807e3904b276108f5007c5f57130cfa`.
+- The original packaged routing and Local Graph tests passed three and failed three on both the routing build and a separately packaged pre-change baseline. The preview cursor was inside the zoom-scaled obstacle margin; the selection checks assumed stale pane behavior; the scroll check could start at its limit. After correcting those setup and expectation issues, all six passed on both builds. No application behavior was changed to satisfy these tests.
+- The shared-child replay now shows zero fallback jumps but unchanged parent lists: moving siblings can stay ahead of the held node. The earlier replay's reorder depended on a fallback. The open user choice is drag-start versus live sibling positions for reorder thresholds.
+- Cold dense Graph motion contains a periodic oscillation; cold Tree motion includes genuine slow rearrangement. The next trial separates external depenetration from accepted dynamic displacement before reconstructing velocity.
+
+## Iteration 3
+
+- Source: `aafc6db`.
+- Dynamic velocities now derive from accepted motion. External resize/pin clearance runs before the dynamic origin is captured, and fallback relocations retain zero velocity.
+- Independent audit passed: sixteen focused tests, shared replay, and twelve ordinary releases. The resize regression rejects the previously reproduced artificial launch.
+- The dense 40-node Graph sleeps 3.65 seconds after release with zero overlap and fallback; it previously kept oscillating beyond six seconds. Small ordinary releases remain 467–575 ms. Other cold 40-node scenes and 300-node targets remain unresolved.
+- The source is still a prototype. Production simulation, new file-format activation and the remaining plan phases are not complete.
