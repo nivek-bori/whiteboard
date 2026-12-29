@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { appendRun, type FormatRun } from '../../src/shared/inline-format';
-import { editList, listItems, listMarkerSelection, normalizeListMarkers, type ListAction } from '../../src/shared/list-editing';
+import { editList, listItems, listMarkerSelection, normalizeListMarkers, normalizeListPrefixRange, type ListAction } from '../../src/shared/list-editing';
 
 function edit(text: string, action: ListAction, start = text.length, end = start, formats?: FormatRun[], backward = false) {
   const result = editList({ text, formats, range: { start, end }, backward }, action);
@@ -163,25 +163,59 @@ test('normalizes raw Markdown list markers and preserves nested offsets, marks, 
   expect(normalizeListMarkers(result)).toEqual(result);
 });
 
-test.each(['• ', '☐ ', '☑ ', '123. '])('treats %j as one marker unit', marker => {
-  const text = `    ${marker}Label`;
-  const start = 4;
-  const end = start + marker.length;
+test.each(['• ', '  ☐ ', '    ☑ ', '      123. ', '        • '])('treats %j as one list prefix', prefix => {
+  const previousLine = '• Previous\r\n';
+  const text = `${previousLine}${prefix}Label`;
+  const start = previousLine.length;
+  const end = start + prefix.length;
   expect(listMarkerSelection(text, start, start, 'right', false)).toEqual({ anchor: end, focus: end });
   expect(listMarkerSelection(text, end, end, 'left', false)).toEqual({ anchor: start, focus: start });
   expect(listMarkerSelection(text, start, start, 'right', true)).toEqual({ anchor: start, focus: end });
   expect(listMarkerSelection(text, end, end, 'left', true)).toEqual({ anchor: end, focus: start });
   expect(listMarkerSelection(text, end, start, 'right', true)).toEqual({ anchor: end, focus: end });
+  expect(listMarkerSelection(text, start, end, 'left', true)).toEqual({ anchor: start, focus: start });
   expect(listMarkerSelection(text, start - 1, start, 'right', true)).toEqual({ anchor: start - 1, focus: end });
-  expect(listMarkerSelection(text, start + 1, start + 1, 'left', false)).toEqual({ anchor: start, focus: start });
-  expect(listMarkerSelection(text, start + 1, start + 1, 'right', true)).toEqual({ anchor: start, focus: end });
+  for (let caret = start + 1; caret < end; caret++) {
+    expect(listMarkerSelection(text, caret, caret, 'left', false)).toEqual({ anchor: start, focus: start });
+    expect(listMarkerSelection(text, caret, caret, 'right', false)).toEqual({ anchor: end, focus: end });
+    expect(listMarkerSelection(text, caret, caret, 'left', true)).toEqual({ anchor: end, focus: start });
+    expect(listMarkerSelection(text, caret, caret, 'right', true)).toEqual({ anchor: start, focus: end });
+  }
   expect(listMarkerSelection(text, start, end, 'left', false)).toBeUndefined();
   expect(listMarkerSelection(text, end, end, 'right', false)).toBeUndefined();
 });
 
+test.each(['• ', '  ☐ ', '    ☑ ', '      123. ', '        • '])('snaps every interior position in an empty %j item', prefix => {
+  const previous = '• Previous\r\n';
+  const text = previous + prefix;
+  const start = previous.length;
+  const end = text.length;
+  for (let at = start + 1; at < end; at++) {
+    const nearest = at - start < end - at ? start : end;
+    expect(normalizeListPrefixRange(text, { start: at, end: at })).toEqual({ start: nearest, end: nearest });
+    expect(normalizeListPrefixRange(text, { start: at, end })).toEqual({ start, end });
+    expect(normalizeListPrefixRange(text, { start, end: at })).toEqual({ start, end });
+  }
+  expect(normalizeListPrefixRange(text, { start, end: start })).toBeUndefined();
+  expect(normalizeListPrefixRange(text, { start: end, end })).toBeUndefined();
+  expect(normalizeListPrefixRange(text, { start, end })).toBeUndefined();
+});
+
+test('expands selection endpoints across distinct list prefixes', () => {
+  const first = '  • One\r\n';
+  const prefix = '    123. ';
+  const text = first + prefix + 'Two';
+  expect(normalizeListPrefixRange(text, { start: 2, end: first.length + 4 })).toEqual({
+    start: 0, end: first.length + prefix.length,
+  });
+});
+
 test('marker motion leaves ordinary spaces and fenced code to the native editor', () => {
   expect(listMarkerSelection('Words here', 5, 5, 'right', false)).toBeUndefined();
-  expect(listMarkerSelection('```\n☑ Literal\n```', 4, 4, 'right', true)).toBeUndefined();
+  expect(listMarkerSelection('    Ordinary indentation', 2, 2, 'left', false)).toBeUndefined();
+  expect(listMarkerSelection('```\n    ☑ Literal\n```', 6, 6, 'right', true)).toBeUndefined();
+  expect(normalizeListPrefixRange('    Ordinary indentation', { start: 2, end: 2 })).toBeUndefined();
+  expect(normalizeListPrefixRange('```\n    ☑ Literal\n```', { start: 6, end: 9 })).toBeUndefined();
 });
 
 test('outdent preserves the relative depth of a legacy subtree and continuation', () => {

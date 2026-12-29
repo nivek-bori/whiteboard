@@ -105,17 +105,31 @@ export function listItems(text: string): ListItem[] {
 
 export function listMarkerSelection(text: string, anchor: number, focus: number, direction: 'left' | 'right', extend: boolean) {
   if (!extend && anchor !== focus) return;
-  for (const { markerStart, contentStart } of listItems(text)) {
+  for (const { start, contentStart } of listItems(text)) {
     const target = direction === 'left'
-      ? focus > markerStart && focus <= contentStart ? markerStart : undefined
-      : focus >= markerStart && focus < contentStart ? contentStart : undefined;
+      ? focus > start && focus <= contentStart ? start : undefined
+      : focus >= start && focus < contentStart ? contentStart : undefined;
     if (target !== undefined) {
-      const from = !extend ? target : anchor > markerStart && anchor < contentStart
-        ? direction === 'left' ? contentStart : markerStart
+      const from = !extend ? target : anchor > start && anchor < contentStart
+        ? direction === 'left' ? contentStart : start
         : anchor;
       return { anchor: from, focus: target };
     }
   }
+}
+
+export function normalizeListPrefixRange(text: string, range: TextRange): TextRange | undefined {
+  let { start, end } = range;
+  const collapsed = start === end;
+  for (const item of listItems(text)) {
+    if (collapsed && start > item.start && start < item.contentStart) {
+      const boundary = start - item.start < item.contentStart - start ? item.start : item.contentStart;
+      return { start: boundary, end: boundary };
+    }
+    if (start > item.start && start < item.contentStart) start = item.start;
+    if (end > item.start && end < item.contentStart) end = item.contentStart;
+  }
+  if (start !== range.start || end !== range.end) return { start, end };
 }
 
 function fragment(contents: Contents, start: number, end: number): Output {

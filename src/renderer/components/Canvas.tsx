@@ -21,7 +21,7 @@ import { preservesText, typewriterAllowsInput } from '../../shared/typewriter';
 import { getTextWidthState, type SpellingContext, type TextWidthState } from '../../shared/workspace-shell';
 import { editList, listItems, normalizeListMarkers, type ListAction } from '../../shared/list-editing';
 import type { PaneViewState } from '../../shared/workspace-session';
-import { applyListInput, moveListMarkerCaret } from '../editor/list-input';
+import { applyListInput, moveListMarkerCaret, snapListPrefixSelection } from '../editor/list-input';
 import type { BoardStyle } from '../../shared/board-style';
 import type { CodexDraft } from '../../shared/codex-chat';
 import { addBox, canConnect, connect, removeEntities, removeEntity, setTextWidths, styleSelection, toggleBoxesMark, updateBox } from '../../shared/commands';
@@ -938,6 +938,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
       const update = () => {
         const selection = document.getSelection();
         if (!selection?.rangeCount || !rich.contains(selection.anchorNode) || !rich.contains(selection.focusNode)) return;
+        if (!composingRef.current && !substitutingText.current) snapListPrefixSelection(rich, selection);
         savedRichSelection.current = selection.getRangeAt(0).cloneRange();
       };
       update();

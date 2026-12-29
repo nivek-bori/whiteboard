@@ -98,20 +98,21 @@ test('to-do items continue unchecked and their checkboxes toggle with document u
   await expect.poll(async () => (await disk(file)).boxes.label.text).toBe('☐ First\n☐ Second');
 });
 
-test('horizontal and Shift arrows cross full markers without changing text or consuming edit undo', async ({ desk }) => {
-  const before = '• Bullet\n☐ Todo\n☑ Done\n123. Number';
+test('horizontal and Shift arrows cross full indented prefixes without consuming edit undo', async ({ desk }, info) => {
+  const before = '• Parent\n    • Child\n  ☐ Todo\n    ☑ Done\n      123. Number';
   await label(desk, before);
   await desk.draft.pressSequentially('!');
   const assertSelection = async (start: number, end: number, direction: 'none' | 'forward' | 'backward') =>
     expect.poll(() => readEditorSelection(desk.draft)).toEqual({ start, end, direction });
-  for (const marker of ['• ', '☐ ', '☑ ', '123. ']) {
-    const start = before.indexOf(marker);
-    const end = start + marker.length;
+  for (const prefix of ['    • ', '  ☐ ', '    ☑ ', '      123. ']) {
+    const start = before.indexOf(prefix);
+    const end = start + prefix.length;
     await setEditorRange(desk.draft, start, start);
     await desk.draft.press('ArrowRight');
     await assertSelection(end, end, 'none');
     await desk.draft.press('Shift+ArrowLeft');
     await assertSelection(start, end, 'backward');
+    if (prefix === '    • ') await desk.page.screenshot({ path: info.outputPath('indented-bullet-selection.png') });
     await desk.draft.press('Shift+ArrowRight');
     await assertSelection(end, end, 'none');
     await desk.draft.press('ArrowLeft');
@@ -123,13 +124,42 @@ test('horizontal and Shift arrows cross full markers without changing text or co
       element.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData }));
       return clipboardData.getData('text/plain');
     });
-    expect(copied).toBe(marker);
-    await setEditorRange(desk.draft, start + 1, start + 1);
-    await desk.draft.press('ArrowLeft');
+    expect(copied).toBe(prefix);
+    await desk.draft.press('Shift+ArrowLeft');
     await assertSelection(start, start, 'none');
   }
   await desk.draft.press('Meta+z');
   await expect.poll(() => editorText(desk.draft)).toBe(before);
+});
+
+test('pointer and vertical arrows snap to prefix boundaries and reverse selections expand', async ({ desk }) => {
+  const previous = '          Plain\n';
+  const prefix = '        • ';
+  await label(desk, previous + prefix + 'Child');
+  const start = previous.length;
+  const end = start + prefix.length;
+  const assertSelection = async (start: number, end: number, direction: 'none' | 'backward') =>
+    expect.poll(() => readEditorSelection(desk.draft)).toEqual({ start, end, direction });
+  const clickCharacter = async (offset: number) => {
+    const point = await desk.draft.evaluate((element, offset) => {
+      const range = document.createRange();
+      range.setStart(element.firstChild!, offset);
+      range.setEnd(element.firstChild!, offset + 1);
+      const rect = range.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    }, offset);
+    await desk.page.mouse.click(point.x, point.y);
+  };
+  await clickCharacter(start + 2);
+  await assertSelection(start, start, 'none');
+  await clickCharacter(start + 8);
+  await assertSelection(end, end, 'none');
+  await setEditorRange(desk.draft, 3, 3);
+  await assertSelection(3, 3, 'none');
+  await desk.draft.press('ArrowDown');
+  await assertSelection(start, start, 'none');
+  await setEditorRange(desk.draft, start + 2, end + 2, 'backward');
+  await assertSelection(start, end + 2, 'backward');
 });
 
 test('checked todo decorations follow edits without becoming rich-text marks', async ({ desk }) => {
