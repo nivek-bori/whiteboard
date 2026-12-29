@@ -68,6 +68,13 @@ const tallWall = endpoint('tall-wall', 5500, -600, 60, 4200);
 const lowWalls = Array.from({ length: 169 }, (_, i) => endpoint(`low-${i}`, 120 + i * 26, 0, 12, 40));
 const remoteBoxes = Array.from({ length: 128 }, (_, i) => endpoint(`remote-${i}`, 120 + i * 26, 4000, 12, 40));
 const longScene = [source, farTarget, tallWall, ...lowWalls, ...remoteBoxes];
+const enclosedScene = [
+  ...longScene.slice(0, -4),
+  endpoint('ring-left', 6480, -20, 10, 80),
+  endpoint('ring-right', 6570, -20, 10, 80),
+  endpoint('ring-top', 6480, -20, 100, 10),
+  endpoint('ring-bottom', 6480, 50, 100, 10),
+];
 const longPath = {
   start: { x: 60, y: 20 }, end: { x: 6500, y: 20 },
   left: { x: 6491, y: 15 }, right: { x: 6491, y: 25 },
@@ -100,17 +107,24 @@ describe('routing prototype', () => {
       .toEqual(['between-samples:curve', 'tangent:curve', 'arm:left-arm']);
   });
 
-  it('reports search exhaustion at 128 waypoint sources even when the full 300-object scene admits a safe detour', () => {
+  it('finds and retains a safe detour around a blocker beyond the first 128 waypoint sources', () => {
     expect(longScene).toHaveLength(300);
     const direct = clipArrow(source.rect, farTarget.rect)!;
     expect(clearanceFailures(direct, longScene, paddingAt(1)).filter(failure => failure.endsWith(':shaft')))
       .toHaveLength(170);
     expect(clearanceFailures(longPath, longScene, paddingAt(1))).toEqual([]);
-    expect(canvasArrowRouter(longScene, 1).bound(source, farTarget)).toBeNull();
-    const smallerScene = [source, farTarget, tallWall, ...lowWalls.slice(0, 120), ...remoteBoxes];
-    const route = canvasArrowRouter(smallerScene, 1).bound(source, farTarget);
+    const router = canvasArrowRouter(longScene, 1);
+    const route = router.bound(source, farTarget);
     expect(route).not.toBeNull();
-    expect(clearanceFailures(route!, smallerScene, paddingAt(1))).toEqual([]);
+    expect(clearanceFailures(route!, longScene, paddingAt(1))).toEqual([]);
+    const retained = router.retain(source, farTarget, route!, false);
+    expect(retained).toEqual(route);
+    expect(clearanceFailures(retained!, longScene, paddingAt(1))).toEqual([]);
+  });
+
+  it('returns no route to an endpoint enclosed by multiple blockers in a 300-object scene', () => {
+    expect(enclosedScene).toHaveLength(300);
+    expect(canvasArrowRouter(enclosedScene, 1).bound(source, farTarget)).toBeNull();
   });
 
   it('invalidates a retained route immediately when an unrelated moving object intersects it', () => {
@@ -177,7 +191,8 @@ describe('routing prototype', () => {
         const router = canvasArrowRouter(moved, 1);
         return router.retain(source, target, first, false) ?? router.bound(source, target);
       },
-      longExhausted: () => canvasArrowRouter(longScene, 1).bound(source, farTarget),
+      longRoute: () => canvasArrowRouter(longScene, 1).bound(source, farTarget),
+      enclosedTarget: () => canvasArrowRouter(enclosedScene, 1).bound(source, farTarget),
       longOracle: () => clearanceFailures(longPath, longScene, paddingAt(1)),
     };
     for (const [name, run] of Object.entries(work)) {
