@@ -46,3 +46,10 @@
 - The source is still a prototype. Production simulation, new file-format activation and the remaining plan phases are not complete.
 - Variation packaging and isolated launch passed after this iteration. Zip SHA-256: `dfc3c4a98226617d6d818c17e57ac2ba21c1f0cce042a520346d4a6d62a29d41`. The synthetic v1 file remained unchanged and the renderer reported no page errors.
 - The user refined the motion requirement after reviewing the ordering question: local yielding during drag, adaptive reflow around the drop and vacated space after release, descendant carrying on parent drag, and stability of unrelated branches. The next prototype must exercise that complete interaction rather than choosing reorder thresholds alone.
+
+## Local-yielding trial review
+
+- The implementation worker supplied six deterministic interaction replays, 28 passing focused tests, and a signed variation with a successful isolated launch. The new solver remains uncommitted and disconnected from production editing.
+- Independent review found two missing cases: an unmoved multi-selection changes deliberate order, and per-edge strain saturation moves an isolated three-parent child's equilibrium from 350 to approximately -255.085. Both require fixes before accepting this trial.
+- The two-parent symmetry check does not establish equal influence for three or more parents. Future calibration must include unequal parent distances.
+- Known measured limits remain visible side-contact steps, ordinary release p95 above 600 ms, cold 300-node contact/performance failures, and the lifecycle of transient references on later edits.
