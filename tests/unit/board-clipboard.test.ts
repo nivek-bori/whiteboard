@@ -548,3 +548,62 @@ describe('pasting images', () => {
     expect(plainCopyText(pasted.board, pasted.ids, new Map())).toBe('Photo');
   });
 });
+
+describe('schema-v2 clipboard', () => {
+  it('normalizes partial Tree pieces and independently remaps nested and detached IDs', () => {
+    const nested = emptyBoard(2);
+    nested.boxes.a = { x: 5, y: 6, text: 'Inner' };
+    nested.boxes.b = { x: 0, y: 8, text: 'Child' };
+    nested.arrows.ab = { from: 'a', to: 'b' };
+    nested.trees = { t: { layout: 'tree', x: 4, y: 8, members: ['a', 'b'],
+      order: { roots: ['a'], children: { a: ['b'] } } } };
+    nested.detached = { former: { x: 0, y: 0, text: 'Former', subboard: emptyBoard(2) } };
+    const source = emptyBoard(2);
+    for (const [index, id] of ['a', 'b', 'c', 'd'].entries()) {
+      source.boxes[id] = { x: index * 10, y: 0, text: id };
+    }
+    source.boxes.a.subboard = nested;
+    source.arrows = { ab: { from: 'a', to: 'b' }, ac: { from: 'a', to: 'c' }, ad: { from: 'a', to: 'd' } };
+    source.trees = { t: { layout: 'tree', x: 0, y: 0, members: ['a', 'b', 'c', 'd'],
+      order: { roots: ['a'], children: { a: ['d', 'c', 'b'] } } } };
+    const fragment = copyFragment(source, ['a', 'b', 'd'], new Map())!;
+    expect(fragment.trees).toMatchObject({ t: { layout: 'tree', order: { roots: ['a'], children: { a: ['d', 'b'] } } } });
+    const { board: pasted, ids } = pasteFragment(source, fragment, { x: 100, y: 100 });
+    const idFor = (label: string) => ids.find(id => pasted.boxes[id]?.text === label)!;
+    const outerId = idFor('a');
+    const [pastedId, component] = Object.entries(pasted.trees!).find(([, item]) => item.members.includes(outerId))!;
+    expect(pastedId).not.toBe('t');
+    expect(component).toMatchObject({ order: { roots: [outerId], children: { [outerId]: [idFor('d'), idFor('b')] } } });
+    const subboard = pasted.boxes[outerId].subboard!;
+    const [edgeId, edge] = Object.entries(subboard.arrows)[0];
+    expect(edgeId).not.toBe('ab');
+    expect(edge.from).not.toBe('a');
+    expect(edge.from).not.toBe(outerId);
+    expect(subboard.boxes[edge.from]).toMatchObject({ x: 5, y: 6, text: 'Inner' });
+    expect(Object.keys(subboard.detached!)).not.toContain('former');
+    expect(Object.keys(subboard.trees!)).not.toContain(pastedId);
+    expect(Object.values(subboard.trees!)[0]).toMatchObject({
+      order: { roots: [edge.from], children: { [edge.from]: [edge.to] } },
+    });
+    expect(() => validateBoard(pasted)).not.toThrow();
+  });
+
+  it('preserves Graph cycles through the fragment codec and converts a v1 fragment only on active paste', () => {
+    const boxes = { a: { x: 0, y: 0, text: 'A' }, b: { x: 40, y: 0, text: 'B' }, c: { x: 80, y: 0, text: 'C' } };
+    const arrows = { ab: { from: 'a', to: 'b' }, bc: { from: 'b', to: 'c' }, ca: { from: 'c', to: 'a' } };
+    const active: Board = { schemaVersion: 2, boxes, arrows,
+      trees: { t: { layout: 'graph', members: ['a', 'b', 'c'], x: 0, y: 0 } } };
+    const legacy: Board = { schemaVersion: 1, boxes, arrows };
+    const decoded = readClipboardText(encodeFragment(copyFragment(active, ['a', 'b', 'c'], new Map())!));
+    expect(decoded).toMatchObject({ kind: 'fragment', board: { schemaVersion: 2 } });
+    if (decoded.kind !== 'fragment') throw new Error('Expected a board fragment');
+    const added = pasteFragment(emptyBoard(2), decoded.board, { x: 0, y: 0 }).board;
+    expect(Object.keys(added.arrows)).toHaveLength(3);
+    expect(Object.values(added.trees!)[0].layout).toBe('graph');
+    expect(readClipboardText(encodeFragment(legacy))).toMatchObject({ board: { schemaVersion: 1, arrows } });
+    const migrated = pasteFragment(emptyBoard(2), legacy, { x: 0, y: 0 }).board;
+    expect(Object.keys(migrated.arrows)).toHaveLength(2);
+    expect(Object.values(migrated.trees!)[0].layout).toBe('tree');
+    expect(pasteFragment(legacy, active, { x: 0, y: 0 })).toEqual({ board: legacy, ids: [] });
+  });
+});

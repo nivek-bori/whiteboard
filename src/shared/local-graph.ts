@@ -1,4 +1,5 @@
 import type { Board } from './board';
+import { normalizeActiveTopology } from './board-topology';
 
 export const graphColumnGap = 48;
 export const graphRowGap = 56;
@@ -25,7 +26,10 @@ export function localGraph(board: Board, selection: readonly string[]): Board | 
     nodes.add(edge.to);
     arrows[id] = edge;
   }
-  return { schemaVersion: 1, boxes: Object.fromEntries([...nodes].map(id => [id, board.boxes[id]])), arrows };
+  const boxes = Object.fromEntries([...nodes].map(id => [id, board.boxes[id]]));
+  if (board.schemaVersion === 1) return { schemaVersion: board.schemaVersion, boxes, arrows };
+  const projected = normalizeActiveTopology({ schemaVersion: board.schemaVersion, boxes, arrows, trees: board.trees });
+  return projected.ok ? projected.board : null;
 }
 
 export interface GraphNode { id: string; w: number; h: number }

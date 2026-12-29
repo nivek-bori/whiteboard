@@ -1,6 +1,7 @@
 import { parseTree, type ParseError } from 'jsonc-parser';
 import boardSchema from '../../schema/whiteboard-v1.schema.json';
-import { emptyBoard, hasOwn, parseBoard, serializeBoard, validateBoard, type Board } from './board';
+import { emptyBoard, hasOwn, parseBoard, serializeBoard, validateBoard, type ActiveComponent, type Board, type Box, type Tree } from './board';
+import { migrateLegacyBoard, normalizeActiveTopology } from './board-topology';
 import { INITIAL_IMAGE_SIDE, MIN_IMAGE_WIDTH, type AddedImage, type BoardImage } from './board-image';
 import { addBox, orderedBoxes } from './commands';
 import type { Point, Rect } from './geometry';
@@ -101,7 +102,7 @@ export function copyFragment(
   }
   if (boxIds.size === 0) return null;
 
-  const fragment = emptyBoard();
+  let fragment = emptyBoard(board.schemaVersion);
   for (const id of boxIds) {
     const box = board.boxes[id];
     const { x, y } = bounds.get(id) ?? box;
@@ -112,13 +113,15 @@ export function copyFragment(
     if (boxIds.has(arrow.from) && boxIds.has(arrow.to)) fragment.arrows[id] = { ...arrow };
   }
 
-  for (const [id, tree] of Object.entries(board.trees ?? {})) {
-    if (!tree.members.every((member) => boxIds.has(member))) continue;
-    const trees = fragment.trees ??= Object.create(null);
-    const offsets = tree.offsets === undefined ? undefined : Object.fromEntries(
-      Object.entries(tree.offsets).map(([member, offset]) => [member, { ...offset }]),
-    );
-    trees[id] = { ...tree, members: [...tree.members], ...(offsets !== undefined ? { offsets } : {}) };
+  if (board.schemaVersion === 1 && fragment.schemaVersion === 1) {
+    for (const [id, tree] of Object.entries(board.trees ?? {})) {
+      if (!tree.members.every((member) => boxIds.has(member))) continue;
+      const trees = fragment.trees ??= Object.create(null);
+      const offsets = tree.offsets === undefined ? undefined : Object.fromEntries(
+        Object.entries(tree.offsets).map(([member, offset]) => [member, { ...offset }]),
+      );
+      trees[id] = { ...tree, members: [...tree.members], ...(offsets !== undefined ? { offsets } : {}) };
+    }
   }
   const points = Object.values(fragment.boxes);
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -138,6 +141,11 @@ export function copyFragment(
       point.x = clampCoordinate(point.x + dx);
       point.y = clampCoordinate(point.y + dy);
     }
+  }
+  if (board.schemaVersion === 2 && fragment.schemaVersion === 2) {
+    const normalized = normalizeActiveTopology({ ...fragment, trees: board.trees });
+    if (!normalized.ok) throw new Error(normalized.message);
+    fragment = normalized.board;
   }
   return fragment;
 }
@@ -238,7 +246,17 @@ function allocateId(prefix: string, used: Set<string>): string {
 }
 
 function usedIds(board: Board): Set<string> {
-  return new Set([...Object.keys(board.boxes), ...Object.keys(board.arrows), ...Object.keys(board.trees ?? {})]);
+  return new Set([
+    ...Object.keys(board.boxes), ...Object.keys(board.arrows), ...Object.keys(board.trees ?? {}),
+    ...(board.schemaVersion === 2 ? Object.keys(board.detached ?? {}) : []),
+  ]);
+}
+
+function reserveBoardIds(board: Board, used: Set<string>) {
+  for (const id of usedIds(board)) used.add(id);
+  for (const box of [...Object.values(board.boxes), ...Object.values(board.detached ?? {})]) {
+    if (box.subboard) reserveBoardIds(box.subboard, used);
+  }
 }
 
 function clampCoordinate(value: number, low = minimum, high = maximum): number {
@@ -264,46 +282,77 @@ export function pasteFragment(board: Board, fragment: Board, at: Point): PasteRe
   const dy = clampCoordinate(at.y - top, minimum - top, maximum - bottom);
 
   const used = usedIds(board);
-  // If z reaches its upper limit, the box IDs break layer ties in the same order.
-  const pastedBoxIds = fragmentBoxes.map(() => allocateId('b_', used)).sort();
-  const boxIds = new Map<string, string>();
-  const boxes = Object.assign(Object.create(null), board.boxes) as Board['boxes'];
-  const arrows = Object.assign(Object.create(null), board.arrows) as Board['arrows'];
-  const next = { ...board, boxes, arrows };
-  const ids: string[] = [];
-  let z = Object.values(boxes).reduce((topLayer, box) => Math.max(topLayer, box.z ?? 0), 0);
-  for (const [index, [previousId, box]] of fragmentBoxes.entries()) {
-    const id = pastedBoxIds[index];
-    boxIds.set(previousId, id);
-    ids.push(id);
-    z = Math.min(Number.MAX_SAFE_INTEGER, z + 1);
-    boxes[id] = {
-      ...box, x: clampCoordinate(box.x + dx), y: clampCoordinate(box.y + dy), z,
-      ...(box.formats ? { formats: box.formats.map((run) => ({ ...run })) } : {}),
-    };
+  if (board.schemaVersion === 2) {
+    reserveBoardIds(board, used);
+    reserveBoardIds(fragment, used);
+    if (fragment.schemaVersion === 1) {
+      fragment = migrateLegacyBoard(fragment).board;
+      reserveBoardIds(fragment, used);
+    }
+  } else if (fragment.schemaVersion === 2) {
+    return { board, ids: [] };
+  }
+
+  const pasted = remapFragment(fragment, used, dx, dy,
+    Object.values(board.boxes).reduce((topLayer, box) => Math.max(topLayer, box.z ?? 0), 0));
+  const boxes: Board['boxes'] = Object.assign(Object.create(null), board.boxes, pasted.boxes);
+  const arrows: Board['arrows'] = Object.assign(Object.create(null), board.arrows, pasted.arrows);
+  const detached = pasted.detached ? { ...board.detached, ...pasted.detached } : board.detached;
+  const hasTrees = pasted.trees !== undefined;
+  const next = board.schemaVersion === 2 && pasted.schemaVersion === 2
+    ? { ...board, boxes, arrows, ...(detached && { detached }), ...(hasTrees && { trees: { ...board.trees, ...pasted.trees } }) }
+    : { ...board, boxes, arrows, ...(hasTrees && { trees: { ...board.trees, ...pasted.trees } }) };
+  validateBoard(next);
+  return { board: next, ids: [...Object.keys(pasted.boxes), ...Object.keys(pasted.arrows)] };
+}
+
+function remapFragment(fragment: Board, used: Set<string>, dx = 0, dy = 0, topLayer?: number): Board {
+  const source = orderedBoxes(fragment);
+  const pastedBoxIds = source.map(() => allocateId('b_', used)).sort();
+  const boxIds = new Map(source.map(([id], index) => [id, pastedBoxIds[index]]));
+  const boxId = (id: string) => boxIds.get(id)!;
+  const next = emptyBoard(fragment.schemaVersion);
+  let z = topLayer;
+  const translate = ({ x, y }: Point) => ({ x: clampCoordinate(x + dx), y: clampCoordinate(y + dy) });
+  const cloneBox = (box: Box): Box => ({
+    ...box, ...translate(box),
+    ...(box.formats && { formats: box.formats.map((run) => ({ ...run })) }),
+    ...(fragment.schemaVersion === 2 && box.subboard && { subboard: remapFragment(box.subboard, used) }),
+  });
+  for (const [previousId, box] of source) {
+    const copy = cloneBox(box);
+    if (z !== undefined) copy.z = z = Math.min(Number.MAX_SAFE_INTEGER, z + 1);
+    next.boxes[boxId(previousId)] = copy;
   }
   for (const arrow of Object.values(fragment.arrows)) {
-    const id = allocateId('a_', used);
-    arrows[id] = { ...arrow, from: boxIds.get(arrow.from)!, to: boxIds.get(arrow.to)! };
-    ids.push(id);
+    next.arrows[allocateId('a_', used)] = { ...arrow, from: boxId(arrow.from), to: boxId(arrow.to) };
   }
-  if (fragmentTrees.length) {
-    const trees = Object.assign(Object.create(null), board.trees) as NonNullable<Board['trees']>;
-    for (const [, tree] of fragmentTrees) {
-      const offsets = tree.offsets === undefined ? undefined : Object.fromEntries(
-        Object.entries(tree.offsets).map(([member, offset]) => [boxIds.get(member)!, { ...offset }]),
-      );
-      trees[allocateId('t_', used)] = {
-        x: clampCoordinate(tree.x + dx), y: clampCoordinate(tree.y + dy),
-        members: tree.members.map((member) => boxIds.get(member)!),
-        ...(tree.layout !== undefined ? { layout: tree.layout } : {}),
-        ...(offsets !== undefined ? { offsets } : {}),
+  if (fragment.schemaVersion === 2 && fragment.detached) {
+    next.detached = Object.fromEntries(Object.values(fragment.detached).map(box => [allocateId('b_', used), cloneBox(box)]));
+  }
+  const remapTree = (tree: Tree): Tree => ({
+    ...tree, ...translate(tree), members: tree.members.map(boxId),
+    ...(tree.offsets && { offsets: Object.fromEntries(
+      Object.entries(tree.offsets).map(([member, offset]) => [boxId(member), { ...offset }]),
+    ) }),
+  });
+  if (next.schemaVersion === 2 && fragment.schemaVersion === 2 && fragment.trees) {
+    const trees: Record<string, ActiveComponent> = Object.create(null);
+    for (const tree of Object.values(fragment.trees)) {
+      const fields = remapTree(tree);
+      trees[allocateId('t_', used)] = tree.layout === 'graph' ? { ...fields, layout: 'graph' } : {
+        ...fields, layout: 'tree',
+        order: {
+          roots: tree.order.roots.map(boxId),
+          children: Object.fromEntries(Object.entries(tree.order.children).map(([id, children]) => [boxId(id), children.map(boxId)])),
+        },
       };
     }
     next.trees = trees;
+  } else if (next.schemaVersion === 1 && fragment.trees && Object.keys(fragment.trees).length) {
+    next.trees = Object.fromEntries(Object.values(fragment.trees).map(tree => [allocateId('t_', used), remapTree(tree)]));
   }
-  validateBoard(next);
-  return { board: next, ids };
+  return next;
 }
 
 export function duplicateSelection(

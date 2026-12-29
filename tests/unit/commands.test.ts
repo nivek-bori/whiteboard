@@ -128,3 +128,20 @@ describe('image boxes', () => {
     expect(toggleBoxesMark(board, ['p'], 'bold')).toBe(board);
   });
 });
+
+describe('schema-v2 native graph transactions', () => {
+  it('shares Graph cycle, reverse pair, and deletion rules between preview and editing', () => {
+    let active: Board = emptyBoard(2);
+    for (const id of ['a', 'b', 'c']) active = addBox(active, id, box);
+    active = connect(active, 'ab', 'a', 'b');
+    active = connect(active, 'bc', 'b', 'c');
+    expect(canConnect(active, 'c', 'a')).toBe(true);
+    const cycle = connect(active, 'ca', 'c', 'a');
+    expect(cycle.trees).toMatchObject({ Component1: { layout: 'graph' } });
+    expect(canConnect(cycle, 'b', 'a')).toBe(false);
+    expect(connect(cycle, 'ba', 'b', 'a')).toBe(cycle);
+    expect(redirectArrow(cycle, 'ca', 'b', 'a')).toBe(cycle);
+    const reduced = removeEntities(cycle, ['ab', 'c']);
+    expect(reduced).toEqual({ schemaVersion: 2, boxes: { a: active.boxes.a, b: active.boxes.b }, arrows: {} });
+  });
+});

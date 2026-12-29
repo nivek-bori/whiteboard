@@ -1,6 +1,7 @@
 import type { Point } from './geometry';
 import { appendRun, marks, remapFormats, sameFormats, textSegments, type FormatRun, type Mark, type Marks } from './inline-format';
 import { BOARD_COORDINATE_LIMIT, hasOwn, pruneLegacyTreeMembers, validateBoard, type Board, type Box } from './board';
+import { preflightTopology } from './board-topology';
 import { defaultColor, defaultFont, type BoardColor, type BoardStyle } from './board-style';
 import { hasSubboard, sameBoard, sameStructure } from './subboard';
 
@@ -103,7 +104,8 @@ export function setTextWidths(board: Board, widths: ReadonlyMap<string, number |
 }
 
 function hasEntity(board: Board, id: string): boolean {
-  return hasOwn(board.boxes, id) || hasOwn(board.arrows, id) || !!(board.trees && hasOwn(board.trees, id));
+  return hasOwn(board.boxes, id) || hasOwn(board.arrows, id) || !!(board.trees && hasOwn(board.trees, id))
+    || (board.schemaVersion === 2 && !!board.detached && hasOwn(board.detached, id));
 }
 
 function hasAvailableEndpoints(board: Board, from: string, to: string, except?: string): boolean {
@@ -112,15 +114,21 @@ function hasAvailableEndpoints(board: Board, from: string, to: string, except?: 
 }
 
 export function canConnect(board: Board, from: string, to: string): boolean {
-  return hasAvailableEndpoints(board, from, to);
+  if (board.schemaVersion === 1) return hasAvailableEndpoints(board, from, to);
+  let index = 0;
+  while (hasEntity(board, `PreviewArrow${index}`)) index++;
+  return preflightTopology(board, { kind: 'connect', id: `PreviewArrow${index}`, arrow: { from, to } }).ok;
 }
 
 export function connect(
   board: Board, id: string, from: string, to: string, color?: BoardColor,
 ): Board {
-  if (hasEntity(board, id) || !hasAvailableEndpoints(board, from, to)) return board;
-
   const connection = color === undefined ? { from, to } : { from, to, color };
+  if (board.schemaVersion === 2) {
+    const result = preflightTopology(board, { kind: 'connect', id, arrow: connection });
+    return result.ok ? result.board : board;
+  }
+  if (hasEntity(board, id) || !hasAvailableEndpoints(board, from, to)) return board;
   const arrows = copyMap(board.arrows);
   arrows[id] = connection;
   const next = { ...board, arrows };
@@ -131,6 +139,10 @@ export function connect(
 export function redirectArrow(
   board: Board, id: string, from: string, to: string,
 ): Board {
+  if (board.schemaVersion === 2) {
+    const result = preflightTopology(board, { kind: 'redirect', id, from, to });
+    return result.ok ? result.board : board;
+  }
   if (!hasOwn(board.arrows, id) || !hasAvailableEndpoints(board, from, to, id)) return board;
   const previous = board.arrows[id];
   if (previous.from === from && previous.to === to) return board;
@@ -144,6 +156,10 @@ export function redirectArrow(
 }
 
 export function removeEntities(board: Board, ids: readonly string[]): Board {
+  if (board.schemaVersion === 2) {
+    const result = preflightTopology(board, { kind: 'remove', ids });
+    return result.ok ? result.board : board;
+  }
   const removed = new Set(ids.filter((id) => hasOwn(board.boxes, id) || hasOwn(board.arrows, id)));
   if (!removed.size) return board;
 

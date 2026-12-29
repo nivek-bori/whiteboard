@@ -139,3 +139,16 @@ describe('layerGraph', () => {
     expect(overlaps(nodes, positions)).toBe(false);
   });
 });
+
+it('projects an active board and its nested owners without inventing a legacy board', () => {
+  const original: Board = {
+    ...board(['a', 'b', 'c', 'd'], { ab: ['a', 'b'], bc: ['b', 'c'], cd: ['c', 'd'] }),
+    schemaVersion: 2, trees: { t: { layout: 'tree', members: ['a', 'b', 'c', 'd'], x: 0, y: 0,
+      order: { roots: ['a'], children: { a: ['b'], b: ['c'], c: ['d'] } } } },
+  };
+  original.boxes.b.subboard = { schemaVersion: 2, boxes: { leaf: { x: 0, y: 0, text: 'Leaf' } }, arrows: {} };
+  const projected = localGraph(original, ['b'])!;
+  expect(projected).toMatchObject({ schemaVersion: 2, trees: { t: { layout: 'tree',
+    members: ['a', 'b', 'c'], order: { children: { a: ['b'], b: ['c'] } } } } });
+  expect(() => validateBoard(projected)).not.toThrow();
+});

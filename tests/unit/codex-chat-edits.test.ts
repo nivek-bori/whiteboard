@@ -213,3 +213,56 @@ describe('Codex edits on image boxes', () => {
     }
   });
 });
+
+describe('schema-v2 Codex topology', () => {
+  it('keeps a Graph cycle and rejects the final reverse edge without publishing earlier operations', () => {
+    const { boxes } = board();
+    const original: Board = { schemaVersion: 2, boxes, arrows: {} };
+    const cycle = [
+      { kind: 'add-arrow', id: 'ab', from: 'a', to: 'b' },
+      { kind: 'add-arrow', id: 'bc', from: 'b', to: 'c' },
+      { kind: 'add-arrow', id: 'ca', from: 'c', to: 'a' },
+    ];
+    expect(applyCodexProposal(original, request, proposal(cycle))).toMatchObject({
+      schemaVersion: 2, arrows: { ca: { from: 'c', to: 'a' } },
+      trees: { Component1: { layout: 'graph', members: ['a', 'b', 'c'] } },
+    });
+    expect(() => applyCodexProposal(original, request, proposal([
+      ...cycle, { kind: 'add-arrow', id: 'ba', from: 'b', to: 'a' },
+    ]))).toThrow(/operation 4.*reverse pair/);
+    expect(original).toEqual({ schemaVersion: 2, boxes, arrows: {} });
+  });
+
+  it('reports a Tree cycle witness and creates missing subboards in the root version', () => {
+    const { boxes, arrows } = board();
+    const original: Board = {
+      schemaVersion: 2, boxes, arrows,
+      trees: { t: { layout: 'tree', members: ['a', 'b', 'c', 'd'], x: 0, y: 0,
+        order: { roots: ['a'], children: { a: ['b'], b: ['c'], c: ['d'] } } } },
+    };
+    expect(() => applyCodexProposal(original, request, proposal([
+      { kind: 'add-arrow', id: 'ca', from: 'c', to: 'a' },
+    ]))).toThrow('a → b → c → a');
+    expect(applyCodexProposal(original, request, proposal([{ ...box, boardPath: ['a'] }]))
+      .boxes.a.subboard).toMatchObject({ schemaVersion: 2, boxes: { newBox: { text: 'New' } } });
+  });
+
+  it('keeps the mode selected by the explicit operation order and rejects an unordered proposal', () => {
+    const { boxes } = board();
+    const original: Board = {
+      schemaVersion: 2, boxes: { ...boxes, e: { x: 0, y: 90, text: 'E' } },
+      arrows: { ab: { from: 'a', to: 'b' }, cd: { from: 'c', to: 'd' } },
+      trees: {
+        t: { layout: 'tree', members: ['a', 'b'], x: 0, y: 0, order: { roots: ['a'], children: { a: ['b'] } } },
+        g: { layout: 'graph', members: ['c', 'd'], x: 0, y: 0 },
+      },
+    };
+    const first = { kind: 'add-arrow', id: 'ea', from: 'e', to: 'a' };
+    const second = { kind: 'add-arrow', id: 'ec', from: 'e', to: 'c' };
+    expect(applyCodexProposal(original, request, proposal([first, second])).trees).toMatchObject({ t: { layout: 'tree' } });
+    expect(applyCodexProposal(original, request, proposal([second, first])).trees).toMatchObject({ g: { layout: 'graph' } });
+    expect(() => parseCodexProposal(JSON.stringify({
+      answer: 'Complete.', editRequest: request, operations: { first, second },
+    }))).toThrow('invalid structured reply');
+  });
+});
