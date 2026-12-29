@@ -21,7 +21,13 @@ export interface LayoutClock {
 export interface LayoutScope { token: string; path: ScopePath }
 export type LayoutBarrierReason = 'next-action' | 'save' | 'close' | 'background' | 'history' | 'text-start' | 'text-finish' | 'escape';
 export type LayoutBarrierResult = { status: 'complete'; target?: SaveTarget } | { status: 'blocked'; message: string };
-export interface LayoutFrame { epoch: string; positions: PositionMap; orderPreview: readonly LayoutOrder[] }
+export interface LayoutFrame {
+  epoch: string;
+  positions: PositionMap;
+  sizes: ReadonlyMap<string, LayoutSize>;
+  fixedWidths: ReadonlySet<string>;
+  orderPreview: readonly LayoutOrder[];
+}
 interface LayoutView { id: string; publish(frame: LayoutFrame): void; endCapture?(): void }
 interface LayoutMeasurement {
   scope: LayoutScope;
@@ -116,6 +122,9 @@ export class LayoutRuntime {
   private board!: ActiveBoard;
   private engine!: LayoutPhysics;
   private frame!: LayoutFrame;
+  private sizeSnapshot?: ReadonlyMap<string, LayoutSize>;
+  private widthBoard?: ActiveBoard;
+  private fixedWidths = new Set<string>();
   private epoch = '';
   private port!: LayoutPersistencePort;
   private held?: Held;
@@ -156,6 +165,7 @@ export class LayoutRuntime {
     this.measurementOwner = undefined;
     this.measurements.clear();
     this.sizes.clear();
+    this.sizeSnapshot = undefined;
     this.updateSizes(sizes, board);
     this.board = board;
     this.engine = this.createEngine(board);
@@ -197,9 +207,9 @@ export class LayoutRuntime {
     } else {
       for (const [id, size] of changed) this.engine.pin(id, this.frame.positions[id], size);
       this.engine.updateDragOrder();
-      this.publish();
       this.schedule();
     }
+    this.publish();
     return true;
   }
 
@@ -216,13 +226,20 @@ export class LayoutRuntime {
     return true;
   }
 
-  pin(pane: string, points: PositionMap, board?: ActiveBoard): boolean {
+  pin(pane: string, points: PositionMap, board?: ActiveBoard, sizes?: ReadonlyMap<string, LayoutSize>): boolean {
     const held = this.held;
     if (held?.pane !== pane) return false;
     const entries = Object.entries(points);
     if (!entries.every(([id, { x, y }]) => held.ids.has(id)
       && Math.abs(x) <= BOARD_COORDINATE_LIMIT && Math.abs(y) <= BOARD_COORDINATE_LIMIT)) return false;
     if (board) held.board = board;
+    if (sizes && held.kind === 'geometry') {
+      const changes = this.updateSizes(new Map([...sizes].filter(([id]) => held.ids.has(id))), this.board);
+      if (changes.size) {
+        this.activateHeldGeometry(held);
+        this.engine.registerSizes(changes);
+      }
+    }
     for (const [id, point] of entries) {
       const current = this.frame.positions[id];
       if (current.x === point.x && current.y === point.y) continue;
@@ -241,6 +258,7 @@ export class LayoutRuntime {
     this.held = undefined;
     this.stopFrames();
     this.sizes = new Map(held.sizes);
+    this.sizeSnapshot = undefined;
     this.engine = this.createEngine(this.board);
     this.publish();
     this.views.get(held.pane)?.endCapture?.();
@@ -270,7 +288,12 @@ export class LayoutRuntime {
       for (const id of Object.keys(this.board.boxes)) if (!hasOwn(after.boxes, id)) ids.add(id);
       for (const id of Object.keys(after.boxes)) if (!hasOwn(this.board.boxes, id)) ids.add(id);
       const captured = this.engine.captureTopologyEdit(ids);
-      for (const id of this.sizes.keys()) if (!hasOwn(after.boxes, id)) this.sizes.delete(id);
+      for (const id of this.sizes.keys()) {
+        if (!hasOwn(after.boxes, id)) {
+          this.sizes.delete(id);
+          this.sizeSnapshot = undefined;
+        }
+      }
       if (edit.sizes) this.updateSizes(edit.sizes, after);
       this.engine = this.createEngine(after, captured);
     } else {
@@ -417,6 +440,7 @@ export class LayoutRuntime {
       this.sizes.set(id, copy);
       changed.set(id, copy);
     }
+    if (changed.size) this.sizeSnapshot = undefined;
     return changed;
   }
 
@@ -427,11 +451,20 @@ export class LayoutRuntime {
   private publish(): void {
     const positions = this.framePositions();
     const orderPreview = this.engine.orderLists();
+    const sizes = this.sizeSnapshot ??= new Map(this.sizes);
+    const widthBoard = this.held?.board ?? this.board;
+    if (this.widthBoard !== widthBoard) {
+      this.widthBoard = widthBoard;
+      const fixed = Object.keys(widthBoard.boxes).filter(id => widthBoard.boxes[id].width !== undefined);
+      if (fixed.length !== this.fixedWidths.size || fixed.some(id => !this.fixedWidths.has(id))) {
+        this.fixedWidths = new Set(fixed);
+      }
+    }
     const previous = this.frame;
-    if (previous?.epoch === this.epoch && samePositions(previous.positions, positions)
+    if (previous?.epoch === this.epoch && previous.sizes === sizes && previous.fixedWidths === this.fixedWidths && samePositions(previous.positions, positions)
       && (previous.orderPreview === orderPreview || previous.orderPreview.length === orderPreview.length
         && previous.orderPreview.every((list, i) => list.id === orderPreview[i].id && sameIds(list.members, orderPreview[i].members)))) return;
-    this.frame = { epoch: this.epoch, positions, orderPreview };
+    this.frame = { epoch: this.epoch, positions, sizes, fixedWidths: this.fixedWidths, orderPreview };
     for (const view of this.views.values()) view.publish(this.frame);
   }
 

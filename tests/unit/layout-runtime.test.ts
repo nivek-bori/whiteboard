@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { LayoutRuntime, layoutScopeKey, type LayoutClock, type LayoutFrame, type LayoutPersistencePort } from '../../src/renderer/editor/layout-runtime';
+import { applyLayoutFrame } from '../../src/renderer/editor/layout';
+import { getVisibleArrows, hitBox } from '../../src/renderer/editor/viewport';
 import type { ActiveBoard, Box } from '../../src/shared/board';
 import type { ActionAck, DurabilityAck, LayoutBinding, PoseAck, SaveTarget, SealAck, TransactionRejection } from '../../src/shared/ipc';
 
@@ -338,6 +340,55 @@ describe('scope layout runtime', () => {
     removed.runtime.edit(before, { cause: 'topology', affectedIds: ['a'], textEdit });
     expect(removed.port.release.mock.calls[0][0]).toMatchObject({ board: before, textEdit });
     expect(removed.latest().positions.a).toBeUndefined();
+  });
+
+  it('shares measured resize bounds with each view and restores them without persisting the preview', () => {
+    const { runtime, clock, latest, port } = setup();
+    const duplicate: LayoutFrame[] = [];
+    runtime.subscribe({ id: 'right', publish: frame => duplicate.push(frame) });
+    const size = { w: 35, h: 30 };
+    const report = { scope, epoch: 'epoch', pane: 'left', identity: 1,
+      sizes: new Map(Object.keys(tree.boxes).map(id => [id, size])) };
+    expect(runtime.measure(report, 'restore')).toBe(true);
+    const baseline = latest();
+    expect(baseline.sizes.get('a')).toEqual(size);
+    expect(duplicate.at(-1)).toBe(baseline);
+    expect(runtime.sleeping).toBe(true);
+    expect(clock.callbacks.size).toBe(0);
+    const measuredLeft = Object.entries(tree.boxes).map(([id, box]) => ({ id, box, rect: { x: box.x, y: box.y, ...size } }));
+    const measuredRight = measuredLeft.map(item => ({ ...item, rect: { ...item.rect, w: 30, h: 28 } }));
+    const resized = { ...tree, boxes: { ...tree.boxes, a: { ...tree.boxes.a, width: 64 } } };
+    const resizedSize = { w: 64, h: 58 };
+    expect(runtime.begin('left', ['a'], 'geometry')).toBe(true);
+    expect(runtime.pin('left', { a: baseline.positions.a }, resized, new Map([['a', resizedSize]]))).toBe(true);
+    const preview = latest();
+    expect(preview.positions).toEqual(baseline.positions);
+    expect(preview.sizes.get('a')).toEqual(resizedSize);
+    expect(preview.fixedWidths.has('a')).toBe(true);
+    expect(baseline.sizes.get('a')).toEqual(size);
+    expect(duplicate.at(-1)).toBe(preview);
+    const left = applyLayoutFrame(measuredLeft, preview);
+    const right = applyLayoutFrame(measuredRight, duplicate.at(-1));
+    const expanded = { x: 61, y: 142 };
+    expect(hitBox(left, expanded)?.id).toBe('a');
+    expect(hitBox(right, expanded)?.rect).toEqual(hitBox(left, expanded)?.rect);
+    expect(hitBox(right, expanded)?.box.width).toBeUndefined();
+    expect(hitBox(right, expanded)?.fixedWidth).toBe(true);
+    const routes = getVisibleArrows(tree, left);
+    expect(routes.length).toBeGreaterThan(0);
+    expect(getVisibleArrows(tree, right)).toEqual(routes);
+    expect(runtime.cancel('left')).toBe(true);
+    expect(latest()).toEqual(baseline);
+    expect(hitBox(applyLayoutFrame(measuredRight, duplicate.at(-1)), expanded)).toBeUndefined();
+    expect(runtime.sleeping).toBe(true);
+    expect(clock.callbacks.size).toBe(0);
+    expect(port.release).not.toHaveBeenCalled();
+
+    runtime.install(tree, new Map([['a', { w: 40, h: 34 }]]), 'reopened', port);
+    expect(runtime.measure({ ...report, identity: 2 }, 'restore')).toBe(false);
+    expect(duplicate.at(-1)?.sizes.get('a')).toEqual({ w: 40, h: 34 });
+    expect(duplicate.at(-1)?.fixedWidths.has('a')).toBe(false);
+    expect(runtime.sleeping).toBe(true);
   });
 
   it('resizes across sibling centers without changing either parent list', () => {
