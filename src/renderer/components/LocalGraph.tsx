@@ -67,7 +67,7 @@ export function LocalGraph({ ref, disabled, graph, measured, selection, onSelect
     const layout = layerGraph([...bounds].map(([id, { w, h }]) => ({ id, w, h })),
       Object.values(graph.arrows).map(({ from, to }) => [from, to]));
     const nodes = [...bounds].map(([id, rect]) => ({ id, rect: { ...rect, ...layout.positions.get(id)! } }));
-    const arrows = getArrowRoutes(graph, nodes).arrows;
+    const arrows = getArrowRoutes(graph, nodes, 1, undefined, undefined, { kind: 'projection' }).arrows;
     const h = layout.height + 32;
     const width = layout.width + 32;
     const viewWidth = Math.max(280, width), viewHeight = Math.max(200, h);
