@@ -4,13 +4,28 @@ import { defaultFont, type BoardFont } from '../../shared/board-style';
 import { orderedBoxes } from '../../shared/commands';
 import { imageSize } from '../../shared/board-image';
 import type { Rect } from '../../shared/geometry';
+import type { LayoutFrame } from './layout-runtime';
 
 export const BOX_COORDINATE_LIMIT = 1_000_000;
 export const MIN_BOX_WIDTH = 16;
 export const MAX_BOX_WIDTH = 16_384;
 export const MAX_TEXT_LENGTH = 32_768;
 
-export type PositionedBox = { id: string; box: Box; rect: Rect };
+export type PositionedBox = { id: string; box: Box; rect: Rect; fixedWidth?: boolean };
+
+export function applyLayoutFrame(items: PositionedBox[], frame?: LayoutFrame, draftId?: string): PositionedBox[] {
+  if (!frame) return items;
+  return items.map(item => {
+    const { id, rect } = item;
+    if (!Object.hasOwn(frame.positions, id)) return item;
+    const { x, y } = frame.positions[id];
+    const size = id === draftId ? undefined : frame.sizes.get(id);
+    const fixedWidth = id === draftId ? item.box.width !== undefined : frame.fixedWidths.has(id);
+    const { w, h } = size ?? rect;
+    if (x === rect.x && y === rect.y && w === rect.w && h === rect.h && fixedWidth === (item.box.width !== undefined)) return item;
+    return { ...item, fixedWidth, rect: { x, y, w, h } };
+  });
+}
 type Measurement = { text: string; formats?: Box['formats']; font: BoardFont; fixedWidth?: number; w: number; h: number };
 export type BoxLayoutCache = Map<string, Measurement>;
 

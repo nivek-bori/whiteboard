@@ -1,3 +1,5 @@
+import type { LayoutFrame, LayoutRuntime } from '../editor/layout-runtime';
+import type { LayoutSize } from '../../shared/layout-physics';
 import {
   forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
   type ClipboardEvent as ReactClipboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent,
@@ -38,7 +40,7 @@ import {
   type Draft, type Gesture, type HandleSide, type Tool,
 } from '../editor/gestures';
 import {
-  boxBounds, clamp, isValidDraftLength, MAX_BOX_WIDTH, MAX_TEXT_LENGTH, measureBoxes,
+  applyLayoutFrame, boxBounds, clamp, isValidDraftLength, MAX_BOX_WIDTH, MAX_TEXT_LENGTH, measureBoxes,
   MIN_BOX_WIDTH, type BoxLayoutCache, type PositionedBox,
 } from '../editor/layout';
 import { marqueeSelection, rectBetween } from '../editor/marquee';
@@ -73,7 +75,9 @@ export type CanvasProps = {
   savingStatus?: 'saving' | 'unsaved';
   onTextWidthState?(state: TextWidthState): void;
   onHistoryStep(direction:'undo'|'redo', holdId?: string): Promise<unknown>;
-  onCommit(board: Board, textEdit?: string): void | boolean;
+  canMeasureLayout?(): boolean;
+  prepareLayout?(reason: 'next-action' | 'text-start'): Promise<void> | undefined;
+  onCommit(board: Board, textEdit?: string, before?: Board, sizes?: ReadonlyMap<string, LayoutSize>, restore?: true): void | boolean;
   onTextEditEnd?(session: string): void;
   onActivity(active: boolean): void;
 };
@@ -82,7 +86,13 @@ export type CanvasHandle = {
   restoreViewState(state: PaneViewState): void;
   load(board: Board, fit: boolean): void;
   syncSubboard(owner: string, subboard: Board | undefined, enclosingBoard?: Board): void;
-  finish(): boolean;
+  finish(reason?: 'save' | 'cancel'): boolean;
+  attachLayout(runtime: LayoutRuntime | undefined): void;
+  publishPose(frame: LayoutFrame): void;
+  syncCommitted(board: Board, poseOnly?: boolean): void;
+  cancelPointer(): void;
+  endLayoutCapture(): void;
+  waitForLayoutGesture(): Promise<void> | undefined;
   isPointerActive(): boolean;
   focus(): void;
   clearSelection(): void;
@@ -99,6 +109,8 @@ export type CanvasHandle = {
   editHistory(action: 'undo' | 'redo', holdId?: string): void;
   setTextWidth(mode: 'fixed' | 'flexible'): void;
 };
+
+type LayoutGesture = Extract<Gesture, { kind: 'move' | 'resize' }>;
 
 const emptyBoard: Board = { schemaVersion: 1, boxes: {}, arrows: {} };
 const handles = ['left', 'right'] as const;
@@ -154,7 +166,7 @@ function ScreenOutline({ rect, camera, className = 'wb-outline', marquee }: {
     width={Math.max(minimum, rect.w * camera.scale)} height={Math.max(minimum, rect.h * camera.scale)} />;
 }
 
-export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ token, codexDraft, draftVisible, paneId, isActive, graphOpen: showGraph, onGraph, onSelection, onOpenSubwindow, subwindow, children, blocked: interactionBlocked, typewriter = false, savingStatus, onTextWidthState, onHistoryStep, onCommit, onTextEditEnd, onActivity }, ref) {
+export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ token, codexDraft, draftVisible, paneId, isActive, graphOpen: showGraph, onGraph, onSelection, onOpenSubwindow, subwindow, children, blocked: interactionBlocked, typewriter = false, savingStatus, onTextWidthState, onHistoryStep, onCommit, onTextEditEnd, onActivity, prepareLayout, canMeasureLayout }, ref) {
   const rootRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
@@ -183,6 +195,12 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   const fitPending = useRef(false);
   const fittedCamera = useRef<Camera | null>(null);
   const cache = useRef<BoxLayoutCache>(new Map());
+  const layoutDrag = useRef<{ latest: LayoutGesture; finished: boolean; pending?: Promise<void> } | undefined>(undefined);
+  const layoutRuntime = useRef<LayoutRuntime | undefined>(undefined);
+  const poseFrame = useRef<LayoutFrame | undefined>(undefined);
+  const measuredLayout = useRef<PositionedBox[]>([]);
+  const measurementIdentity = useRef(0);
+  const [managed, setManaged] = useState(false);
   const layoutRef = useRef<PositionedBox[]>([]);
   const layoutScene = useRef<Board>(emptyBoard);
   const layoutBoard = useRef<Board | null>(null);
@@ -217,8 +235,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   const [operationError, setOperationError] = useState<string | null>(null);
   const [inspectorRevealed, setInspectorRevealed] = useState(false);
 
-  const draggedBoard = gesture?.kind === 'move' ? gesture.current : undefined;
-  const resized = gesture?.kind === 'resize' && gesture.current ? gesture : undefined;
+  const draggedBoard = !managed && gesture?.kind === 'move' ? gesture.current : undefined;
+  const resized = !managed && gesture?.kind === 'resize' && gesture.current ? gesture : undefined;
   const overrideId = draft?.id ?? resized?.id;
   const overrideBox = draft?.box ?? resized?.current;
   const scene = useMemo(
@@ -425,6 +443,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   function commit(next: Board, textEdit?: string) {
     const previous = boardRef.current;
     if (next === previous) return true;
+    if (layoutRuntime.current) {
+      if (onCommit(next, textEdit, previous, layoutSizes(measure(next))) === false) return false;
+      if (boardRef.current === previous) syncCommitted(next);
+      return true;
+    }
     if (subwindow && onCommit(next, textEdit) === false) return false;
     replaceBoard(next);
     if (!subwindow) onCommit(next, textEdit);
@@ -709,7 +732,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   function refreshLayout(scene: Board, sourceBoard: Board) {
     layoutScene.current = scene;
     layoutBoard.current = sourceBoard;
-    publishLayout(measure(scene));
+    measuredLayout.current = measure(scene);
+    publishLayout(applyLayoutFrame(measuredLayout.current, poseFrame.current, draftRef.current?.id));
+    if (!draftRef.current && !gestureRef.current && canMeasureLayout?.()) reportMeasurement('restore');
     if (fitPending.current) {
       fitPending.current = false;
       fit();
@@ -718,7 +743,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
 
   useLayoutEffect(() => {
     if (fontReady) refreshLayout(scene, board);
-  }, [fontReady, scene, board]);
+  }, [fontReady, scene, board, managed]);
 
   useLayoutEffect(() => {
     const rich = richEditor.current;
@@ -803,6 +828,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   }
 
   function newDraft(start: Point, end?: Point) {
+    void prepareLayout?.('text-start')?.catch(showOperationError);
     listSelections.current = [];
     const width = end && clamp(Math.abs(end.x - start.x), MIN_BOX_WIDTH, MAX_BOX_WIDTH);
     const x = end ? Math.min(start.x, end.x) : start.x;
@@ -826,6 +852,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
       setRenaming({ id });
       return;
     }
+    void prepareLayout?.('text-start')?.catch(showOperationError);
     const rect = layoutBoard.current === current ? layoutRef.current.find(item => item.id === id)?.rect : undefined;
     listSelections.current = [];
     select([id]);
@@ -869,6 +896,37 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     return measureBoxes(measuredBoard, mirrorRef.current, cache.current);
   }
 
+  function layoutSizes(items: readonly PositionedBox[]): ReadonlyMap<string, LayoutSize> {
+    return new Map(items.map(({ id, rect }) => [id, { w: rect.w, h: rect.h }]));
+  }
+
+  function reportMeasurement(cause: 'restore' | 'edit') {
+    const runtime = layoutRuntime.current;
+    const frame = poseFrame.current;
+    if (runtime && frame && measuredLayout.current.length) {
+      runtime.measure({ scope: runtime.scope, epoch: frame.epoch, pane: paneId,
+        identity: ++measurementIdentity.current, sizes: layoutSizes(measuredLayout.current) }, cause);
+    }
+  }
+
+  function publishPose(frame: LayoutFrame) {
+    poseFrame.current = frame;
+    publishLayout(applyLayoutFrame(measuredLayout.current, frame, draftRef.current?.id));
+  }
+
+  function syncCommitted(next: Board, poseOnly = false) {
+    if (next === boardRef.current) return;
+    const previous = boardRef.current;
+    boardRef.current = next;
+    if (!poseOnly) {
+      clipboardVersion.current += 1;
+      setBoard(next);
+      select(selectionRef.current.filter(id => hasEntity(next, id)), false);
+    } else if (layoutBoard.current === previous) {
+      layoutBoard.current = next;
+    }
+  }
+
   function publishLayout(next: PositionedBox[]) {
     layoutRef.current = next;
     setLayout(next);
@@ -876,6 +934,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
 
   function resetLayout() {
     routeMemory.current.clear();
+    poseFrame.current = undefined;
+    measuredLayout.current = [];
     layoutBoard.current = null;
     layoutScene.current = emptyBoard;
     publishLayout([]);
@@ -1293,6 +1353,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     const current = gestureRef.current;
     if (current?.kind === 'marquee') select(current.originalSelection);
     else if (current?.kind === 'move' && current.shiftSelection) select(current.shiftSelection);
+    layoutDrag.current = undefined;
+    layoutRuntime.current?.cancel(paneId);
     clearGesture();
   }
 
@@ -1305,6 +1367,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     if (fitCamera) select([]);
     else if (previousGesture?.kind === 'marquee') select(previousGesture.originalSelection);
     else if (previousGesture?.kind === 'move' && previousGesture.shiftSelection) select(previousGesture.shiftSelection);
+    layoutDrag.current = undefined;
     gestureRef.current = null;
     setGesture(null);
     if (previousGesture) releasePointer(previousGesture.pointerId);
@@ -1359,6 +1422,17 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
       if (state.selection) select(state.selection.filter(id => hasEntity(boardRef.current, id)), false);
     },
     load,
+    attachLayout(runtime) {
+      layoutRuntime.current = runtime;
+      if (!runtime) poseFrame.current = undefined;
+      if (!runtime) layoutDrag.current = undefined;
+      setManaged(!!runtime);
+    },
+    publishPose,
+    syncCommitted,
+    cancelPointer: cancelGesture,
+    endLayoutCapture: clearGesture,
+    waitForLayoutGesture: () => layoutDrag.current?.pending,
     syncSubboard(owner, next, enclosingBoard) {
       const current = boardRef.current;
       if (current === enclosingBoard || (!enclosingBoard && !Object.hasOwn(current.boxes, owner))) return;
@@ -1409,6 +1483,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     applyHistoryEdit(next) {
       if (gestureRef.current || draftRef.current || composingRef.current) return false;
       validateBoard(next);
+      if (layoutRuntime.current) return onCommit(next, undefined, boardRef.current, undefined, true) !== false;
       if (subwindow && onCommit(next) === false) return false;
       resetLayout();
       replaceBoard(next);
@@ -1424,8 +1499,16 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
       lastBoxClick.current = null;
       return true;
     },
-    finish() {
-      if (gestureRef.current || !finishDraft(true)) return false;
+    finish(reason) {
+      const gesture = gestureRef.current;
+      if (gesture) {
+        if (reason === 'cancel') cancelGesture();
+        else if (reason === 'save' && layoutRuntime.current && (gesture.kind === 'move' || gesture.kind === 'resize')) {
+          if (gesture.dragging) releaseLayoutGesture();
+          clearGesture();
+        } else return false;
+      }
+      if (!finishDraft(true)) return false;
       clipboardVersion.current += 1;
       dismissMenu(true);
       return true;
@@ -1515,7 +1598,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     if (handle) {
       changeGesture({
         ...common, kind: 'resize', id: handle.box.id,
-        original: handle.box.box,
+        original: layoutRuntime.current ? { ...handle.box.box, x: handle.box.rect.x, y: handle.box.rect.y } : handle.box.box,
         rect: handle.box.rect, side: handle.side,
       });
     } else if (hit) {
@@ -1523,8 +1606,14 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
       const shiftSelection = event.shiftKey ? selected : undefined;
       const ids = selected.includes(hit.id) ? selected : shiftSelection ? [...selected, hit.id] : [hit.id];
       if (!shiftSelection) select(ids);
-      changeGesture({ ...common, kind: 'move', id: hit.id, ids, baseLayout: currentLayout, shiftSelection,
-      });
+      const previous = boardRef.current;
+      let baseBoard: Board | undefined;
+      if (layoutRuntime.current) {
+        const boxes = { ...previous.boxes };
+        for (const { id, rect } of currentLayout) if (ids.includes(id)) boxes[id] = { ...boxes[id], x: rect.x, y: rect.y };
+        baseBoard = { ...previous, boxes };
+      }
+      changeGesture({ ...common, kind: 'move', id: hit.id, ids, baseLayout: currentLayout, shiftSelection, baseBoard });
     } else if (id) {
       if (event.shiftKey) changeGesture({ ...common, kind: 'toggle', id, shiftSelection: selectionRef.current });
       else select([id]);
@@ -1552,7 +1641,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
       const origin = toWorld({ x: 0, y: 0 }, cameraAtStart);
       const snappingLayout = dragged.kind === 'move' && layoutScene.current !== boardRef.current
         ? dragged.baseLayout : layoutRef.current;
-      dragged.snapping = viewport ? prepareSnapping(dragged, boardRef.current, snappingLayout,
+      dragged.snapping = viewport ? prepareSnapping(dragged, dragged.kind === 'move' ? dragged.baseBoard ?? boardRef.current : boardRef.current, snappingLayout,
         { ...origin, w: viewport.clientWidth / cameraAtStart.scale, h: viewport.clientHeight / cameraAtStart.scale }, mask?.boxes) : null;
     }
 
@@ -1563,7 +1652,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
       case 'move': {
         if (!current.dragging && dragged.shiftSelection) select(dragged.ids);
         dragged.axis = dragAxis(dx, dy, event.shiftKey);
-        return alignMove(dragged, boardRef.current, dx / cameraAtStart.scale, dy / cameraAtStart.scale, event.metaKey);
+        const aligned = alignMove(dragged, dragged.baseBoard ?? boardRef.current, dx / cameraAtStart.scale, dy / cameraAtStart.scale, event.metaKey);
+        moveLayoutGesture(aligned);
+        return aligned;
       }
       case 'toggle':
         return dragged;
@@ -1572,14 +1663,76 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
         select(marqueeSelection(rect, selectableLayout(layoutRef.current), mask ? arrows.filter(a=>!mask.arrows.has(a.id)) : arrows, dragged.additive ? dragged.originalSelection : [], cameraAtStart.scale));
         return { ...dragged, rect };
       }
-      case 'resize':
-        return alignResize(dragged, dx / cameraAtStart.scale, event.metaKey);
+      case 'resize': {
+        const aligned = alignResize(dragged, dx / cameraAtStart.scale, event.metaKey);
+        moveLayoutGesture(aligned);
+        return aligned;
+      }
       case 'text':
         return { ...dragged, current: worldCursor };
       case 'arrow': {
         const candidate = hitBox(selectableLayout(layoutRef.current), worldCursor, 3 / cameraAtStart.scale);
         const targetId = candidate && canConnect(boardRef.current, dragged.source, candidate.id) ? candidate.id : undefined;
         return { ...dragged, cursor: worldCursor, target: targetId };
+      }
+    }
+  }
+
+  function moveLayoutGesture(gesture: LayoutGesture) {
+    if (!layoutRuntime.current) return;
+    const current = layoutDrag.current;
+    if (current) {
+      current.latest = gesture;
+      if (!current.pending) pinLayoutGesture(gesture);
+      return;
+    }
+    const drag = { latest: gesture, finished: false, pending: undefined as Promise<void> | undefined };
+    layoutDrag.current = drag;
+    const prepare = prepareLayout?.('next-action');
+    if (!prepare) {
+      pinLayoutGesture(gesture);
+      return;
+    }
+    drag.pending = prepare.then(() => {
+      if (layoutDrag.current !== drag) return;
+      drag.pending = undefined;
+      pinLayoutGesture(drag.latest);
+      if (drag.finished) releaseLayoutGesture();
+    }).catch(error => {
+      if (layoutDrag.current !== drag) return;
+      cancelGesture();
+      showOperationError(error);
+      throw error;
+    });
+    void drag.pending.catch(() => {});
+  }
+
+  function releaseLayoutGesture() {
+    const drag = layoutDrag.current;
+    if (drag?.pending) {
+      drag.finished = true;
+      return;
+    }
+    layoutDrag.current = undefined;
+    layoutRuntime.current?.release(paneId);
+  }
+
+  function pinLayoutGesture(gesture: LayoutGesture) {
+    const runtime = layoutRuntime.current;
+    if (!runtime || !gesture.current || boardRef.current.schemaVersion !== 2) return;
+    const ids = gesture.kind === 'move' ? gesture.ids : [gesture.id];
+    if (runtime.status === 'idle') runtime.begin(paneId, ids, gesture.kind === 'resize' ? 'geometry' : 'move');
+    if (gesture.kind === 'move') {
+      const board = gesture.current;
+      runtime.pin(paneId, Object.fromEntries(ids.map(id => {
+        const { x, y } = board.boxes[id];
+        return [id, { x, y }];
+      })));
+    } else {
+      const { x, y, width } = gesture.current;
+      const next = updateBox(boardRef.current, gesture.id, { x, y, width });
+      if (next.schemaVersion === 2) {
+        runtime.pin(paneId, { [gesture.id]: { x, y } }, next, layoutSizes(measure(next)));
       }
     }
   }
@@ -1631,10 +1784,12 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
           if (plainClick) lastBoxClick.current = { id: current.id, time: event.timeStamp, x: event.clientX, y: event.clientY };
         }
       } else if (current.kind === 'move') {
-        if (current.current) commit(current.current);
+        if (layoutRuntime.current) releaseLayoutGesture();
+        else if (current.current) commit(current.current);
       } else if (current.kind === 'resize' && current.current) {
         const { x, y, width } = current.current;
-        commit(updateBox(previous, current.id, width === undefined ? { x, y } : { x, y, width }));
+        if (layoutRuntime.current) releaseLayoutGesture();
+        else commit(updateBox(previous, current.id, width === undefined ? { x, y } : { x, y, width }));
       } else if (current.kind === 'arrow') {
         if (current.target) {
           commit(connect(previous, 'a_' + crypto.randomUUID(), current.source, current.target,
@@ -1765,7 +1920,12 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
 
     if (key === 'escape') {
       event.preventDefault();
-      cancelGesture();
+      if (gestureRef.current || layoutDrag.current) cancelGesture();
+      else if (layoutRuntime.current?.status !== 'idle') {
+        void layoutRuntime.current?.finish('escape').then(result => {
+          if (result.status === 'blocked') showOperationError(new Error(result.message));
+        });
+      }
       choose('select');
       return;
     }
@@ -1816,6 +1976,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
 
   function editHistory(action: 'undo' | 'redo', holdId?: string) {
     if (!isActive() || interactionBlocked) return;
+    if (gestureRef.current && layoutRuntime.current) cancelGesture();
     if (gestureRef.current || composingRef.current) return;
     const focused = document.activeElement;
     if (focused?.closest('[data-workspace-shortcut-recording]')) return;
@@ -2072,9 +2233,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
           {marquee && <ScreenOutline rect={marquee} camera={camera} className="wb-outline wb-marquee" marquee />}
         </svg>
         <div className="wb-world" style={{ transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.scale})` }}>
-          {layout.map(({ id, box, rect }) => {
+          {layout.map(({ id, box, rect, fixedWidth }) => {
             if (mask?.boxes.has(id) && id !== draftId) return null;
-            const className = 'wb-text wb-label' + (box.width !== undefined ? ' wb-text-fixed' : '');
+            const className = 'wb-text wb-label' + ((fixedWidth ?? (box.width !== undefined)) ? ' wb-text-fixed' : '');
             return id === draftId && draft ? (
               <div key={'rich-' + id} ref={richEditor} contentEditable spellCheck suppressContentEditableWarning role="textbox" data-spelling-root
                 aria-label="Edit text" aria-multiline="true" aria-invalid={draftTooLong || undefined}

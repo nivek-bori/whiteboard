@@ -176,8 +176,17 @@ test('Shift-click toggles on release and Shift-drag preserves and extends select
   await page.keyboard.up('Shift');
 
   const moved = await root.boundingBox();
-  await expect.poll(async () => (await disk(file)).trees?.trunk.x).not.toBe(fixture.trees!.trunk.x);
+  const scale = await root.evaluate(element => new DOMMatrix(getComputedStyle(element.parentElement!).transform).a);
+  await expect.poll(async () => {
+    const { boxes } = await disk(file);
+    return ['root', 'child'].map(id => [
+      Math.round((boxes[id].x - fixture.boxes[id].x) * scale),
+      Math.round((boxes[id].y - fixture.boxes[id].y) * scale),
+    ]);
+  }).toEqual([[67, 0], [67, 0]]);
   const committed = await disk(file);
+  expect(committed.boxes.loose).toEqual(fixture.boxes.loose);
+  expect(committed.trees).toEqual(fixture.trees);
   from = await interior(loose);
   await page.mouse.move(from.x, from.y);
   await page.keyboard.down('Shift');

@@ -1,12 +1,15 @@
 import type { RefObject } from 'react';
-import { hasOwn, validateBoard, type Board } from '../shared/board';
+import { hasOwn, validateBoard, type Board, type ActiveBoard } from '../shared/board';
 import { chatScopeKey, type CodexDraft } from '../shared/codex-chat';
 import type { ChatContextInsertion } from '../shared/chat-context';
-import type { EditorRequest, EditorUpdate, WindowState } from '../shared/ipc';
+import type { EditorRequest, EditorUpdate, EditorTransactionRequest, DocumentState, LayoutBinding, PositionMap, TransactionRejection, WindowState } from '../shared/ipc';
 import { closeLeaf, firstPane, leafIds, nextFocus, type Layout } from '../shared/pane-layout';
-import { boardAtPath, ownerBox, sameBoard, setBoardAtPath } from '../shared/subboard';
+import { boardAtPath, ownerBox, sameBoard, sameStructure, setBoardAtPath } from '../shared/subboard';
 import { normalizeWorkspaceTools, type PaneViewState, type WorkspaceChatState, type WorkspaceLayout, type WorkspaceStart } from '../shared/workspace-session';
 import type { CanvasHandle } from './components/Canvas';
+import { LayoutRuntime, type LayoutBarrierReason, type LayoutPersistencePort } from './editor/layout-runtime';
+import { DocumentMutations, releaseGeometry, replaceScope, scopePose, scopeReducer, type ScopeIntent } from './editor/document-mutations';
+import type { LayoutSize } from '../shared/layout-physics';
 
 export interface Snapshot {
   token: string;
@@ -23,7 +26,27 @@ interface DocumentRecord {
   editing: Set<string>;
   textEdit?: string;
   chats: Map<string, ChatRecord>;
+  managed?: ManagedDocument;
 }
+
+type ManagedScope = {
+  runtime: LayoutRuntime;
+  epoch: string;
+  installed: ActiveBoard;
+  release?: { binding: LayoutBinding; positions: PositionMap };
+  intent?: ScopeIntent;
+};
+
+type ManagedDocument = {
+  lane: DocumentMutations;
+  scopes: Map<string, ManagedScope>;
+  views: Map<string, () => Promise<unknown>>;
+  work: (() => Promise<void>)[];
+  running?: Promise<void>;
+  external?: DocumentState;
+  resolution?: { revision: number; request: EditorTransactionRequest };
+  error?: string;
+};
 
 interface ChatRecord {
   path: string[];
@@ -93,7 +116,7 @@ export class Documents {
   ports = new Map<string,Port>();
   private subwindowPorts = new Map<string, { port: Port; board: Board }>();
   private contextInsertionKey = 0;
-  constructor(readonly render: () => void) {}
+  constructor(readonly render: () => void, private readonly managedLayout = false) {}
 
   restoreWorkspace({ layout: rawLayout, states, versions }: WorkspaceStart) {
     const layout = normalizeWorkspaceTools(rawLayout);
@@ -162,8 +185,9 @@ export class Documents {
     this.ports.set(id, port);
     port.current?.load(doc.local.board, true);
     this.restorePaneView(id, port.current);
+    this.mountManaged(id, doc, [], port);
     return () => {
-      if (this.ports.get(id) === port) this.ports.delete(id);
+      if (this.ports.get(id) === port) this.clearPort(id);
     };
   }
 
@@ -291,6 +315,7 @@ export class Documents {
     this.subwindowPorts.set(id, mounted);
     port.current?.load(board, true);
     this.restorePaneView(id, port.current);
+    this.mountManaged(id, doc, path, port);
     return () => {
       if (this.subwindowPorts.get(id) === mounted) this.clearPort(id);
     };
@@ -305,11 +330,423 @@ export class Documents {
       const mounted = this.subwindowPorts.get(id);
       if (mounted && mounted.board !== board && (reloaded || !sameBoard(mounted.board, board))) {
         mounted.board = board;
-        mounted.port.current?.load(board, false);
+        if (!doc.managed || reloaded) mounted.port.current?.load(board, false);
+        else mounted.port.current?.syncCommitted(board);
       }
     }
   }
+  private mountManaged(id: string, doc: DocumentRecord, path: readonly string[], port: Port) {
+    const managed = doc.managed;
+    const board = managed && boardAtPath(managed.lane.board, path);
+    if (!managed || board?.schemaVersion !== 2) return;
+    const key = JSON.stringify(path);
+    let scope = managed.scopes.get(key);
+    if (!scope) {
+      const runtime = new LayoutRuntime({ token: doc.local.token, path }, {
+        now: () => performance.now(),
+        requestFrame: callback => {
+          const frame = requestAnimationFrame(callback);
+          return () => cancelAnimationFrame(frame);
+        },
+      });
+      scope = { runtime, epoch: '', installed: board };
+      managed.scopes.set(key, scope);
+      this.installManagedScope(doc, scope, board);
+    }
+    port.current?.attachLayout(scope.runtime);
+    const unsubscribe = scope.runtime.subscribe({
+      id, publish: frame => port.current?.publishPose(frame),
+      endCapture: () => port.current?.endLayoutCapture(),
+    });
+    managed.views.set(id, unsubscribe);
+  }
+
+  private installManagedScope(doc: DocumentRecord, scope: ManagedScope, board: ActiveBoard, sizes: ReadonlyMap<string, LayoutSize> = new Map()) {
+    scope.epoch = crypto.randomUUID();
+    scope.installed = board;
+    scope.release = undefined;
+    scope.intent = undefined;
+    scope.runtime.install(board, sizes, scope.epoch, this.layoutPort(doc, scope));
+  }
+
+  private transactionBase(doc: DocumentRecord, requestId: string = crypto.randomUUID()) {
+    const { token, activityVersion, active } = doc.local;
+    return { token, activityVersion, active, requestId, expected: doc.managed!.lane.head };
+  }
+
+  private layoutPort(doc: DocumentRecord, scope: ManagedScope): LayoutPersistencePort {
+    const { lane } = doc.managed!;
+    const { path } = scope.runtime.scope;
+    const epoch = scope.epoch;
+    const wires = new Map<string, EditorTransactionRequest>();
+    const releaseIntents = new Map<string, ScopeIntent>();
+    const invalid = (requestId: string): TransactionRejection => ({
+      requestId, status: 'rejected', code: 'identity', message: 'The layout scope changed', retry: 'never',
+    });
+    const request = (id: string, build: () => EditorTransactionRequest) => {
+      const wire = wires.get(id) ?? build();
+      wires.set(id, wire);
+      return wire;
+    };
+    return {
+      release: input => {
+        const baseline = scope.installed;
+        const authored = scope.intent;
+        const queued = releaseIntents.get(input.transactionId);
+        const intent: ScopeIntent = queued ?? {
+          path,
+          apply: current => releaseGeometry(baseline, input.board, authored ? authored.apply(current) : current, !authored),
+          keepOwners: authored?.keepOwners,
+        };
+        if (!queued) {
+          releaseIntents.set(input.transactionId, intent);
+          if (!authored) lane.pending.unshift(intent);
+        }
+        this.syncManaged(doc);
+        return lane.serialize(async () => {
+          await this.resolveExternal(doc);
+          if (scope.epoch !== epoch) return invalid(input.requestId);
+          const wire = request(input.requestId, () => ({
+            ...this.transactionBase(doc, input.requestId), kind: 'action', path,
+            board: lane.scope(lane.board, intent), textEdit: input.textEdit,
+            layout: { epoch, transactionId: input.transactionId },
+          }));
+          if (wire.kind !== 'action') return invalid(input.requestId);
+          const ack = await lane.send(wire);
+          if (ack.status === 'rejected') {
+            this.noteRejection(doc, ack);
+            return ack;
+          }
+          if (ack.kind !== 'action' || scope.epoch !== epoch) return invalid(input.requestId);
+          const board = wire.board as ActiveBoard;
+          lane.board = replaceScope(lane.board, path, board);
+          scope.installed = board;
+          if (ack.binding) scope.release = {
+            binding: ack.binding,
+            positions: Object.fromEntries(Object.entries(board.boxes).map(([id, { x, y }]) => [id, { x, y }])),
+          };
+          releaseIntents.delete(input.transactionId);
+          this.dropIntent(lane, authored ?? intent);
+          if (scope.intent === authored) scope.intent = undefined;
+          this.syncManaged(doc);
+          return ack;
+        });
+      },
+      pose: input => lane.serialize(async () => {
+        await this.resolveExternal(doc);
+        if (scope.epoch !== epoch || !sameStructure(scope.release?.binding, input.binding)) return invalid(input.requestId);
+        const wire = request(input.requestId, () => ({ ...this.transactionBase(doc, input.requestId), kind: 'layoutPose', ...input }));
+        const ack = await lane.send(wire);
+        if (ack.status === 'rejected') { this.noteRejection(doc, ack); return ack; }
+        if (ack.kind !== 'layoutPose' || scope.epoch !== epoch || !scope.release) return invalid(input.requestId);
+        const board = scopePose(boardAtPath(lane.board, path), scope.release.positions, input.positions) as ActiveBoard;
+        lane.board = replaceScope(lane.board, path, board);
+        scope.installed = board;
+        this.syncManaged(doc, true);
+        return ack;
+      }),
+      seal: input => lane.serialize(async () => {
+        await this.resolveExternal(doc);
+        if (scope.epoch !== epoch) return invalid(input.requestId);
+        const wire = request(input.requestId, () => ({
+          ...this.transactionBase(doc, input.requestId), kind: 'layoutSeal', path,
+          layout: { epoch, transactionId: input.transactionId }, binding: input.binding, sequence: input.sequence,
+        }));
+        const ack = await lane.send(wire);
+        if (ack.status === 'rejected') { this.noteRejection(doc, ack); return ack; }
+        if (ack.kind !== 'layoutSeal' || scope.epoch !== epoch) return invalid(input.requestId);
+        scope.release = undefined;
+        wires.clear();
+        this.syncManaged(doc, true);
+        return ack;
+      }),
+      durable: target => window.boards.awaitDurability({ requestId: crypto.randomUUID(), target }),
+    };
+  }
+
+  private queueManagedAction(doc: DocumentRecord, intent: ScopeIntent, session?: string,
+    sizes?: ReadonlyMap<string, LayoutSize>, restore?: true) {
+    const managed = doc.managed!;
+    const { lane } = managed;
+    lane.pending.push(intent);
+    this.syncManaged(doc);
+    let wire: EditorTransactionRequest | undefined;
+    managed.work.push(async () => {
+      await this.finishManagedScopes(doc, 'next-action');
+      const scope = managed.scopes.get(JSON.stringify(intent.path));
+      const before = boardAtPath(lane.board, intent.path);
+      const board = lane.scope(lane.board, intent);
+      const textEdit = session ? { id: session, phase: 'update' as const } : undefined;
+      if (!wire && scope && !restore && board.schemaVersion === 2 && before.schemaVersion === 2) {
+        const affectedIds = new Set(Object.keys(board.boxes).filter(id => {
+          const old = before.boxes[id], box = board.boxes[id];
+          return !old || old.x !== box.x || old.y !== box.y || old.width !== box.width ||
+            old.text !== box.text || old.font !== box.font || !sameStructure(old.formats, box.formats);
+        }));
+        const pinnedIds = textEdit ? [...affectedIds] : undefined;
+        let topology = false;
+        for (const id of new Set([...Object.keys(before.arrows), ...Object.keys(board.arrows)])) {
+          const left = before.arrows[id], right = board.arrows[id];
+          if (left?.from === right?.from && left?.to === right?.to) continue;
+          topology = true;
+          if (left) { affectedIds.add(left.from); affectedIds.add(left.to); }
+          if (right) { affectedIds.add(right.from); affectedIds.add(right.to); }
+        }
+        for (const id of new Set([...Object.keys(before.trees ?? {}), ...Object.keys(board.trees ?? {})])) {
+          const left = before.trees?.[id], right = board.trees?.[id];
+          if (left?.layout === right?.layout && sameStructure(left?.order, right?.order)) continue;
+          topology = true;
+          for (const member of [...(left?.members ?? []), ...(right?.members ?? [])]) affectedIds.add(member);
+        }
+        topology ||= Object.keys(before.boxes).some(id => !hasOwn(board.boxes, id)) ||
+          Object.keys(board.boxes).some(id => !hasOwn(before.boxes, id));
+        if (topology || affectedIds.size) {
+          scope.intent = intent;
+          const ids = [...affectedIds];
+          if (scope.runtime.edit(board, { cause: topology ? 'topology' : 'geometry', affectedIds: ids, sizes, textEdit, pinnedIds })) return;
+          scope.intent = undefined;
+        }
+      }
+      await lane.serialize(async () => {
+        await this.resolveExternal(doc);
+        if (!lane.pending.includes(intent)) return;
+        const action = wire ??= {
+          ...this.transactionBase(doc), kind: 'action', path: intent.path, board: lane.scope(lane.board, intent), textEdit, restore,
+        };
+        if (action.kind !== 'action') throw new Error('Invalid board action');
+        const ack = await lane.send(action);
+        if (ack.status === 'rejected') {
+          this.noteRejection(doc, ack);
+          if (ack.retry === 'resolve-head') wire = undefined;
+          throw new Error(ack.message);
+        }
+        lane.board = replaceScope(lane.board, intent.path, action.board);
+        this.dropIntent(lane, intent);
+        if (restore) this.restoreManaged(doc);
+        else {
+          if (scope && action.board.schemaVersion === 2) this.installManagedScope(doc, scope, action.board, sizes);
+          this.syncManaged(doc);
+        }
+      });
+    });
+    void this.drainManaged(doc);
+  }
+
+  private queueTextFinish(doc: DocumentRecord, path: readonly string[], session: string) {
+    const managed = doc.managed!;
+    let wire: EditorTransactionRequest | undefined;
+    managed.work.push(async () => {
+      await this.finishManagedScopes(doc, 'text-finish');
+      await managed.lane.serialize(async () => {
+        await this.resolveExternal(doc);
+        const ack = await managed.lane.send(wire ??= { ...this.transactionBase(doc), kind: 'textFinish', path, session });
+        if (ack.status === 'rejected') {
+          this.noteRejection(doc, ack);
+          if (ack.retry === 'resolve-head') wire = undefined;
+          throw new Error(ack.message);
+        }
+        this.syncManaged(doc, true);
+      });
+    });
+    void this.drainManaged(doc);
+  }
+
+  private dropIntent(lane: DocumentMutations, intent: ScopeIntent) {
+    const index = lane.pending.indexOf(intent);
+    if (index !== -1) lane.pending.splice(index, 1);
+  }
+
+  private drainManaged(doc: DocumentRecord): Promise<void> {
+    const managed = doc.managed!;
+    if (managed.running) return managed.running;
+    return managed.running = Promise.resolve().then(async () => {
+      try {
+        while (managed.work.length) {
+          await managed.lane.serialize(() => this.resolveExternal(doc));
+          const work = managed.work[0];
+          if (!work) break;
+          await work();
+          if (managed.work[0] === work) managed.work.shift();
+        }
+        managed.error = undefined;
+      } catch (error) { this.markMutationError(doc, error); }
+      finally {
+        managed.running = undefined;
+        this.render();
+      }
+    });
+  }
+
+  private async finishManagedScopes(doc: DocumentRecord, reason: LayoutBarrierReason) {
+    const results = await Promise.all([...doc.managed!.scopes.values()].map(scope => scope.runtime.finish(reason)));
+    const blocked = results.find(result => result.status === 'blocked');
+    if (blocked?.status === 'blocked') throw new Error(blocked.message);
+  }
+
+  private async finishManaged(doc: DocumentRecord, reason: LayoutBarrierReason) {
+    const managed = doc.managed!;
+    const { lane } = managed;
+    await this.drainManaged(doc);
+    if (managed.work.length) throw new Error(managed.error ?? 'A board action is still pending');
+    const durable = reason === 'save' || reason === 'close' || reason === 'background';
+    await this.finishManagedScopes(doc, durable ? 'next-action' : reason);
+    await lane.serialize(() => this.resolveExternal(doc));
+    if (lane.pending.length) throw new Error(managed.error ?? 'A board action is still pending');
+    if (lane.save && durable) {
+      const ack = await window.boards.awaitDurability({ requestId: crypto.randomUUID(), target: lane.save });
+      if (ack.status !== 'durable') throw new Error(ack.message);
+    }
+  }
+
+  private markMutationError(doc: DocumentRecord, error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    doc.managed!.error = message;
+    doc.state = { ...doc.state, dirty: true, saveError: message };
+    this.render();
+  }
+
+  private noteRejection(doc: DocumentRecord, ack: TransactionRejection) {
+    const managed = doc.managed!;
+    if (ack.code === 'reload-pending' && ack.state) {
+      if (!managed.external || ack.state.revision >= managed.external.revision) managed.external = ack.state;
+      this.reconcileManaged(doc);
+    }
+    this.markMutationError(doc, ack.message);
+  }
+
+  private reconcileManaged(doc: DocumentRecord) {
+    const managed = doc.managed!;
+    void managed.lane.serialize(() => this.resolveExternal(doc)).then(async () => {
+      await managed.running;
+      if (managed.work.length && !managed.external) await this.drainManaged(doc);
+    }).catch(error => this.markMutationError(doc, error));
+  }
+
+  private receiveManaged(doc: DocumentRecord, next: WindowState) {
+    const managed = doc.managed!;
+    doc.state = { ...next, dirty: next.dirty || managed.lane.pending.length > 0 || !!managed.error,
+      saveError: managed.error ?? next.saveError };
+    if (next.revision > managed.lane.head.revision && next.loadKind === 'external') {
+      managed.external = next;
+      this.reconcileManaged(doc);
+    } else if (next.revision > managed.lane.head.revision && next.loadKind === 'use-disk') {
+      void managed.lane.serialize(async () => {
+        if (next.revision <= managed.lane.head.revision) return;
+        if (next.board.schemaVersion !== 2) return;
+        managed.lane.head = { revision: next.revision, generation: next.generation };
+        managed.lane.board = next.board;
+        managed.lane.save = undefined;
+        managed.lane.pending.length = 0;
+        managed.work.length = 0;
+        managed.external = undefined;
+        managed.error = undefined;
+        this.restoreManaged(doc);
+      }).catch(error => this.markMutationError(doc, error));
+    }
+    this.render();
+  }
+
+  private async resolveExternal(doc: DocumentRecord) {
+    const managed = doc.managed!;
+    const external = managed.external;
+    if (!external) return;
+    const { lane } = managed;
+    const acceptExternal = external.board.schemaVersion === 2 && !doc.local.active && !lane.pending.length &&
+      !managed.work.length && ![...managed.scopes.values()].some(scope => scope.runtime.status !== 'idle') &&
+      lane.head.generation <= external.generation && doc.local.activityVersion <= external.activityVersion;
+    const request = managed.resolution?.revision === external.revision ? managed.resolution.request : {
+      ...this.transactionBase(doc), kind: 'reloadResolution', acceptExternal,
+      expected: { revision: external.revision, generation: external.generation },
+    } as const;
+    managed.resolution = { revision: external.revision, request };
+    const ack = await lane.send(request);
+    if (ack.status === 'rejected') {
+      if (ack.retry !== 'same-request') managed.resolution = undefined;
+      throw new Error(ack.message);
+    }
+    managed.resolution = undefined;
+    if (managed.external === external) managed.external = undefined;
+    if (request.kind === 'reloadResolution' && request.acceptExternal) {
+      lane.board = external.board;
+      this.restoreManaged(doc);
+    } else {
+      queueMicrotask(() => {
+        for (const scope of managed.scopes.values()) scope.runtime.retryAfterHeadResolution();
+      });
+      this.syncManaged(doc, true);
+    }
+  }
+
+  private syncManaged(doc: DocumentRecord, poseOnly = false) {
+    const { lane } = doc.managed!;
+    const root = lane.optimistic;
+    const previous = doc.local.board;
+    doc.local = { ...doc.local, ...lane.head, board: root };
+    for (const id of [...this.ids(doc.local.token), ...this.subwindowIds(doc.local.token)]) {
+      const path = boardViewPath(this.bindings.get(id))!;
+      const board = boardAtPath(root, path);
+      const mounted = this.subwindowPorts.get(id);
+      if (mounted) mounted.board = board;
+      if (!sameBoard(boardAtPath(previous, path), board)) this.editor(id)?.syncCommitted(board, poseOnly);
+    }
+    this.render();
+  }
+
+  private restoreManaged(doc: DocumentRecord) {
+    const managed = doc.managed!;
+    const root = managed.lane.optimistic;
+    doc.local = { ...doc.local, ...managed.lane.head, board: root };
+    delete doc.textEdit;
+    for (const id of [...this.ids(doc.local.token), ...this.subwindowIds(doc.local.token)]) {
+      const path = boardViewPath(this.bindings.get(id))!;
+      const board = boardAtPath(root, path);
+      const mounted = this.subwindowPorts.get(id);
+      if (mounted) mounted.board = board;
+      this.editor(id)?.load(board, false);
+    }
+    for (const scope of managed.scopes.values()) {
+      const board = boardAtPath(managed.lane.board, scope.runtime.scope.path);
+      if (board.schemaVersion === 2) this.installManagedScope(doc, scope, board);
+    }
+    this.render();
+  }
+
+  canMeasureLayout(id: string) {
+    const managed = this.forPane(id)?.managed;
+    return !!managed && managed.lane.pending.length === 0;
+  }
+
+  prepareLayout(id: string, reason: 'next-action' | 'text-start'): Promise<void> | undefined {
+    const doc = this.forPane(id);
+    const managed = doc?.managed;
+    if (!managed) return;
+    if (!managed.work.length && !managed.external && [...managed.scopes.values()].every(scope => scope.runtime.status === 'idle')) return;
+    return this.finishManaged(doc, reason);
+  }
+
+  async stepHistory(token: string, path: readonly string[], direction: 'undo' | 'redo', holdId?: string) {
+    const doc = this.docs.get(token);
+    if (doc?.managed) await this.finishManaged(doc, 'history');
+    return window.boardHistory.step(token, direction, [...path], holdId);
+  }
+
+  async finishInBackground() {
+    for (const doc of this.docs.values()) {
+      if (!doc.managed) continue;
+      try {
+        for (const id of doc.editing) if (this.editor(id)?.finish('cancel') === false) throw new Error('Finish composing text to save the board');
+        await this.finishManaged(doc, 'background');
+      } catch (error) { this.markMutationError(doc, error); }
+    }
+  }
+
   private clearPort(id: string) {
+    const doc = this.forPane(id);
+    const unsubscribe = doc?.managed?.views.get(id);
+    if (unsubscribe) {
+      doc!.managed!.views.delete(id);
+      void unsubscribe().catch(error => this.markMutationError(doc!, error));
+    }
     this.ports.delete(id);
     this.subwindowPorts.delete(id);
   }
@@ -335,7 +772,9 @@ export class Documents {
     return [...this.bindings].filter(([id,item]) => !item.snapshot && !item.tool && item.token === token && placed.includes(id)).map(([id])=>id);
   }
   private forget(token:string) {
-    if (![...this.bindings.values()].some(view=>view.token === token)) this.docs.delete(token);
+    if ([...this.bindings.values()].some(view=>view.token === token)) return;
+    for (const scope of this.docs.get(token)?.managed?.scopes.values() ?? []) scope.runtime.dispose();
+    this.docs.delete(token);
   }
 
   bind(id:string, state:WindowState) {
@@ -351,7 +790,9 @@ export class Documents {
     if (!this.docs.has(state.token)) {
       const {token,revision,generation,activityVersion,board} = state;
       this.docs.set(token,{state,local:{token,revision,generation,activityVersion,board,active:false},
-        editing:new Set(),chats:new Map()});
+        editing:new Set(),chats:new Map(), ...((this.managedLayout || state.managedLayout === true) && board.schemaVersion === 2 && {
+          managed: { lane: new DocumentMutations({ revision, generation }, board), scopes: new Map(), views: new Map(), work: [] },
+        })});
     } else this.receive(state);
     this.render();
   }
@@ -359,6 +800,10 @@ export class Documents {
   receive(next:WindowState) {
     const doc = this.docs.get(next.token);
     if (!doc || next.sequence <= doc.state.sequence) return;
+    if (doc.managed) {
+      this.receiveManaged(doc, next);
+      return;
+    }
     const current = doc.local;
     if (next.revision > current.revision) {
       const downgrade = current.board.schemaVersion === 2 && next.board.schemaVersion !== 2;
@@ -422,8 +867,8 @@ export class Documents {
     const old = this.bindings.get(id);
     if (!old) return;
     this.activity(id, old.token, false);
-    this.bindings.delete(id);
     this.clearPort(id);
+    this.bindings.delete(id);
     this.forget(old.token);
   }
 
@@ -438,21 +883,24 @@ export class Documents {
         (target === tool.source || this.ids(view.token).length === 1)) return false;
     const subwindow = this.subwindowForSource(target);
     const views = [...this.bindings].filter(([id,item]) => id !== subwindow && item.token === view.token).length;
-    return views > 1 || this.subwindowsForSource(target).length > 0 || !this.docs.get(view.token)?.state.dirty;
+    const doc = this.docs.get(view.token);
+    const managedDirty = doc?.managed && (doc.managed.lane.pending.length > 0 ||
+      [...doc.managed.scopes.values()].some(scope => scope.runtime.status !== 'idle'));
+    return views > 1 || this.subwindowsForSource(target).length > 0 || !(doc?.state.dirty || managedDirty);
   }
 
-  commit(id:string,token:string,board:Board,textEdit?:string) {
+  commit(id:string,token:string,board:Board,textEdit?:string, before?: Board, sizes?: ReadonlyMap<string, LayoutSize>, restore?: true) {
     const doc = this.docs.get(token);
     const view = this.bindings.get(id);
     if (!doc || view?.token !== token || view.tool || view.snapshot) return;
-    this.updateScope(doc, [], board, id, textEdit);
+    this.updateScope(doc, [], board, id, textEdit, before, sizes, restore);
   }
 
   subwindowActivity(id: string, token: string, port: Port, active: boolean) {
     if (this.subwindowPorts.get(id)?.port === port) this.activity(id, token, active);
   }
 
-  commitSubwindow(id: string, token: string, requestedPath: readonly string[] | string, port: Port, subboard: Board, textEdit?: string) {
+  commitSubwindow(id: string, token: string, requestedPath: readonly string[] | string, port: Port, subboard: Board, textEdit?: string, before?: Board, sizes?: ReadonlyMap<string, LayoutSize>, restore?: true) {
     const ownerPath = typeof requestedPath === 'string' ? [requestedPath] : requestedPath;
     const doc = this.docs.get(token);
     const view = this.bindings.get(id);
@@ -460,11 +908,11 @@ export class Documents {
     const path = view?.ownerPath ?? (view?.owner ? [view.owner] : []);
     if (!doc || view?.tool !== 'subwindow' || view.token !== token || !samePath(path, ownerPath) ||
         mounted?.port !== port || subboard.schemaVersion !== doc.local.board.schemaVersion) return false;
-    this.updateScope(doc, ownerPath, subboard, id, textEdit);
+    this.updateScope(doc, ownerPath, subboard, id, textEdit, before, sizes, restore);
     return true;
   }
 
-  private updateScope(doc: DocumentRecord, path: readonly string[], value: Board, origin?: string, textEdit?: string) {
+  private updateScope(doc: DocumentRecord, path: readonly string[], value: Board, origin?: string, textEdit?: string, before?: Board, sizes?: ReadonlyMap<string, LayoutSize>, restore?: true) {
     const previous = doc.local.board;
     if (value.schemaVersion !== previous.schemaVersion) return;
     const { token } = doc.local;
@@ -478,6 +926,10 @@ export class Documents {
       if (binding.token === token) keepChild(binding.snapshot?.ownerPath ?? boardViewPath(binding) ?? binding.targetPath);
     }
     for (const chat of doc.chats.values()) keepChild(chat.path);
+    if (doc.managed) {
+      this.queueManagedAction(doc, { path, apply: scopeReducer(before ?? boardAtPath(previous, path), value), keepOwners }, textEdit, sizes, restore);
+      return;
+    }
     const board = setBoardAtPath(previous, path, value, keepOwners);
     if (board === previous) return;
     this.publish(doc, board, textEdit);
@@ -502,6 +954,11 @@ export class Documents {
     const doc = this.docs.get(token);
     if (!doc || this.bindings.get(id)?.token !== token) return;
     if (doc.textEdit === session) delete doc.textEdit;
+    if (doc.managed) {
+      const path = boardViewPath(this.bindings.get(id));
+      if (path) this.queueTextFinish(doc, path, session);
+      return;
+    }
     const { board: _board, ...update } = doc.local;
     window.boards.update({ ...update, textEdit: { id: session, phase: 'finish' } });
   }
@@ -532,7 +989,7 @@ export class Documents {
     window.boards.update(update);
   }
 
-  handleRequest(request:EditorRequest) {
+  async handleRequest(request:EditorRequest) {
     const {id,token,action} = request;
     const doc = this.docs.get(token);
     const ids = [...this.ids(token), ...this.subwindowIds(token)];
@@ -540,7 +997,14 @@ export class Documents {
     try {
       if (!doc || Date.now() >= request.expiresAt) return;
       if (action === 'finish') {
-        allowed = ids.every(key => this.editor(key)?.finish() ?? !this.bindingBoard(key));
+        const reason = request.reason ?? 'next-action';
+        const completeHeld = reason === 'save' || reason === 'save-copy';
+        const finishGesture = doc.managed ? completeHeld ? 'save' : 'cancel' : undefined;
+        allowed = ids.every(key => this.editor(key)?.finish(finishGesture) ?? !this.bindingBoard(key));
+        if (allowed && doc.managed) {
+          if (completeHeld) for (const key of ids) await this.editor(key)?.waitForLayoutGesture();
+          await this.finishManaged(doc, reason === 'save-copy' ? 'next-action' : reason);
+        }
       } else if (action === 'allow-use-disk') {
         allowed = ids.every(key => !this.editor(key)?.isPointerActive());
       } else if (request.action === 'apply-history' || request.action === 'apply-codex') {
@@ -548,7 +1012,9 @@ export class Documents {
         if (request.board.schemaVersion !== doc.local.board.schemaVersion) return;
         validateBoard(request.board);
         const path = request.path;
-        const root = setBoardAtPath(doc.local.board, path, request.board);
+        const root = doc.managed && request.action === 'apply-codex'
+          ? replaceScope(doc.local.board, path, request.board)
+          : setBoardAtPath(doc.local.board, path, request.board);
         const scoped = boardAtPath(root, path);
         const matching = ids.filter(key => samePath(boardViewPath(this.bindings.get(key))!, path));
         const preferred = this.chatSource(token, path);
@@ -563,11 +1029,17 @@ export class Documents {
           allowed = request.action === 'apply-history' ? editor.applyHistoryEdit(scoped) : editor.applyCodexEdit(scoped);
         } else {
           validateBoard(scoped);
-          this.updateScope(doc, path, scoped);
+          this.updateScope(doc, path, scoped, undefined, undefined, undefined, undefined,
+            request.action === 'apply-history' ? true : undefined);
           allowed = true;
         }
+        if (allowed && doc.managed) await this.finishManaged(doc, request.action === 'apply-history' ? 'history' : 'next-action');
       }
-    } catch { allowed = false; }
-    finally { window.boards.editorResult({id,token,allowed}); }
+    } catch (error) {
+      if (doc?.managed) this.markMutationError(doc, error);
+      allowed = false;
+    } finally {
+      window.boards.editorResult({ id, token, allowed: allowed && this.docs.get(token) === doc && Date.now() < request.expiresAt });
+    }
   }
 }

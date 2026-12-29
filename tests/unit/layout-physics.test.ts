@@ -262,3 +262,120 @@ it('clears a cold contact chain through reciprocal sweeps without relocating a s
   expect(physics.diagnostics.fallbackPlacements).toBe(0);
   expect(maxPenetration).toBe(0);
 });
+
+describe('layout runtime adapter', () => {
+  it('relaxes a new link with a fixed old baseline while leaving a strained distant component exact', () => {
+    const separate = [box('u', 1000.1, 600.3), box('v', 1400.2, 600.4)];
+    const initial = [box('a', 0, 0), ...separate];
+    const edges = [{ from: 'u', to: 'v', mode: 'graph' as const }];
+    const old = new LayoutPhysics(initial, edges);
+    const added = box('b', 260, 0);
+    const change = old.captureTopologyEdit(['a', added.id]);
+    const physics = new LayoutPhysics([...initial, added], [...edges, { from: 'a', to: 'b', mode: 'graph' }], [], change);
+    expect(change.forces.has(added.id)).toBe(false);
+    expect(old.tick()).toBe(false);
+    expect(old.boxes()).toEqual(initial);
+    settle(physics);
+    expect(physics.sleeping).toBe(true);
+    expect(byId(physics, 'b').x - byId(physics, 'a').x).toBeCloseTo(Math.hypot(20, 20) + 66, 0);
+    expect(physics.boxes().filter(({ id }) => id === 'u' || id === 'v')).toEqual(separate);
+  });
+
+  it('samples a mode change from an old component outside the previous edit filter', () => {
+    const initial = [box('a', 0, 0), box('b', 0, 180), box('obstacle', 800, 800)];
+    const edges = [{ from: 'a', to: 'b', mode: 'graph' as const }];
+    const old = new LayoutPhysics(initial, edges);
+    const prior = old.captureTopologyEdit(['a']);
+    old.wakeForEdit(['obstacle']);
+    const change = old.captureTopologyEdit(['a']);
+    expect(change.affectedIds).toEqual(new Set(['a', 'b']));
+    expect(change.forces).toEqual(prior.forces);
+    expect(change.forces.get('a')!.y).toBeGreaterThan(0);
+    const physics = new LayoutPhysics(initial, [{ from: 'a', to: 'b', mode: 'tree' }], [], change);
+    settle(physics);
+    const expected = 78 + change.forces.get('a')!.y / 115;
+    expect(byId(physics, 'b').y - byId(physics, 'a').y).toBeCloseTo(expected, 0);
+    expect(byId(physics, 'obstacle')).toEqual(initial[2]);
+  });
+
+  it('rests surviving singletons on both sides of a deleted strained bridge node', () => {
+    const initial = [box('a', 0, 0), box('b', 180, 0), box('c', 360, 0), box('d', 2000, 2000)];
+    const old = new LayoutPhysics(initial, ['a', 'c'].map(from => ({ from, to: 'b', mode: 'graph' })));
+    const change = old.captureTopologyEdit(['b']);
+    const surviving = initial.filter(({ id }) => id !== 'b');
+    const physics = new LayoutPhysics(surviving, [], [], change);
+    expect(change.affectedIds).toEqual(new Set(['a', 'b', 'c']));
+    expect(physics.tick()).toBe(true);
+    settle(physics);
+    expect(physics.sleeping).toBe(true);
+    expect(physics.boxes()).toEqual(surviving);
+  });
+
+  it('settles both new components after removing a strained bridge without translating either', () => {
+    const initial = [box('a', 0, 0), box('b', 130, 0), box('c', 350, 0), box('d', 480, 0), box('u', 2000, 2000)];
+    const edges = [{ from: 'a', to: 'b', mode: 'graph' as const }, { from: 'c', to: 'd', mode: 'graph' as const }];
+    const old = new LayoutPhysics(initial, [...edges, { from: 'b', to: 'c', mode: 'graph' }]);
+    const physics = new LayoutPhysics(initial, edges, [], old.captureTopologyEdit(['b']));
+    settle(physics);
+    expect(physics.sleeping).toBe(true);
+    expect(byId(physics, 'b').x - byId(physics, 'a').x).toBeLessThan(100);
+    expect(byId(physics, 'd').x - byId(physics, 'c').x).toBeLessThan(100);
+    expect(byId(physics, 'a').x + byId(physics, 'b').x).toBeCloseTo(130, 8);
+    expect(byId(physics, 'c').x + byId(physics, 'd').x).toBeCloseTo(830, 8);
+    expect(byId(physics, 'u')).toEqual(initial[4]);
+  });
+
+  it('preserves new order force across edge-disconnected nodes', () => {
+    const initial = [box('a', 0, 0), box('b', 10, 100), box('c', 500, 0)];
+    const old = new LayoutPhysics(initial, []);
+    const order = [{ id: 'root', members: ['a', 'b'] }];
+    const physics = new LayoutPhysics(initial, [], order, old.captureTopologyEdit(['a']));
+    settle(physics);
+    expect(byId(physics, 'b').x - byId(physics, 'a').x).toBeGreaterThanOrEqual(42);
+    expect(byId(physics, 'a').x + byId(physics, 'b').x).toBeCloseTo(10, 8);
+    expect(byId(physics, 'c')).toEqual(initial[2]);
+    const ordered = new LayoutPhysics(initial, [], order);
+    expect(ordered.captureTopologyEdit(['a']).forces.get('a')).toEqual({ x: -32 * 118, y: 0 });
+  });
+
+  it('settles after reversing or removing a strained unilateral order pair', () => {
+    const initial = [box('a', 0, 0), box('b', 10, 100)];
+    const old = new LayoutPhysics(initial, [], [{ id: 'root', members: ['a', 'b'] }]);
+    const change = old.captureTopologyEdit(['a', 'b']);
+    const reversed = new LayoutPhysics(initial, [], [{ id: 'root', members: ['b', 'a'] }], change);
+    settle(reversed);
+    const separation = byId(reversed, 'a').x - byId(reversed, 'b').x;
+    expect(reversed.sleeping).toBe(true);
+    expect(separation).toBeGreaterThanOrEqual(42);
+    expect(separation).toBeLessThan(60);
+    expect(byId(reversed, 'a').x + byId(reversed, 'b').x).toBeCloseTo(10, 8);
+
+    const removed = new LayoutPhysics(initial, [], [], change);
+    settle(removed);
+    expect(removed.sleeping).toBe(true);
+    expect(removed.boxes()).toEqual(initial);
+  });
+
+  it('registers late measurements asleep and captures the measured pose for a later geometry edit', () => {
+    const initial = [box('a', 0.1, 0.3), box('b', 300.1, 0.3), box('u', 500.7, 550.9), box('v', 500.7, 850.9)];
+    const edges = [{ from: 'a', to: 'b', mode: 'graph' as const }, { from: 'u', to: 'v', mode: 'tree' as const }];
+    const physics = new LayoutPhysics(initial, edges);
+    const sizes = new Map([['a', { w: 40.2, h: 20 }], ['b', { w: 30.1, h: 20 }]]);
+    physics.registerSizes(sizes);
+    physics.registerSizes(sizes);
+    const restored = initial.map(item => ({ ...item, ...sizes.get(item.id) }));
+    expect(physics.boxes()).toEqual(restored);
+    expect(physics.tick()).toBe(false);
+    expect(physics.diagnostics.ticks).toBe(0);
+    physics.wakeForEdit(['a']);
+    settle(physics);
+    expect(physics.boxes()).toEqual(restored);
+    physics.wakeForEdit(['a']);
+    physics.registerSizes(new Map([['a', { w: 60.2, h: 20 }]]));
+    expect(byId(physics, 'a')).toEqual({ ...restored[0], w: 60.2 });
+    settle(physics);
+    expect(byId(physics, 'b').x).toBeGreaterThan(restored[1].x);
+    expect(byId(physics, 'b').x).toBeLessThan(restored[1].x + 25);
+    expect(physics.boxes().slice(2)).toEqual(restored.slice(2));
+  });
+});
