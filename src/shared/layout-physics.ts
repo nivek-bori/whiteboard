@@ -1,9 +1,17 @@
 import { clipArrowShaft, segmentIntersectsRect, type Point, type Rect } from './geometry';
 
 export interface LayoutBox extends Rect { id: string }
+export type LayoutSize = Pick<LayoutBox, 'w' | 'h'>;
 export interface LayoutEdge { from: string; to: string; mode: 'tree' | 'graph' }
 export interface LayoutOrder { id: string; members: readonly string[] }
+export interface LayoutTopologyEdit {
+  readonly affectedIds: ReadonlySet<string>;
+  readonly forces: ReadonlyMap<string, Readonly<Point>>;
+  readonly orderForces: readonly Readonly<OrderForce>[];
+}
 interface OrderPair { list: string; left: string; right: string }
+interface OrderForce extends OrderPair { x: number }
+const orderPairKey = ({ list, left, right }: OrderPair) => JSON.stringify([list, left, right]);
 
 export const LAYOUT_STEP = 1 / 120;
 const LIMIT = 1e6;
@@ -156,6 +164,7 @@ interface LocalEdit {
   contacts: Set<Body>;
   origins: Map<Body, Point>;
   forces: Map<Body, Point>;
+  orderedNeighbors: ReadonlyMap<Body, readonly Body[]>;
 }
 
 function rect(body: Body): LayoutBox {
@@ -243,7 +252,10 @@ export class LayoutPhysics {
     pinnedOverlaps: 0, movableOverlaps: 0, maxPenetration: 0, orderConflicts: 0, hierarchyConflicts: 0, maxSubstepMovement: 0,
   };
 
-  constructor(boxes: readonly LayoutBox[], edges: readonly LayoutEdge[], orders: readonly LayoutOrder[] = []) {
+  constructor(
+    boxes: readonly LayoutBox[], edges: readonly LayoutEdge[], orders: readonly LayoutOrder[] = [],
+    topologyEdit?: LayoutTopologyEdit,
+  ) {
     this.nodes = boxes.map(({ id, x, y, w, h }) => ({ id, x: x + w / 2, y: y + h / 2, w, h, vx: 0, vy: 0, fx: 0, fy: 0, anchor: { x, y } }))
       .sort((a, b) => compareIds(a.id, b.id));
     this.byId = new Map(this.nodes.map(body => [body.id, body]));
@@ -276,6 +288,7 @@ export class LayoutPhysics {
     this.microsteps = 2 ** Math.max(0, Math.ceil(Math.log2(LAYOUT_STEP * frequency / 0.5)));
     this.lists = orders;
     this.orders = layoutOrderPairs(orders);
+    if (topologyEdit) this.activateEdit(topologyEdit.affectedIds, topologyEdit);
   }
 
   get sleeping() {
@@ -284,6 +297,16 @@ export class LayoutPhysics {
 
   boxes() {
     return this.nodes.map(rect);
+  }
+
+  registerSizes(sizes: ReadonlyMap<string, LayoutSize>) {
+    for (const [id, { w, h }] of sizes) {
+      const body = this.byId.get(id);
+      if (!body || (body.w === w && body.h === h)) continue;
+      const { x, y } = rect(body);
+      Object.assign(body, { w, h, anchor: { x, y }, x: x + w / 2, y: y + h / 2 });
+      this.prepareContacts = true;
+    }
   }
 
   orderConstraints() {
@@ -315,7 +338,7 @@ export class LayoutPhysics {
     };
   }
 
-  pin(id: string, topLeft: Point, size?: { w: number; h: number }) {
+  pin(id: string, topLeft: Point, size?: LayoutSize) {
     const body = this.byId.get(id)!;
     const drag = this.drag;
     if (drag && !drag.release && drag.held.has(id)) {
@@ -406,22 +429,124 @@ export class LayoutPhysics {
   }
 
   wakeForEdit(ids: Iterable<string>) {
-    const edited = [...ids];
-    if (!edited.length) return;
+    this.activateEdit(ids);
+  }
+
+  captureTopologyEdit(ids: Iterable<string>): LayoutTopologyEdit {
+    const affectedIds = new Set(ids);
+    const groups = this.editGroups(affectedIds, this.orderedNeighbors());
+    for (const body of this.nodes) {
+      if (groups.has(this.groups.get(body)!)) affectedIds.add(body.id);
+    }
+    const orderForces: OrderForce[] = [];
+    const forces = new Map([...this.captureLayoutForces(orderForces)].map(([body, force]) => [body.id, force]));
+    return { affectedIds, forces, orderForces };
+  }
+
+  private orderedNeighbors() {
+    const neighbors = new Map<Body, Body[]>();
+    const add = (group: Body, neighbor: Body) => {
+      const existing = neighbors.get(group);
+      if (existing) existing.push(neighbor);
+      else neighbors.set(group, [neighbor]);
+    };
+    for (const { left, right } of this.orders.accepted) {
+      const a = this.groups.get(this.byId.get(left)!)!;
+      const b = this.groups.get(this.byId.get(right)!)!;
+      if (a === b) continue;
+      add(a, b);
+      add(b, a);
+    }
+    return neighbors;
+  }
+
+  private extendEditGroups(groups: Set<Body>, neighbors: ReadonlyMap<Body, readonly Body[]>) {
+    for (const group of groups) {
+      for (const neighbor of neighbors.get(group) ?? []) groups.add(neighbor);
+    }
+  }
+
+  private editGroups(ids: Iterable<string>, neighbors: ReadonlyMap<Body, readonly Body[]>) {
+    const groups = new Set<Body>();
+    for (const id of ids) {
+      const body = this.byId.get(id);
+      if (body) groups.add(this.groups.get(body)!);
+    }
+    this.extendEditGroups(groups, neighbors);
+    return groups;
+  }
+
+  private captureLayoutForces(orderForces?: OrderForce[]) {
+    for (const body of this.nodes) {
+      body.fx = 0;
+      body.fy = 0;
+    }
+    this.applyLayoutForces(undefined, undefined, true, orderForces);
+    return new Map(this.nodes.map(body => [body, { x: body.fx, y: body.fy }]));
+  }
+
+  private remapLayoutForces(
+    previous: LayoutTopologyEdit, neighbors: ReadonlyMap<Body, readonly Body[]>,
+  ) {
+    const accepted = new Set(this.orders.accepted.map(orderPairKey));
+    const removedOrder = new Map<string, number>();
+    for (const order of previous.orderForces) {
+      if (accepted.has(orderPairKey(order))) continue;
+      const { left, right, x } = order;
+      removedOrder.set(left, (removedOrder.get(left) ?? 0) + x);
+      removedOrder.set(right, (removedOrder.get(right) ?? 0) - x);
+    }
+    const byGroup = new Map<Body, Body[]>();
+    for (const body of this.nodes) {
+      const group = this.groups.get(body)!;
+      const members = byGroup.get(group);
+      if (members) members.push(body);
+      else byGroup.set(group, [body]);
+    }
+    const forces = new Map<Body, Point>();
+    for (const group of byGroup.keys()) {
+      if (forces.has(group)) continue;
+      const related = new Set([group]);
+      this.extendEditGroups(related, neighbors);
+      const members = [...related].flatMap(member => byGroup.get(member)!);
+      let surviving = 0;
+      let x = 0;
+      let y = 0;
+      for (const body of members) {
+        const force = previous.forces.get(body.id);
+        const adjustedX = (force?.x ?? 0) - (removedOrder.get(body.id) ?? 0);
+        if (force) {
+          surviving += 1;
+          x += adjustedX;
+          y += force.y;
+        }
+        forces.set(body, { x: adjustedX, y: force?.y ?? 0 });
+      }
+      if (x === 0 && y === 0) continue;
+      for (const body of members) {
+        if (!previous.forces.has(body.id)) continue;
+        const force = forces.get(body)!;
+        force.x -= x / surviving;
+        force.y -= y / surviving;
+      }
+    }
+    return forces;
+  }
+
+  private activateEdit(ids: Iterable<string>, previous?: LayoutTopologyEdit) {
+    const orderedNeighbors = this.edit?.orderedNeighbors ?? this.orderedNeighbors();
+    const groups = this.editGroups(ids, orderedNeighbors);
+    if (groups.size === 0) return;
     this.drag = undefined;
     if (!this.edit) {
-      for (const body of this.nodes) {
-        body.fx = 0;
-        body.fy = 0;
-      }
-      this.applyLayoutForces();
+      const forces = previous ? this.remapLayoutForces(previous, orderedNeighbors) : this.captureLayoutForces();
       this.edit = {
-        groups: new Set(), shaftGroups: new Set(), contacts: new Set(),
+        groups, shaftGroups: new Set(), contacts: new Set(), orderedNeighbors, forces,
         origins: new Map(this.nodes.map(body => [body, { x: body.x, y: body.y }])),
-        forces: new Map(this.nodes.map(body => [body, { x: body.fx, y: body.fy }])),
       };
+    } else {
+      for (const group of groups) this.edit.groups.add(group);
     }
-    for (const id of edited) this.edit.groups.add(this.groups.get(this.byId.get(id)!)!);
     this.prepareContacts = true;
     this.wake();
   }
@@ -436,7 +561,7 @@ export class LayoutPhysics {
     return this.editedComponent(body) || this.edit!.contacts.has(body);
   }
 
-  private updateDragOrder() {
+  updateDragOrder() {
     const drag = this.drag;
     if (!drag?.changed || drag.release) return;
     for (const [pin, yielding] of drag.contacts) {
@@ -486,7 +611,7 @@ export class LayoutPhysics {
     return scales;
   }
 
-  private applyLayoutForces(drag?: Drag, treeScales?: ReadonlyMap<Body, number>) {
+  private applyLayoutForces(drag?: Drag, treeScales?: ReadonlyMap<Body, number>, all = false, orderForces?: OrderForce[]) {
     const holding = drag && !drag.release;
     const soften = (value: number, limit: number, strength: number) => {
       const excess = Math.abs(value) - limit;
@@ -495,7 +620,7 @@ export class LayoutPhysics {
       return value * (1 - strength) + softened * strength;
     };
     for (const { from, to, mode } of this.edges) {
-      if (!this.editedComponent(from)) continue;
+      if (!all && !this.editedComponent(from)) continue;
       const dx = to.x - from.x;
       const dy = to.y - from.y;
       if (mode === 'tree') {
@@ -510,7 +635,7 @@ export class LayoutPhysics {
       pairForce(from, to, force * (length ? dx / length : compareIds(to.id, from.id)), force * (length ? dy / length : 0));
     }
     for (const [parent, children] of this.children) {
-      if (!this.editedComponent(parent)) continue;
+      if (!all && !this.editedComponent(parent)) continue;
       let left = children[0];
       let right = children[0];
       for (const child of children) {
@@ -526,10 +651,14 @@ export class LayoutPhysics {
     for (const { list, left, right } of this.orders.accepted) {
       const a = this.byId.get(left)!;
       const b = this.byId.get(right)!;
-      if (!this.editedComponent(a) || !this.editedComponent(b) || this.crossesHeldBranch(a, b)) continue;
+      if (!all && (!this.editedComponent(a) || !this.editedComponent(b) || this.crossesHeldBranch(a, b))) continue;
       const separation = b.x - a.x;
       const gap = (a.w + b.w) / 2 + 22 - separation;
-      if (gap > 0) pairForce(a, b, -gap * 118, 0);
+      if (gap > 0) {
+        const x = -gap * 118;
+        pairForce(a, b, x, 0);
+        orderForces?.push({ list, left, right, x });
+      }
       if (!drag?.release || (!drag.reorderedLists.has(list) && drag.carried.has(a) === drag.carried.has(b))) continue;
       const width = (a.w + b.w) / 2 + PAD;
       const proximity = clamp(1 - (Math.abs(separation) - width) / 24, 0, 1);
@@ -569,7 +698,10 @@ export class LayoutPhysics {
         if (!hit || hit.depth <= EPS) continue;
         this.diagnostics.straightContacts += 1;
         if (edit) {
-          edit.shaftGroups.add(group);
+          if (!edit.shaftGroups.has(group)) {
+            edit.shaftGroups.add(group);
+            this.extendEditGroups(edit.shaftGroups, edit.orderedNeighbors);
+          }
           edit.contacts.add(blocker);
         }
         const impulse = Math.min(2200, hit.depth * 120);
