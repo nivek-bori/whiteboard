@@ -13,10 +13,6 @@ export type ArrowRouteMemory = Map<string, {
   from: string; to: string; scale: number; source: Rect; target: Rect; geometry: ArrowGeometry; age: number;
 }>;
 
-function routeLength(route: ArrowGeometry) {
-  return shaftSegments(route).reduce((sum, [a, b]) => sum + Math.hypot(b.x - a.x, b.y - a.y), 0);
-}
-
 function translatedRoute(route: ArrowGeometry, x: number, y: number): ArrowGeometry {
   const move = (p: Point) => ({ x: p.x + x, y: p.y + y });
   return { start: move(route.start), end: move(route.end), left: move(route.left), right: move(route.right),
@@ -33,6 +29,7 @@ export function canvasArrowRouter(boxes: readonly ArrowEndpoint[], scale: number
     // Reserve the selected colored connector's halo so selection never changes the route.
     strokeRadius: (arrowStrokeWidth(scale) + 3) / 2,
     minimumArm: 3 / scale,
+    cornerInset: 6 / scale,
   });
 }
 
@@ -69,8 +66,7 @@ export function getArrowRoutes(
     if (!geometry || age >= 8) {
       const candidate = router.bound(source, target);
       // Avoid route-side chatter for small improvements; reconsider periodically so old detours disappear.
-      if (!geometry || (candidate && (router.prefers(candidate, geometry)
-        || routeLength(candidate) + 12 < routeLength(geometry) * 0.8))) geometry = candidate;
+      if (!geometry || (candidate && router.prefers(candidate, geometry))) geometry = candidate;
       age = 0;
     }
     if (geometry) {
