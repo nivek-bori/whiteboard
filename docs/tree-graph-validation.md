@@ -55,3 +55,10 @@
 - Known measured limits remain visible side-contact steps, ordinary release p95 above 600 ms, cold 300-node contact/performance failures, and the lifecycle of transient references on later edits.
 - A frozen-source follow-up reproduced the lifecycle problem: after the distant leaf settles, a one-unit resize in a separate group moves the leaf approximately 199.75 units. The worker is adding a drop/sleep/unrelated-edit regression and a coherent interaction-context fix, including reopened poses.
 - The far Graph excursion was also tested with release at the far endpoint rather than returning. Holding bounded unheld displacement to 44 units, but release moved other nodes 710–1,097 units and the dragged node 159 units from its drop. The user resolved this case: keep the rest near its original area and bring the released far node back toward the Graph. The trial's current far-release behavior therefore requires correction, not acceptance as adaptive spread.
+
+## Reviewed Phase 1 interaction foundation
+
+- The no-op selection, three-parent balance, far Graph return, and later-edit regressions above are fixed in `351e7c6`.
+- The scoped edit review additionally found and resolved two shaft-contact activation cases: an ordinary resized obstacle entering another component's shaft, and that activated shaft subsequently entering a second obstacle. Distant components remain unchanged.
+- Final scoped audit passed. The worker's 37 focused tests and targeted TypeScript checks passed; independent probes reproduced the corrected behavior, including same-component and reopened-pose resize.
+- The latest requirements have been reviewed through the user's local-yielding, adaptive-reflow, parent-carrying, and far-Graph-return clarifications. The versioned model foundation proceeds without live feature activation. Numeric cold-layout, settling-speed, and visible-step gates remain open for the production solver and integration phases.
