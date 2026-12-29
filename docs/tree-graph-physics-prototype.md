@@ -2,6 +2,15 @@
 
 The pure solver accepts measured finite positive rectangles, unique IDs, valid endpoints, and legal top-left anchors. The constructor restores the supplied pose exactly, asleep. No renderer, board schema, persistence, route selection, viewport, or frame scheduler calls the solver.
 
+## Local yielding trial plan
+
+- Replay the asymmetric shared-child reorder, a full loop returning to its start, a drop in distant free space, and a parent drag across a nearby independent group. Compare drag displacements and traveled paths separately from release movement.
+- Trial gesture-local position resistance with exact pointer pins, ordinary reciprocal edge forces, and freely simulated Tree descendants. Compare drag intent against one reference snapshot so physics movement alone cannot author order. Measure whether the release settles around the drop and reduces the vacancy left at the source.
+- Verify exact pins, clearance, immutable endpoints, single shared children, equal shared-edge coefficients, repeated resizing, and zero ticks after sleep. Compare cold and rested 40- and 300-node scenes with physics-only timings. Keep the existing timing, collision and settling gates visible.
+- Export deterministic before, held, and release poses with parent lists and diagnostics. Treat the interaction policy as a Phase 1 trial pending user review.
+
+See the [local yielding trial and measurements](tree-graph-local-yielding.md). The tables below describe the earlier audited velocity iteration for comparison.
+
 ## Contact and sleep iteration
 
 - **Contact** — Six exact reciprocal sweeps can leave a chain of contacts slightly penetrated. In the baseline, the subsequent single-box search sometimes resolved that residue by moving a box approximately 129 units in one tick. The solver now allows up to 24 sweeps, continuing after the sixth with an extra separation of half the remaining penetration, capped at 0.5 units per contact. Both free endpoints share each correction equally. Pins absorb their reactions and retain their exact positions. Local fallback remains bounded to 128 units and checks all boxes within the maximum candidate reach.

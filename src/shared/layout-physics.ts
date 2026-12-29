@@ -10,11 +10,14 @@ const LIMIT = 1e6;
 const PAD = 4;
 const EPS = 0.00001;
 const RESPONSE_RATE = 2.5;
+const DRAG_STIFFNESS = 520;
+const DROP_STIFFNESS = 950;
 const compareIds = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
 export function reorderLayoutLists(
   lists: readonly LayoutOrder[], centers: ReadonlyMap<string, number>, held: ReadonlySet<string>, hysteresis = 8,
+  origin?: { lists: ReadonlyMap<string, LayoutOrder>; centers: ReadonlyMap<string, number> },
 ): LayoutOrder[] {
   return lists.map(list => {
     const selected = list.members.filter(id => held.has(id) && centers.has(id));
@@ -24,20 +27,28 @@ export function reorderLayoutLists(
     const mid = (selected.length - 1) / 2;
     const center = (centers.get(selected[Math.floor(mid)])! + centers.get(selected[Math.ceil(mid)])!) / 2;
     const former = list.members.indexOf(selected[Math.floor(mid)]);
+    const start = origin?.lists.get(list.id);
+    const startCenters = origin && selected.map(id => origin.centers.get(id)!).sort((a, b) => a - b);
+    const startCenter = startCenters && (startCenters[Math.floor(mid)] + startCenters[Math.ceil(mid)]) / 2;
+    const startSlot = start?.members.indexOf(selected[Math.floor(mid)]);
+    const preferLeft = untouched.map(id => {
+      const sibling = centers.get(id);
+      if (sibling === undefined || Math.abs(center - sibling) <= hysteresis) return list.members.indexOf(id) < former;
+      if (start && startCenter !== undefined && (center > sibling) === (startCenter > sibling)) {
+        return start.members.indexOf(id) < startSlot!;
+      }
+      return sibling < center;
+    });
     let best = 0;
     let bestCost = Infinity;
+    let mismatches = preferLeft.filter(Boolean).length;
     for (let slot = 0; slot <= untouched.length; slot += 1) {
-      let cost = Math.abs(slot - former) / (list.members.length + 1);
-      for (const [index, id] of untouched.entries()) {
-        const sibling = centers.get(id);
-        const movedPast = sibling !== undefined && Math.abs(sibling - center) > hysteresis;
-        const preferredLeft = movedPast ? sibling < center : list.members.indexOf(id) < former;
-        if (preferredLeft !== (index < slot)) cost += 1;
-      }
+      const cost = mismatches + Math.abs(slot - former) / (list.members.length + 1);
       if (cost < bestCost) {
         bestCost = cost;
         best = slot;
       }
+      mismatches += preferLeft[slot] ? -1 : 1;
     }
     return { ...list, members: [...untouched.slice(0, best), ...selected, ...untouched.slice(best)] };
   });
@@ -127,6 +138,25 @@ interface Edge {
   to: Body;
   mode: LayoutEdge['mode'];
 }
+interface Drag {
+  held: ReadonlySet<string>;
+  carried: Set<Body>;
+  origins: Map<Body, Point>;
+  centers: Map<string, number>;
+  orderOrigin: { lists: Map<string, LayoutOrder>; centers: Map<string, number> };
+  reorderedLists: Set<string>;
+  contacts: Map<Body, Map<Body, { axis: 'x' | 'y'; sign: number }>>;
+  changed: boolean;
+  release?: Map<Body, { point: Point; stiffness: number }>;
+  graphReturns?: Map<Body, number>;
+}
+interface LocalEdit {
+  groups: Set<Body>;
+  shaftGroups: Set<Body>;
+  contacts: Set<Body>;
+  origins: Map<Body, Point>;
+  forces: Map<Body, Point>;
+}
 
 function rect(body: Body): LayoutBox {
   const { id, w, h, anchor } = body;
@@ -152,13 +182,31 @@ function overlap(a: Body, b: Body) {
 }
 
 function nearPairs(bodies: readonly Body[], range: number, visit: (a: Body, b: Body) => void) {
-  const ordered = [...bodies].sort((a, b) => a.x - a.w / 2 - (b.x - b.w / 2) || compareIds(a.id, b.id));
+  let vertical = false;
+  if (bodies.length > 64) {
+    let left = Infinity;
+    let top = Infinity;
+    let right = -Infinity;
+    let bottom = -Infinity;
+    for (const { x, y, w, h } of bodies) {
+      left = Math.min(left, x - w / 2);
+      right = Math.max(right, x + w / 2);
+      top = Math.min(top, y - h / 2);
+      bottom = Math.max(bottom, y + h / 2);
+    }
+    vertical = bottom - top > 2 * (right - left);
+  }
+  const axis = vertical ? 'y' : 'x';
+  const extent = vertical ? 'h' : 'w';
+  const cross = vertical ? 'x' : 'y';
+  const crossExtent = vertical ? 'w' : 'h';
+  const ordered = [...bodies].sort((a, b) => a[axis] - a[extent] / 2 - (b[axis] - b[extent] / 2) || compareIds(a.id, b.id));
   for (let i = 0; i < ordered.length; i += 1) {
     const a = ordered[i];
     for (let j = i + 1; j < ordered.length; j += 1) {
       const b = ordered[j];
-      if (b.x - b.w / 2 > a.x + a.w / 2 + range) break;
-      if (Math.abs(b.y - a.y) <= (a.h + b.h) / 2 + range) visit(a, b);
+      if (b[axis] - b[extent] / 2 > a[axis] + a[extent] / 2 + range) break;
+      if (Math.abs(b[cross] - a[cross]) <= (a[crossExtent] + b[crossExtent]) / 2 + range) visit(a, b);
     }
   }
 }
@@ -180,9 +228,14 @@ export class LayoutPhysics {
   private readonly byId: Map<string, Body>;
   private readonly edges: Edge[];
   private readonly children = new Map<Body, Body[]>();
+  private readonly groups: Map<Body, Body>;
+  private readonly graphGroups: Set<Body>;
   private readonly hasGraphEdges: boolean;
+  private lists: readonly LayoutOrder[];
   private orders: ReturnType<typeof layoutOrderPairs>;
   private readonly microsteps: number;
+  private drag?: Drag;
+  private edit?: LocalEdit;
   private quietTicks = 36;
   private prepareContacts = true;
   readonly diagnostics = {
@@ -198,17 +251,30 @@ export class LayoutPhysics {
       .sort((a, b) => compareIds(a.from.id, b.from.id) || compareIds(a.to.id, b.to.id));
     this.hasGraphEdges = this.edges.some(edge => edge.mode === 'graph');
     const degree = new Map<Body, number>();
+    const parents = new Map<Body, Body>();
+    const root = (body: Body) => {
+      let group = body;
+      while (parents.has(group)) group = parents.get(group)!;
+      if (group !== body) parents.set(body, group);
+      return group;
+    };
     for (const { from, to, mode } of this.edges) {
       degree.set(from, (degree.get(from) ?? 0) + 1);
       degree.set(to, (degree.get(to) ?? 0) + 1);
+      const parentGroup = root(from);
+      const childGroup = root(to);
+      if (parentGroup !== childGroup) parents.set(childGroup, parentGroup);
       if (mode === 'tree') {
         const siblings = this.children.get(from);
         if (siblings) siblings.push(to);
         else this.children.set(from, [to]);
       }
     }
+    this.groups = new Map(this.nodes.map(body => [body, root(body)]));
+    this.graphGroups = new Set(this.edges.filter(edge => edge.mode === 'graph').map(edge => this.groups.get(edge.from)!));
     const frequency = Math.sqrt(Math.max(1, ...degree.values()) * 320) * RESPONSE_RATE;
     this.microsteps = 2 ** Math.max(0, Math.ceil(Math.log2(LAYOUT_STEP * frequency / 0.5)));
+    this.lists = orders;
     this.orders = layoutOrderPairs(orders);
   }
 
@@ -224,13 +290,43 @@ export class LayoutPhysics {
     return this.orders;
   }
 
+  orderLists() {
+    return this.lists;
+  }
+
   setOrder(lists: readonly LayoutOrder[], reordered: ReadonlySet<string>) {
+    this.lists = lists;
     this.orders = layoutOrderPairs(lists, reordered);
     this.wake();
   }
 
+  beginDrag(selection: ReadonlySet<string>) {
+    if (!selection.size) return;
+    const held = new Set(selection);
+    const carried = new Set([...held].map(id => this.byId.get(id)!));
+    for (const body of carried) {
+      for (const child of this.children.get(body) ?? []) carried.add(child);
+    }
+    const centers = new Map(this.nodes.map(body => [body.id, body.x]));
+    this.drag = {
+      held, carried, origins: new Map(this.nodes.map(body => [body, { x: body.x, y: body.y }])),
+      centers: new Map(centers), orderOrigin: { lists: new Map(this.lists.map(list => [list.id, list])), centers },
+      reorderedLists: new Set(), contacts: new Map(), changed: false,
+    };
+  }
+
   pin(id: string, topLeft: Point, size?: { w: number; h: number }) {
     const body = this.byId.get(id)!;
+    const drag = this.drag;
+    if (drag && !drag.release && drag.held.has(id)) {
+      const box = rect(body);
+      if (!drag.changed && box.x === topLeft.x && box.y === topLeft.y && (!size || size.w === box.w && size.h === box.h)) {
+        body.pin = topLeft;
+        return;
+      }
+      drag.changed = true;
+      this.edit = undefined;
+    } else if (size) this.wakeForEdit([id]);
     if (size) Object.assign(body, size);
     body.anchor = { ...topLeft };
     body.pin = body.anchor;
@@ -243,34 +339,220 @@ export class LayoutPhysics {
   }
 
   release() {
+    const drag = this.drag;
+    if (drag && !drag.changed) {
+      for (const id of drag.held) delete this.byId.get(id)!.pin;
+      this.drag = undefined;
+      return;
+    }
+    if (drag && !drag.release) {
+      this.updateDragOrder();
+      const selection = [...drag.held].map(id => this.byId.get(id)!);
+      const sources = selection.map(body => drag.origins.get(body)!);
+      const graphReturn = this.graphReturnStrengths(drag, selection);
+      drag.release = new Map();
+      drag.graphReturns = new Map();
+      for (const [body, strength] of graphReturn) {
+        const group = this.groups.get(body)!;
+        drag.graphReturns.set(group, Math.max(drag.graphReturns.get(group) ?? 0, strength));
+      }
+      for (const [body, point] of drag.origins) {
+        if (drag.held.has(body.id)) {
+          drag.release.set(body, { point: { x: body.x, y: body.y }, stiffness: DROP_STIFFNESS * (1 - (graphReturn.get(body) ?? 0)) });
+        } else if (!drag.carried.has(body)) {
+          const distance = Math.min(...sources.map(source => Math.hypot(source.x - point.x, source.y - point.y)));
+          const local = 28 + 152 * clamp((distance - 100) / 220, 0, 1);
+          const strength = drag.graphReturns.get(this.groups.get(body)!) ?? 0;
+          drag.release.set(body, { point, stiffness: local + (DRAG_STIFFNESS - local) * strength });
+        }
+      }
+    }
     for (const node of this.nodes) delete node.pin;
     this.wake();
+  }
+
+  private graphReturnStrengths(drag: Drag, selection: readonly Body[]) {
+    const strengths = new Map<Body, number>();
+    for (const body of selection) {
+      const group = this.groups.get(body)!;
+      if (!this.graphGroups.has(group)) continue;
+      let left = Infinity;
+      let right = -Infinity;
+      let top = Infinity;
+      let bottom = -Infinity;
+      for (const [member, { x, y }] of drag.origins) {
+        if (this.groups.get(member) !== group || drag.held.has(member.id)) continue;
+        left = Math.min(left, x - member.w / 2);
+        right = Math.max(right, x + member.w / 2);
+        top = Math.min(top, y - member.h / 2);
+        bottom = Math.max(bottom, y + member.h / 2);
+      }
+      if (left === Infinity) continue;
+      const origin = drag.origins.get(body)!;
+      left = Math.min(left, origin.x - body.w / 2);
+      right = Math.max(right, origin.x + body.w / 2);
+      top = Math.min(top, origin.y - body.h / 2);
+      bottom = Math.max(bottom, origin.y + body.h / 2);
+      const outside = Math.hypot(Math.max(0, left - body.x, body.x - right), Math.max(0, top - body.y, body.y - bottom));
+      const edgeLength = Math.hypot(body.w, body.h) + 66;
+      const band = clamp((outside / edgeLength - 1.5) / 2.5, 0, 1);
+      if (band > 0) strengths.set(body, band * band * (3 - 2 * band));
+    }
+    return strengths;
   }
 
   wake() {
     this.quietTicks = 0;
   }
 
-  private integrate(dt: number) {
-    for (const body of this.nodes) {
-      body.fx = 0;
-      body.fy = 0;
+  wakeForEdit(ids: Iterable<string>) {
+    const edited = [...ids];
+    if (!edited.length) return;
+    this.drag = undefined;
+    if (!this.edit) {
+      for (const body of this.nodes) {
+        body.fx = 0;
+        body.fy = 0;
+      }
+      this.applyLayoutForces();
+      this.edit = {
+        groups: new Set(), shaftGroups: new Set(), contacts: new Set(),
+        origins: new Map(this.nodes.map(body => [body, { x: body.x, y: body.y }])),
+        forces: new Map(this.nodes.map(body => [body, { x: body.fx, y: body.fy }])),
+      };
     }
-    const boxes = this.hasGraphEdges ? this.nodes.map(rect) : [];
-    const boxById = new Map(boxes.map(box => [box.id, box]));
-    boxes.sort((a, b) => a.x - b.x || compareIds(a.id, b.id));
+    for (const id of edited) this.edit.groups.add(this.groups.get(this.byId.get(id)!)!);
+    this.prepareContacts = true;
+    this.wake();
+  }
+
+  private editedComponent(body: Body) {
+    if (!this.edit) return true;
+    const group = this.groups.get(body)!;
+    return this.edit.groups.has(group) || this.edit.shaftGroups.has(group);
+  }
+
+  private affectedByEdit(body: Body) {
+    return this.editedComponent(body) || this.edit!.contacts.has(body);
+  }
+
+  private updateDragOrder() {
+    const drag = this.drag;
+    if (!drag?.changed || drag.release) return;
+    for (const [pin, yielding] of drag.contacts) {
+      for (const [body, { axis }] of yielding) {
+        const horizontal = axis === 'y';
+        const distance = horizontal ? Math.abs(pin.x - body.x) : Math.abs(pin.y - body.y);
+        const extent = horizontal ? (pin.w + body.w) / 2 : (pin.h + body.h) / 2;
+        if (distance > extent + PAD + 20) yielding.delete(body);
+      }
+    }
+    if (!this.lists.length) return;
+    let movedHorizontally = false;
+    for (const id of drag.held) {
+      const center = this.byId.get(id)!.x;
+      movedHorizontally ||= center !== drag.centers.get(id);
+      drag.centers.set(id, center);
+    }
+    if (!movedHorizontally) return;
+    const next = reorderLayoutLists(this.lists, drag.centers, drag.held, 8, drag.orderOrigin);
+    let changed = false;
+    for (const [index, list] of next.entries()) {
+      if (this.lists[index].members.some((id, slot) => id !== list.members[slot])) {
+        drag.reorderedLists.add(list.id);
+        changed = true;
+      }
+    }
+    if (changed) this.setOrder(next, drag.held);
+  }
+
+  private crossesHeldBranch(a: Body, b: Body) {
+    return this.drag?.changed && !this.drag.release && this.drag.carried.has(a) !== this.drag.carried.has(b);
+  }
+
+  private treeDragScales() {
+    const drag = this.drag;
+    if (!drag?.changed || drag.release) return;
+    let scales: Map<Body, number> | undefined;
+    for (const id of drag.held) {
+      const body = this.byId.get(id)!;
+      const point = drag.origins.get(body)!;
+      const extent = Math.max(Math.abs(body.x - point.x) / 400, Math.abs(body.y - point.y) / 200);
+      if (extent <= 1) continue;
+      const group = this.groups.get(body)!;
+      scales ??= new Map();
+      scales.set(group, Math.min(scales.get(group) ?? 1, 1 / extent));
+    }
+    return scales;
+  }
+
+  private applyLayoutForces(drag?: Drag, treeScales?: ReadonlyMap<Body, number>) {
+    const holding = drag && !drag.release;
+    const soften = (value: number, limit: number, strength: number) => {
+      const excess = Math.abs(value) - limit;
+      if (!strength || excess <= 0) return value;
+      const softened = Math.sign(value) * (limit + limit / 2 * Math.tanh(2 * excess / limit));
+      return value * (1 - strength) + softened * strength;
+    };
     for (const { from, to, mode } of this.edges) {
+      if (!this.editedComponent(from)) continue;
       const dx = to.x - from.x;
       const dy = to.y - from.y;
       if (mode === 'tree') {
-        pairForce(from, to, dx * 28, (dy - (from.h + to.h) / 2 - 58) * 115);
+        const scale = treeScales?.get(this.groups.get(from)!) ?? 1;
+        pairForce(from, to, dx * 28 * scale, (dy - (from.h + to.h) / 2 - 58) * 115 * scale);
         continue;
       }
       const length = Math.hypot(dx, dy);
-      const force = 96 * (length - (Math.hypot(from.w, from.h) + Math.hypot(to.w, to.h)) / 2 - 66);
+      const rest = (Math.hypot(from.w, from.h) + Math.hypot(to.w, to.h)) / 2 + 66;
+      const strength = holding ? 1 : drag?.graphReturns?.get(this.groups.get(from)!) ?? 0;
+      const force = 96 * soften(length - rest, 160, strength);
       pairForce(from, to, force * (length ? dx / length : compareIds(to.id, from.id)), force * (length ? dy / length : 0));
+    }
+    for (const [parent, children] of this.children) {
+      if (!this.editedComponent(parent)) continue;
+      let left = children[0];
+      let right = children[0];
+      for (const child of children) {
+        if (child.x - child.w / 2 < left.x - left.w / 2) left = child;
+        if (child.x + child.w / 2 > right.x + right.w / 2) right = child;
+      }
+      const scale = treeScales?.get(this.groups.get(parent)!) ?? 1;
+      const force = 90 * (parent.x - (left.x - left.w / 2 + right.x + right.w / 2) / 2) * scale;
+      parent.fx -= force;
+      left.fx += force / 2;
+      right.fx += force / 2;
+    }
+    for (const { list, left, right } of this.orders.accepted) {
+      const a = this.byId.get(left)!;
+      const b = this.byId.get(right)!;
+      if (!this.editedComponent(a) || !this.editedComponent(b) || this.crossesHeldBranch(a, b)) continue;
+      const separation = b.x - a.x;
+      const gap = (a.w + b.w) / 2 + 22 - separation;
+      if (gap > 0) pairForce(a, b, -gap * 118, 0);
+      if (!drag?.release || (!drag.reorderedLists.has(list) && drag.carried.has(a) === drag.carried.has(b))) continue;
+      const width = (a.w + b.w) / 2 + PAD;
+      const proximity = clamp(1 - (Math.abs(separation) - width) / 24, 0, 1);
+      const reversed = clamp(1 - separation / width, 0, 1);
+      const vertical = b.y - a.y;
+      const bypass = Math.max(0, (a.h + b.h) / 2 + PAD + 12 - Math.abs(vertical));
+      if (proximity && reversed && bypass) {
+        pairForce(a, b, 0, -(Math.sign(vertical) || compareIds(b.id, a.id)) * bypass * proximity * reversed * 200);
+      }
+    }
+  }
+
+  private applyShaftContacts() {
+    if (!this.hasGraphEdges) return;
+    const edit = this.edit;
+    const boxes = this.nodes.map(rect);
+    const boxById = new Map(boxes.map(box => [box.id, box]));
+    boxes.sort((a, b) => a.x - b.x || compareIds(a.id, b.id));
+    for (const { from, to, mode } of this.edges) {
+      if (mode !== 'graph') continue;
+      const group = this.groups.get(from)!;
       const shaft = clipArrowShaft(boxById.get(from.id)!, boxById.get(to.id)!);
-      if (!shaft && length > EPS) continue;
+      if (!shaft && Math.hypot(to.x - from.x, to.y - from.y) > EPS) continue;
       const start = shaft?.start ?? from;
       const end = shaft?.end ?? to;
       const left = Math.min(start.x, end.x) - PAD;
@@ -281,13 +563,18 @@ export class LayoutPhysics {
         if (obstacle.x > right) break;
         if (obstacle.x + obstacle.w < left || obstacle.y > bottom || obstacle.y + obstacle.h < top) continue;
         if (obstacle.id === from.id || obstacle.id === to.id) continue;
+        const blocker = this.byId.get(obstacle.id)!;
+        if (!this.editedComponent(from) && !this.affectedByEdit(blocker)) continue;
         const hit = straightContact(start, end, obstacle);
         if (!hit || hit.depth <= EPS) continue;
         this.diagnostics.straightContacts += 1;
+        if (edit) {
+          edit.shaftGroups.add(group);
+          edit.contacts.add(blocker);
+        }
         const impulse = Math.min(2200, hit.depth * 120);
         const x = hit.normal.x * impulse;
         const y = hit.normal.y * impulse;
-        const blocker = this.byId.get(obstacle.id)!;
         blocker.fx += x;
         blocker.fy += y;
         from.fx -= (1 - hit.t) * x;
@@ -296,26 +583,34 @@ export class LayoutPhysics {
         to.fy -= hit.t * y;
       }
     }
-    for (const [parent, children] of this.children) {
-      let left = children[0];
-      let right = children[0];
-      for (const child of children) {
-        if (child.x - child.w / 2 < left.x - left.w / 2) left = child;
-        if (child.x + child.w / 2 > right.x + right.w / 2) right = child;
+  }
+
+  private integrate(dt: number, treeScales: ReadonlyMap<Body, number> | undefined) {
+    const drag = this.drag?.changed ? this.drag : undefined;
+    const edit = this.edit;
+    for (const body of this.nodes) {
+      body.fx = 0;
+      body.fy = 0;
+      const release = drag?.release?.get(body);
+      const reference = drag?.release ? release?.point : !drag?.carried.has(body) ? drag?.origins.get(body) : undefined;
+      if (reference) {
+        const stiffness = release?.stiffness ?? DRAG_STIFFNESS;
+        body.fx = (reference.x - body.x) * stiffness;
+        body.fy = (reference.y - body.y) * stiffness;
       }
-      const force = 90 * (parent.x - (left.x - left.w / 2 + right.x + right.w / 2) / 2);
-      parent.fx -= force;
-      left.fx += force / 2;
-      right.fx += force / 2;
     }
-    for (const { left, right } of this.orders.accepted) {
-      const a = this.byId.get(left)!;
-      const b = this.byId.get(right)!;
-      const gap = (a.w + b.w) / 2 + 22 - (b.x - a.x);
-      if (gap > 0) pairForce(a, b, -gap * 118, 0);
+    this.applyShaftContacts();
+    this.applyLayoutForces(drag, treeScales);
+    if (edit) {
+      for (const [body, force] of edit.forces) {
+        if (!this.editedComponent(body)) continue;
+        body.fx -= force.x;
+        body.fy -= force.y;
+      }
     }
     const range = 26;
     nearPairs(this.nodes, range, (a, b) => {
+      if (!this.editedComponent(a) && !this.editedComponent(b)) return;
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const xGap = Math.sign(dx) * Math.max(0, Math.abs(dx) - (a.w + b.w) / 2);
@@ -323,26 +618,69 @@ export class LayoutPhysics {
       const gap = Math.hypot(xGap, yGap);
       if (gap <= 0 || gap >= range) return;
       const force = 230 * (1 - gap / range) ** 2 / gap;
+      if (edit) {
+        edit.contacts.add(a);
+        edit.contacts.add(b);
+      }
       pairForce(a, b, -force * xGap, -force * yGap);
     });
     const responseStep = dt * RESPONSE_RATE;
     for (const body of this.nodes) {
-      if (body.pin) continue;
-      body.vx = (body.vx + body.fx * responseStep) / (1 + 21 * responseStep);
-      body.vy = (body.vy + body.fy * responseStep) / (1 + 21 * responseStep);
+      if (body.pin || !this.affectedByEdit(body)) continue;
+      const stiffness = drag?.release ? drag.release.get(body)?.stiffness ?? 0 : drag && !drag.carried.has(body) ? DRAG_STIFFNESS : 0;
+      const extraDamping = drag?.release ? drag.graphReturns?.get(this.groups.get(body)!) ?? 0 : 1;
+      const damping = 21 + Math.sqrt(stiffness) * extraDamping;
+      body.vx = (body.vx + body.fx * responseStep) / (1 + damping * responseStep);
+      body.vy = (body.vy + body.fy * responseStep) / (1 + damping * responseStep);
       move(body, 'x', body.x + body.vx * responseStep);
       move(body, 'y', body.y + body.vy * responseStep);
     }
   }
 
+  private yieldContact(a: Body, b: Body, hit: NonNullable<ReturnType<typeof overlap>>) {
+    const drag = this.drag;
+    if (!drag?.changed || drag.release || Boolean(a.pin) === Boolean(b.pin)) return hit;
+    const free = a.pin ? b : a;
+    const pin = a.pin ? a : b;
+    if (drag.carried.has(free)) return hit;
+    const reference = drag.origins.get(free)!;
+    const direction = a.pin ? 1 : -1;
+    const saved = drag.contacts.get(pin)?.get(free);
+    const axis = saved?.axis ?? (hit.axis === 'x' ? 'y' : 'x');
+    const preferred = saved?.sign ?? (Math.sign(free[axis] - pin[axis]) || Math.sign(reference[axis] - pin[axis]) || compareIds(free.id, pin.id));
+    const half = axis === 'x' ? (a.w + b.w) / 2 : (a.h + b.h) / 2;
+    const fromOrigin = (free[hit.axis] - reference[hit.axis]) * hit.sign * direction;
+    for (const sign of [preferred, -preferred]) {
+      const position = pin[axis] + sign * (half + PAD);
+      const depth = (position - free[axis]) * sign;
+      const displacement = Math.abs(position - reference[axis]);
+      if (depth > half + PAD + 12 || (!saved && (fromOrigin + hit.depth <= Math.max(8, depth / 3)
+        || displacement >= Math.max(24, (fromOrigin + hit.depth) * 3)))) continue;
+      if (Math.abs(position - (axis === 'x' ? free.w : free.h) / 2) > LIMIT
+        || this.nodes.some(other => other !== free && other !== pin && penetration(free, other,
+          axis === 'x' ? position : free.x, axis === 'y' ? position : free.y) > EPS)) continue;
+      let yielding = drag.contacts.get(pin);
+      if (!yielding) drag.contacts.set(pin, yielding = new Map());
+      yielding.set(free, { axis, sign });
+      return { axis, sign: sign * direction, depth };
+    }
+    return hit;
+  }
+
   private clearContacts() {
+    const edit = this.edit;
     for (let i = 0; i < 24; i += 1) {
       let projected = false;
       nearPairs(this.nodes, PAD, (a, b) => {
         this.diagnostics.candidateContacts += 1;
+        if (!this.affectedByEdit(a) && !this.affectedByEdit(b)) return;
         const hit = overlap(a, b);
         if (!hit || (a.pin && b.pin)) return;
-        const { axis, sign, depth } = hit;
+        if (edit) {
+          edit.contacts.add(a);
+          edit.contacts.add(b);
+        }
+        const { axis, sign, depth } = this.yieldContact(a, b, hit);
         const share = a.pin || b.pin ? 1 : 0.5;
         const correction = depth + (i < 6 || share === 1 ? 0 : Math.min(depth * 0.5, 0.5));
         const velocity = axis === 'x' ? 'vx' : 'vy';
@@ -362,7 +700,7 @@ export class LayoutPhysics {
     }
     let relocated: Set<Body> | undefined;
     for (const body of this.nodes) {
-      if (body.pin) continue;
+      if (body.pin || !this.affectedByEdit(body)) continue;
       const nearby = this.nodes.filter(other => other !== body
         && Math.abs(other.x - body.x) < (other.w + body.w) / 2 + 128 + PAD
         && Math.abs(other.y - body.y) < (other.h + body.h) / 2 + 128 + PAD);
@@ -391,7 +729,9 @@ export class LayoutPhysics {
   }
 
   private prefer(a: Body, b: Body, axis: 'x' | 'y', min: number) {
-    const deficit = min - (b[axis] - a[axis]);
+    const origins = this.edit?.origins;
+    const minimum = origins ? Math.min(min, origins.get(b)![axis] - origins.get(a)![axis]) : min;
+    const deficit = minimum - (b[axis] - a[axis]);
     if (deficit <= EPS || (a.pin && b.pin)) return;
     const startA = a[axis];
     const startB = b[axis];
@@ -415,7 +755,10 @@ export class LayoutPhysics {
 
   tick() {
     if (this.sleeping) return false;
-    const dt = LAYOUT_STEP / this.microsteps;
+    this.updateDragOrder();
+    const treeScales = this.treeDragScales();
+    const steps = this.drag?.changed ? Math.max(2, this.microsteps) : this.microsteps;
+    const dt = LAYOUT_STEP / steps;
     const responseStep = dt * RESPONSE_RATE;
     let maxMovementSquared = 0;
     const d = this.diagnostics;
@@ -424,16 +767,20 @@ export class LayoutPhysics {
       this.clearContacts();
       this.prepareContacts = false;
     }
-    for (let i = 0; i < this.microsteps; i += 1) {
+    for (let i = 0; i < steps; i += 1) {
       const previous = this.nodes.map(({ x, y }) => ({ x, y }));
       d.substeps += 1;
-      this.integrate(dt);
+      this.integrate(dt, treeScales);
       const relocated = this.clearContacts();
       for (const { left, right } of this.orders.accepted) {
-        this.prefer(this.byId.get(left)!, this.byId.get(right)!, 'x', 1);
+        const a = this.byId.get(left)!;
+        const b = this.byId.get(right)!;
+        if (this.editedComponent(a) && this.editedComponent(b) && !this.crossesHeldBranch(a, b)) this.prefer(a, b, 'x', 1);
       }
       for (const { from, to, mode } of this.edges) {
-        if (mode === 'tree') this.prefer(from, to, 'y', (from.h + to.h) / 2 + 12);
+        if (mode === 'tree' && this.editedComponent(from) && !this.crossesHeldBranch(from, to)) {
+          this.prefer(from, to, 'y', (from.h + to.h) / 2 + 12);
+        }
       }
       for (const [index, body] of this.nodes.entries()) {
         if (body.pin) continue;
@@ -450,20 +797,26 @@ export class LayoutPhysics {
     d.pinnedOverlaps = 0;
     d.movableOverlaps = 0;
     d.maxPenetration = 0;
+    let activeOverlap = false;
     nearPairs(this.nodes, PAD, (a, b) => {
       const hit = overlap(a, b);
       if (!hit) return;
       d.maxPenetration = Math.max(d.maxPenetration, hit.depth);
       if (a.pin && b.pin) d.pinnedOverlaps += 1;
-      else d.movableOverlaps += 1;
+      else {
+        d.movableOverlaps += 1;
+        activeOverlap ||= this.affectedByEdit(a) || this.affectedByEdit(b);
+      }
     });
     d.orderConflicts = this.orders.accepted.filter(({ left, right }) => this.byId.get(right)!.x - this.byId.get(left)!.x < 1 - EPS).length;
     d.hierarchyConflicts = this.edges.filter(({ from, to, mode }) => mode === 'tree'
       && to.y - from.y < (from.h + to.h) / 2 + 12 - EPS).length;
     d.maxSubstepMovement = Math.sqrt(maxMovementSquared);
-    const quiet = d.maxSubstepMovement < 0.5 * dt && (!d.movableOverlaps || d.maxSubstepMovement < EPS);
+    const quiet = d.maxSubstepMovement < 0.5 * dt && (!activeOverlap || d.maxSubstepMovement < EPS);
     this.quietTicks = quiet ? this.quietTicks + 1 : 0;
     if (this.sleeping) {
+      if (this.drag?.release) this.drag = undefined;
+      if (!this.nodes.some(body => body.pin)) this.edit = undefined;
       for (const body of this.nodes) {
         body.vx = 0;
         body.vy = 0;

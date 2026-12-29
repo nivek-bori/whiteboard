@@ -34,6 +34,7 @@ The three prototype workstreams own separate files. Packaging and git commits ar
 - `HistorySession` owns independent scope histories keyed by board path. History-frame tips are per scoped track; document generations and file persistence are shared. Do not replace scoped Undo with a document-wide timeline.
 - Existing autosave already queues immediately. The missing work is acknowledged durability and same-frame amendments, not removal of a presumed debounce.
 - Current atomic file replacement syncs temporary file contents; parent-directory durability and JSON/history reconciliation still need production validation.
+- The geometry-edit physics entry point balances existing layout forces to preserve settled arrangements. New connections and mode/topology changes need a distinct activation contract that retains the new force delta; calling the geometry-restoring entry point after installing new relationships can suppress their relaxation. Verify this at the Phase 3 adapter boundary rather than treating scoped resize tests as topology coverage.
 
 ## Integration gates
 

@@ -1,5 +1,6 @@
 import { LAYOUT_STEP, LayoutPhysics, reorderLayoutLists, type LayoutOrder } from '../../../src/shared/layout-physics';
-import { branchedTree, ordinaryDrags, ordinaryScenes, sharedChild, workload } from './physics';
+import { branchedTree, ordinaryDrags, ordinaryScenes, restedWorkload, sharedChild, workload } from './physics';
+import { dragScenes, runDragScene } from './local-yielding';
 
 function replay() {
   const { boxes, edges, drag } = sharedChild;
@@ -119,11 +120,15 @@ function measureOrdinaryReleases() {
     const releases = ordinaryDrags.map(([dx, dy]) => {
       let movedOrders: readonly LayoutOrder[] = orders;
       const physics = new LayoutPhysics(settled, edges, orders);
+      const baseline = process.argv.includes('--baseline');
+      if (!baseline) physics.beginDrag(selection);
       for (let i = 1; i <= 24; i += 1) {
         physics.pin(held, { x: start.x + dx * i / 24, y: start.y + dy * i / 24 });
-        const centers = new Map(physics.boxes().map(box => [box.id, box.x + box.w / 2]));
-        movedOrders = reorderLayoutLists(movedOrders, centers, selection);
-        physics.setOrder(movedOrders, selection);
+        if (baseline) {
+          const centers = new Map(physics.boxes().map(box => [box.id, box.x + box.w / 2]));
+          movedOrders = reorderLayoutLists(movedOrders, centers, selection);
+          physics.setOrder(movedOrders, selection);
+        }
         physics.tick();
       }
       physics.release();
@@ -137,6 +142,86 @@ function measureOrdinaryReleases() {
   });
 }
 
+function measureInteractionWorkloads() {
+  const baseline = process.argv.includes('--baseline');
+  for (const count of [40, 300]) {
+    for (const mode of ['tree', 'graph'] as const) {
+      for (const rested of [false, true]) {
+        const fixture = rested ? restedWorkload(count, mode)
+          : mode === 'tree' && count === 40 ? branchedTree(count) : workload(count, mode === 'tree' ? count - 1 : count * 3 / (count === 40 ? 1 : 2), mode);
+        const { boxes, edges } = fixture;
+        const orders = 'orders' in fixture ? fixture.orders as LayoutOrder[] : [];
+        const held = boxes[rested ? count - 1 : Math.floor(count / 3)];
+        if (rested) {
+          const check = new LayoutPhysics(boxes, edges, orders);
+          check.wake();
+          for (let i = 0; i < 36; i += 1) check.tick();
+          if (check.diagnostics.maxSubstepMovement > 1e-6 || !check.sleeping) throw new Error(`${count} ${mode} initial pose moves`);
+        }
+        const samples: number[] = [];
+        const run = (limit: number, timed = false) => {
+          const physics = new LayoutPhysics(boxes, edges, orders);
+          if (!baseline) physics.beginDrag(new Set([held.id]));
+          let residualTicks = 0;
+          let peakPenetration = 0;
+          let maxHeldNeighbor = 0;
+          let heldNeighborPaths = 0;
+          let pinError = 0;
+          let previous = new Map(boxes.map(box => [box.id, box]));
+          const origins = previous;
+          const paths = new Map<string, number>();
+          for (let tick = 0; tick < limit; tick += 1) {
+            const sample = (tick + 1) * 23 / 24;
+            const point = { x: held.x + sample * 4, y: held.y - sample * 2 };
+            if (tick < 24) physics.pin(held.id, point);
+            if (tick === 24) physics.release();
+            const start = performance.now();
+            const active = physics.tick();
+            const cost = performance.now() - start;
+            if (!active) break;
+            if (timed) samples.push(cost);
+            if (physics.diagnostics.movableOverlaps) residualTicks += 1;
+            peakPenetration = Math.max(peakPenetration, physics.diagnostics.maxPenetration);
+            if (tick >= 24) continue;
+            const current = new Map(physics.boxes().map(box => [box.id, box]));
+            for (const [id, { x, y }] of current) {
+              if (id === held.id) {
+                pinError = Math.max(pinError, Math.abs(point.x - x), Math.abs(point.y - y));
+                continue;
+              }
+              const origin = origins.get(id)!;
+              const last = previous.get(id)!;
+              maxHeldNeighbor = Math.max(maxHeldNeighbor, Math.hypot(x - origin.x, y - origin.y));
+              const path = (paths.get(id) ?? 0) + Math.hypot(x - last.x, y - last.y);
+              paths.set(id, path);
+              heldNeighborPaths = Math.max(heldNeighborPaths, path);
+            }
+            previous = current;
+          }
+          const { ticks, fallbackPlacements, orderConflicts, hierarchyConflicts } = physics.diagnostics;
+          return { ticks, asleep: physics.sleeping, fallbackPlacements, orderConflicts, hierarchyConflicts,
+            residualTicks, peakPenetration, maxHeldNeighbor, heldNeighborPaths, pinError };
+        };
+        const limit = count === 300 ? 48 : 120;
+        run(limit);
+        const result = run(limit, true);
+        run(limit, true);
+        const settle = (count === 40 || rested) ? run(744) : undefined;
+        samples.sort((a, b) => a - b);
+        const percentile = (p: number) => samples[Math.ceil(samples.length * p) - 1];
+        console.log(JSON.stringify({ count, mode, edges: edges.length, rested, baseline, samples: samples.length,
+          p95: percentile(0.95), p99: percentile(0.99), result, settle }));
+      }
+    }
+  }
+}
+
+if (process.argv.includes('--interaction-workloads')) measureInteractionWorkloads();
+
 const result = process.argv.includes('--replay') ? replay()
-  : process.argv.includes('--ordinary') ? measureOrdinaryReleases() : timeWorkloads();
-if (!process.argv.includes('--jsonl')) console.log(JSON.stringify(result, null, 2));
+  : process.argv.includes('--interaction') ? dragScenes()
+    .filter(scene => !process.argv.some(arg => arg.startsWith('--scene=') && arg.slice(8) !== scene.name))
+    .map(scene => runDragScene(scene, process.argv.includes('--baseline')))
+  : process.argv.includes('--ordinary') ? measureOrdinaryReleases()
+  : process.argv.includes('--interaction-workloads') ? undefined : timeWorkloads();
+if (result && !process.argv.includes('--jsonl')) console.log(JSON.stringify(result, null, 2));

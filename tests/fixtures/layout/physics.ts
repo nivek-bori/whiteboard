@@ -56,6 +56,22 @@ export function branchedTree(count: number) {
   return { boxes, edges, orders };
 }
 
+export function restedWorkload(count: number, mode: LayoutEdge['mode']) {
+  const w = 48;
+  const h = 32;
+  const radius = (Math.hypot(w, h) + 66) / (2 * Math.sin(Math.PI / count));
+  const id = (index: number) => String(index).padStart(3, '0');
+  const boxes: LayoutBox[] = Array.from({ length: count }, (_, index) => {
+    const angle = 2 * Math.PI * index / count;
+    return { id: id(index), w, h, x: mode === 'tree' ? 0 : radius * Math.cos(angle),
+      y: mode === 'tree' ? index * (h + 58) : radius * Math.sin(angle) };
+  });
+  const edges = Array.from({ length: mode === 'tree' ? count - 1 : count }, (_, index): LayoutEdge => ({
+    from: id(index), to: id((index + 1) % count), mode,
+  }));
+  return { boxes, edges };
+}
+
 export const ordinaryDrags = [[0, 6], [6, 0], [12, -6], [18, 0], [0, 24], [24, -12]] as const;
 
 export function ordinaryScenes() {

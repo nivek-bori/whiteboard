@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LayoutPhysics, straightContact, type LayoutBox } from '../../src/shared/layout-physics';
+import { clipArrowShaft } from '../../src/shared/geometry';
 import { branchedTree, workload } from '../fixtures/layout/physics';
 
 const box = (id: string, x: number, y: number, w = 20, h = 20): LayoutBox => ({ id, x, y, w, h });
@@ -34,6 +35,23 @@ describe('layout physics prototype', () => {
     physics.release();
     for (let tick = 0; tick < 120; tick += 1) physics.tick();
     expect(byId(physics, 'b').y - cleared.y).toBeLessThan(20);
+  });
+
+  it('holds the top-left through rapid size changes and retains clearance without a launch', () => {
+    const physics = new LayoutPhysics([box('a', 0.1, 0.3, 80, 48), box('b', 86, 0, 80, 48), box('far', 500, 500)], []);
+    for (const [w, h] of [[105, 56], [175, 90], [325, 110], [110, 48], [250, 80]]) {
+      physics.pin('a', { x: 0.1, y: 0.3 }, { w, h });
+      physics.tick();
+      expect(byId(physics, 'a')).toEqual(box('a', 0.1, 0.3, w, h));
+      expect(byId(physics, 'far')).toEqual(box('far', 500, 500));
+      expect(physics.diagnostics.movableOverlaps).toBe(0);
+    }
+    const neighbor = byId(physics, 'b');
+    physics.release();
+    settle(physics);
+    const final = byId(physics, 'b');
+    expect(Math.hypot(final.x - neighbor.x, final.y - neighbor.y)).toBeLessThan(26);
+    expect(physics.tick()).toBe(false);
   });
 
   it('preserves overlapping legal pins and goes idle with explicit infeasibility', () => {
@@ -75,6 +93,46 @@ describe('layout physics prototype', () => {
     expect(byId(reciprocal, 'p')).toEqual(box('p', -40, 20));
   });
 
+  it('keeps the shared child at the midpoint when both parents are directly held', () => {
+    const physics = new LayoutPhysics([box('p', -180, 0), box('q', 180, 0), box('s', 0, 78)],
+      ['p', 'q'].map(from => ({ from, to: 's', mode: 'tree' })));
+    physics.beginDrag(new Set(['p', 'q']));
+    physics.pin('p', { x: -320, y: 10 });
+    physics.pin('q', { x: 520, y: 30 });
+    settle(physics);
+    expect(byId(physics, 'p')).toEqual(box('p', -320, 10));
+    expect(byId(physics, 'q')).toEqual(box('q', 520, 30));
+    expect(byId(physics, 's').x).toBeCloseTo(100, 0);
+    expect(byId(physics, 's').y).toBeCloseTo(98, 0);
+    expect(physics.diagnostics.movableOverlaps).toBe(0);
+  });
+
+  it('preserves the linear mean of three unequal parent offsets during a long drag', () => {
+    const sharedEdges = ['p', 'q', 'r'].map(from => ({ from, to: 's', mode: 'tree' as const }));
+    const nearbyEdge = { from: 'u', to: 'v', mode: 'tree' as const };
+    const separate = [box('u', 4000, 0), box('v', 4000, 78)];
+    const physics = new LayoutPhysics([box('p', -500, 0), box('q', -450, 0), box('r', 900, 0), box('s', 500, 78), ...separate],
+      [...sharedEdges, nearbyEdge]);
+    const isolated = new LayoutPhysics(separate, [nearbyEdge]);
+    physics.beginDrag(new Set(['p', 'q', 'r', 'u']));
+    isolated.beginDrag(new Set(['u']));
+    physics.pin('p', { x: -500, y: 0 });
+    physics.pin('q', { x: -450, y: 0 });
+    physics.pin('r', { x: 2000, y: 0 });
+    physics.pin('u', { x: 4000, y: 40 });
+    isolated.pin('u', { x: 4000, y: 40 });
+    for (let tick = 0; tick < 24; tick += 1) {
+      physics.tick();
+      isolated.tick();
+    }
+    expect(byId(physics, 'v')).toEqual(byId(isolated, 'v'));
+    settle(physics);
+    expect(physics.sleeping).toBe(true);
+    expect(byId(physics, 's').x).toBeCloseTo(350, 0);
+    expect(byId(physics, 's').y).toBeCloseTo(78, 0);
+    expect(physics.diagnostics).toMatchObject({ fallbackPlacements: 0, movableOverlaps: 0, hierarchyConflicts: 0 });
+  });
+
   it('accelerates an isolated parent step without visible child overshoot', () => {
     const physics = new LayoutPhysics([box('p', 0, 0), box('s', 0, 78)], [{ from: 'p', to: 's', mode: 'tree' }]);
     physics.pin('p', { x: 0, y: 40 });
@@ -109,6 +167,54 @@ describe('layout physics prototype', () => {
     pinned.tick();
     expect(byId(pinned, 'a').y).toBe(0);
     expect(byId(pinned, 'b').y).toBeLessThan(0);
+  });
+
+  it('clears a Graph shaft when an ordinary resized obstacle enters it', () => {
+    const initial = [box('a', 0, 0), box('b', 180, 0), box('obstacle', 90, -40),
+      box('c', 1000, 0), box('d', 1180, 0), box('far-obstacle', 1090, -40, 20, 80)];
+    const edges = [{ from: 'a', to: 'b', mode: 'graph' as const }, { from: 'c', to: 'd', mode: 'graph' as const }];
+    const physics = new LayoutPhysics(initial, edges);
+    physics.pin('obstacle', { x: 90, y: -40 }, { w: 20, h: 80 });
+    physics.tick();
+    expect(physics.diagnostics.straightContacts).toBeGreaterThan(0);
+    expect(byId(physics, 'a').y).toBeGreaterThan(0);
+    expect(byId(physics, 'b').y).toBeGreaterThan(0);
+    settle(physics);
+    const a = byId(physics, 'a');
+    const b = byId(physics, 'b');
+    const obstacle = byId(physics, 'obstacle');
+    expect(obstacle).toEqual(box('obstacle', 90, -40, 20, 80));
+    const shaft = clipArrowShaft(a, b)!;
+    expect(straightContact(shaft.start, shaft.end, obstacle, 0)).toBeUndefined();
+    expect(a.x).toBeCloseTo(0);
+    expect(b.x).toBeCloseTo(180);
+    physics.release();
+    settle(physics);
+    expect(physics.sleeping).toBe(true);
+    const released = clipArrowShaft(byId(physics, 'a'), byId(physics, 'b'))!;
+    expect(straightContact(released.start, released.end, byId(physics, 'obstacle'), 0)).toBeUndefined();
+    expect(physics.boxes().filter(({ id }) => id === 'c' || id === 'd' || id === 'far-obstacle')).toEqual(initial.slice(3));
+  });
+
+  it('reacts to a second obstacle after a resize activates the Graph shaft', () => {
+    const first = box('first', 250, -40);
+    const second = box('second', 140, 30);
+    const physics = new LayoutPhysics([box('a', 0, 0), box('b', 500, 0), first, second],
+      [{ from: 'a', to: 'b', mode: 'graph' }]);
+    physics.pin(first.id, first, { w: 20, h: 80 });
+    physics.tick();
+    expect(byId(physics, second.id)).toEqual(second);
+    settle(physics);
+    expect(byId(physics, second.id).y).toBeGreaterThan(second.y);
+    expect(byId(physics, first.id)).toEqual({ ...first, h: 80 });
+    physics.release();
+    settle(physics);
+    const shaft = clipArrowShaft(byId(physics, 'a'), byId(physics, 'b'))!;
+    for (const id of [first.id, second.id]) {
+      expect(straightContact(shaft.start, shaft.end, byId(physics, id), 0)).toBeUndefined();
+    }
+    expect(physics.diagnostics.movableOverlaps).toBe(0);
+    expect(physics.tick()).toBe(false);
   });
 
   it('keeps coincident Graph bodies finite and runs extra steps for high-degree Tree nodes', () => {
