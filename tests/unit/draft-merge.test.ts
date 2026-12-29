@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { parseBoard, serializeBoard, type Board } from '../../src/shared/board';
+import { emptyBoard, parseBoard, serializeBoard, type Board } from '../../src/shared/board';
 import { assertDraftProtectionAfterTurn, mergeDraft } from '../../src/shared/draft-merge';
+import { connect, redirectArrow, updateBox } from '../../src/shared/commands';
+import { preflightTopology } from '../../src/shared/board-topology';
 import { setAiProtection } from '../../src/shared/ai-protection';
 
 const board = (): Board => ({
@@ -224,5 +226,156 @@ describe('image fields in drafts', () => {
     const changed: Board = { ...base, boxes: { p: { ...base.boxes.p, image: { ...image, id: 'c'.repeat(64) } } } };
     expect(mergeDraft(base, swapped, changed).ok).toBe(false);
     expect(mergeDraft(base, swapped, live)).toMatchObject({ ok: true, board: { boxes: { p: { image: { id: 'b'.repeat(64) } } } } });
+  });
+});
+
+describe('schema-v2 draft merge', () => {
+  function tree() {
+    return parseBoard(JSON.stringify({
+      ...board(), schemaVersion: 2,
+      boxes: { ...board().boxes, d: { x: 150, y: 50, text: 'D' }, e: { x: 200, y: 50, text: 'E' } },
+      arrows: { ab: { from: 'a', to: 'b' }, ac: { from: 'a', to: 'c' }, ad: { from: 'a', to: 'd' } },
+      trees: { t: { members: ['a', 'b', 'c', 'd'], layout: 'tree', x: 0, y: 0,
+        order: { roots: ['a'], children: { a: ['b', 'c', 'd'] } } } },
+    }));
+  }
+  function order(board: Board, children: string[]) {
+    if (board.schemaVersion !== 2 || board.trees!.t.layout !== 'tree') throw new Error('Expected a Tree');
+    board.trees!.t.order.children.a = children;
+  }
+
+  it('preserves an independently edited sibling order while adding an edge through shared topology', () => {
+    const base = tree();
+    const live = structuredClone(base);
+    order(live, ['d', 'b', 'c']);
+    const candidate = structuredClone(base);
+    candidate.arrows.ae = { from: 'a', to: 'e' };
+    candidate.trees!.t.members.push('e');
+    order(candidate, ['b', 'c', 'd', 'e']);
+    expect(mergeDraft(base, candidate, live)).toMatchObject({ ok: true, board: {
+      arrows: { ae: { from: 'a', to: 'e' } },
+      trees: { t: { layout: 'tree', order: { children: { a: ['d', 'b', 'c', 'e'] } } } },
+    } });
+  });
+
+  it('merges explicit order changes, rejects conflicting edits, and rejects a version mismatch', () => {
+    const base = tree();
+    const live = structuredClone(base);
+    live.boxes.e.text = 'Updated';
+    const candidate = structuredClone(base);
+    order(candidate, ['b', 'd', 'c']);
+    expect(mergeDraft(base, candidate, live)).toMatchObject({ ok: true, board: {
+      boxes: { e: { text: 'Updated' } }, trees: { t: { order: { children: { a: ['b', 'd', 'c'] } } } },
+    } });
+    order(live, ['c', 'b', 'd']);
+    expect(mergeDraft(base, candidate, live)).toMatchObject({ ok: false, error: expect.stringContaining('Conflicting changes to Tree order') });
+    expect(mergeDraft(base, board(), live)).toMatchObject({ ok: false, error: expect.stringContaining('same schema version') });
+  });
+});
+
+it('uses the current source mode when rebasing an ordinary-to-ordinary draft connection', () => {
+  const base = emptyBoard(2);
+  for (const id of ['a', 'b', 'c']) base.boxes[id] = { x: 0, y: 0, text: id };
+  const proposal = connect(base, 'ab', 'a', 'b');
+  let live = connect(base, 'ac', 'a', 'c');
+  if (live.schemaVersion !== 2) throw new Error('Expected active board');
+  const changed = preflightTopology(live, { kind: 'set-mode', id: 'Component1', layout: 'tree' });
+  if (!changed.ok) throw new Error(changed.message);
+  live = changed.board;
+  expect(mergeDraft(base, proposal, live)).toMatchObject({ ok: true, board: {
+    arrows: { ab: { from: 'a', to: 'b' }, ac: { from: 'a', to: 'c' } },
+    trees: { Component1: { layout: 'tree', order: { roots: ['a'], children: { a: ['b', 'c'] } } } },
+  } });
+});
+
+it('fails when an explicit mode conversion would discard concurrently authored Tree order', () => {
+  const base = emptyBoard(2);
+  for (const id of ['a', 'b', 'c']) base.boxes[id] = { x: 0, y: 0, text: id };
+  base.arrows = { ab: { from: 'a', to: 'b' }, ac: { from: 'a', to: 'c' } };
+  base.trees = { t: { layout: 'tree', members: ['a', 'b', 'c'], x: 0, y: 0,
+    order: { roots: ['a'], children: { a: ['b', 'c'] } } } };
+  const changed = preflightTopology(base, { kind: 'set-mode', id: 't', layout: 'graph' });
+  if (!changed.ok) throw new Error(changed.message);
+  const order = structuredClone(base);
+  const tree = order.trees!.t;
+  if (tree.layout !== 'tree') throw new Error('Expected Tree');
+  tree.order.children.a.reverse();
+  for (const result of [mergeDraft(base, changed.board, order), mergeDraft(base, order, changed.board)]) {
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining('mode and Tree order') });
+  }
+});
+
+it('rejects a rebased multi-edge cycle when a live Tree now owns the affected endpoints', () => {
+  const base = emptyBoard(2);
+  for (const id of ['a', 'b', 'c', 'd']) base.boxes[id] = { x: 0, y: 0, text: id };
+  const proposal = connect(connect(connect(base, 'ab', 'a', 'b'), 'bc', 'b', 'c'), 'ca', 'c', 'a');
+  const connected = connect(base, 'ad', 'a', 'd');
+  if (connected.schemaVersion !== 2) throw new Error('Expected active board');
+  const live = preflightTopology(connected, { kind: 'set-mode', id: 'Component1', layout: 'tree' });
+  if (!live.ok) throw new Error(live.message);
+  expect(mergeDraft(base, proposal, live.board)).toMatchObject({
+    ok: false, error: expect.stringContaining('a → b → c → a'),
+  });
+});
+
+it('rejects an ambiguous multi-edge merge across a concurrently attached Graph and an existing Tree', () => {
+  const base = emptyBoard(2);
+  for (const [index, id] of ['a', 'b', 'c', 'd'].entries()) base.boxes[id] = { x: index * 50, y: 0, text: id };
+  base.arrows.ab = { from: 'a', to: 'b' };
+  base.trees = { t: { layout: 'tree', members: ['a', 'b'], x: 0, y: 0,
+    order: { roots: ['a'], children: { a: ['b'] } } } };
+
+  const proposal = connect(connect(base, 'ca', 'c', 'a'), 'bd', 'b', 'd');
+  const live = connect(base, 'cd', 'c', 'd');
+  expect(mergeDraft(base, proposal, live)).toMatchObject({
+    ok: false, error: expect.stringContaining('Conflicting changes to component mode'),
+  });
+});
+
+it('keeps draft root order through a rebase over unrelated live text', () => {
+  const base = emptyBoard(2);
+  for (const [index, id] of ['a', 'b', 'c', 'd', 'e', 'f', 'z'].entries()) {
+    base.boxes[id] = { x: index * 50, y: 0, text: id };
+  }
+  base.arrows = { eb: { from: 'e', to: 'b' }, fe: { from: 'f', to: 'e' } };
+  base.trees = { t: { layout: 'tree', members: ['b', 'e', 'f'], x: 0, y: 0,
+    order: { roots: ['f'], children: { e: ['b'], f: ['e'] } } } };
+  const proposal = connect(redirectArrow(connect(connect(base, 'ec', 'e', 'c'), 'ba', 'b', 'a'), 'eb', 'd', 'f'),
+    'ca', 'c', 'a');
+  expect(proposal.trees).toMatchObject({ t: { order: { roots: ['d', 'b'] } } });
+
+  const live = updateBox(base, 'z', { text: 'Live text' });
+  expect(mergeDraft(base, proposal, live)).toMatchObject({
+    ok: true, board: { boxes: { z: { text: 'Live text' } }, trees: { t: { order: { roots: ['d', 'b'] } } } },
+  });
+});
+
+it('keeps draft child order after draft coordinates change and unrelated live text is rebased', () => {
+  const base = emptyBoard(2);
+  for (const [index, id] of ['a', 'b', 'c', 'z'].entries()) base.boxes[id] = { x: index * 50, y: 0, text: id };
+  base.arrows.ab = { from: 'a', to: 'b' };
+  base.trees = { t: { layout: 'tree', members: ['a', 'b'], x: 0, y: 0,
+    order: { roots: ['a'], children: { a: ['b'] } } } };
+  const proposal = updateBox(connect(base, 'ac', 'a', 'c'), 'b', { x: 300 });
+  expect(proposal.trees).toMatchObject({ t: { order: { children: { a: ['b', 'c'] } } } });
+
+  const live = updateBox(base, 'z', { text: 'Live text' });
+  expect(mergeDraft(base, proposal, live)).toMatchObject({ ok: true, board: {
+    boxes: { b: { x: 300 }, z: { text: 'Live text' } }, trees: { t: { order: { children: { a: ['b', 'c'] } } } },
+  } });
+});
+
+it('rejects ambiguous multi-edge mode ownership when live extends an existing Graph into the join', () => {
+  const base = emptyBoard(2);
+  for (const [index, id] of ['a', 'b', 'c', 'd', 'e'].entries()) base.boxes[id] = { x: index * 50, y: 0, text: id };
+  base.arrows = { bd: { from: 'b', to: 'd' }, ca: { from: 'c', to: 'a' } };
+  base.trees = {
+    t: { layout: 'tree', members: ['b', 'd'], x: 0, y: 0, order: { roots: ['b'], children: { b: ['d'] } } },
+    g: { layout: 'graph', members: ['a', 'c'], x: 0, y: 0 },
+  };
+  const proposal = connect(connect(base, 'be', 'b', 'e'), 'ce', 'c', 'e');
+  const live = connect(base, 'ea', 'e', 'a');
+  expect(mergeDraft(base, proposal, live)).toMatchObject({
+    ok: false, error: expect.stringContaining('Conflicting changes to component mode'),
   });
 });

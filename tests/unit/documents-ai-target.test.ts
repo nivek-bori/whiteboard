@@ -150,3 +150,36 @@ it('preflights an open subwindow without committing it before the root AI edit',
   expect(root.applyCodexEdit).toHaveBeenCalledOnce();
   expect(nested.applyCodexEdit).not.toHaveBeenCalled();
 });
+
+it('rejects schema downgrades before an editor replacement or external reload can publish', () => {
+  const editorResult = vi.fn();
+  const acknowledgeReload = vi.fn();
+  const update = vi.fn();
+  vi.stubGlobal('window', { boards: { editorResult, acknowledgeReload, update } });
+  const activeBoard = emptyBoard(2);
+  activeBoard.boxes.a = { x: 0, y: 0, text: 'A' };
+  const state: WindowState = {
+    token: 'doc', sequence: 1, revision: 0, generation: 0, activityVersion: 0, board: activeBoard,
+    loadKind: 'initial', filename: null, dirty: false, saving: false, diskIssue: null,
+    saveError: null, canUndo: false,
+  };
+  const hub = new Documents(vi.fn());
+  hub.bind('main', state);
+  const editor = { applyCodexEdit: vi.fn(), applyHistoryEdit: vi.fn(), load: vi.fn() };
+  hub.ports.set('main', { current: editor as unknown as CanvasHandle });
+  const legacy = emptyBoard(1);
+  const request = { id: 1, token: 'doc', path: [], revision: 0, generation: 0, board: legacy, expiresAt: Date.now() + 10_000 };
+  hub.handleRequest({ ...request, action: 'apply-codex' });
+  expect(editorResult).toHaveBeenLastCalledWith({ id: 1, token: 'doc', allowed: false });
+  hub.handleRequest({ ...request, id: 2, action: 'apply-history' });
+  expect(editorResult).toHaveBeenLastCalledWith({ id: 2, token: 'doc', allowed: false });
+  hub.commit('main', 'doc', legacy);
+  hub.receive({ ...state, sequence: 2, revision: 1, loadKind: 'external', board: legacy });
+  expect(acknowledgeReload).toHaveBeenCalledWith(expect.objectContaining({ accepted: false, board: activeBoard }));
+  expect(hub.live?.local.board).toBe(activeBoard);
+  expect(hub.live?.state.board).toBe(activeBoard);
+  expect(update).not.toHaveBeenCalled();
+  expect(editor.applyCodexEdit).not.toHaveBeenCalled();
+  expect(editor.applyHistoryEdit).not.toHaveBeenCalled();
+  expect(editor.load).not.toHaveBeenCalled();
+});
