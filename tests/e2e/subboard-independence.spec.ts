@@ -40,6 +40,12 @@ test('deleted owners leave editable independent child panes and history after re
     await expect(desk.draft).toHaveCount(0);
   };
   const child = (desk: Desktop) => desk.page.locator('[data-kind="subwindow"]').first();
+  const persistedNote = (text: string) => ({
+    x: 80, y: 100, text,
+    subboard: { schemaVersion: 1, arrows: {}, boxes: {
+      leaf: { x: 80, y: 100, text: 'Grandchild survives both deleted ancestors' },
+    } },
+  });
   try {
     await writeFile(file, serializeBoard({ schemaVersion: 1, boxes: {
       owner: { x: 100, y: 100, text: 'Parent access point', subboard: {
@@ -120,7 +126,10 @@ test('deleted owners leave editable independent child panes and history after re
     await nativeKey(reopened, 'z');
     await expect(reopenedRoot.locator('[data-box-id="owner"]')).toBeVisible();
     await expect(reopenedNote).toHaveText('Still editable after parent deletion');
-    await expect.poll(async () => (await disk(file)).boxes.owner.subboard?.boxes.note.text).toBe('Still editable after parent deletion');
+    await expect.poll(async () => {
+      const owner = (await disk(file)).boxes.owner;
+      return owner?.subboard?.boxes.note;
+    }).toEqual(persistedNote('Still editable after parent deletion'));
     const milestone = await reopened.page.evaluate(async () => {
       const { token } = await window.boards.start();
       const entry = (await window.boardHistory.list(token, ['owner'])).find(entry => entry.name === 'Child milestone')!;
@@ -146,6 +155,7 @@ test('deleted owners leave editable independent child panes and history after re
     await expect(reopened.page.locator('[data-box-id="leaf"]')).toHaveText('Grandchild survives both deleted ancestors');
     expect(errors).toEqual([]);
     await quit();
+    expect((await disk(file)).boxes.owner.subboard?.boxes.note).toEqual(persistedNote('Child edited independently'));
   } finally {
     if (app) {
       const closed = app.waitForEvent('close', { timeout: 4000 }).catch(() => {});
