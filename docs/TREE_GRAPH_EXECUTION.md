@@ -22,7 +22,15 @@ The three prototype workstreams own separate files. Packaging and git commits ar
 ## User decisions
 
 - 2026-12-28: prototype the plan's parent-local shared-child ordering policy; review its behavior before finalizing the v2 format.
-- Blocked-route presentation: awaiting clarification. A safe route includes line, bends, stroke clearance, and arrowhead clearance from unrelated objects.
+- 2026-12-28: crossing gaps apply only to arrow–arrow crossings; arrows must continue routing around boxes. Ordinary gaps apply at exactly 30 degrees and above.
+- 2026-12-28: the user explicitly forbids Tree crossings below 30 degrees. This supersedes the source plan's D24 and optional sub-30-degree adjustment policy. Graph arrows stay straight and may retain crossings below 30 degrees permanently. The minimum-angle rule is Tree-only. Full route validation must include this constraint; numeric tuning cannot weaken it.
+- Exceptional blocked-route presentation is not approved by the crossing discussion; preserve existing unavailable-route reporting during the prototype.
+
+## Verified integration corrections
+
+- `HistorySession` owns independent scope histories keyed by board path. History-frame tips are per scoped track; document generations and file persistence are shared. Do not replace scoped Undo with a document-wide timeline.
+- Existing autosave already queues immediately. The missing work is acknowledged durability and same-frame amendments, not removal of a presumed debounce.
+- Current atomic file replacement syncs temporary file contents; parent-directory durability and JSON/history reconciliation still need production validation.
 
 ## Integration gates
 
