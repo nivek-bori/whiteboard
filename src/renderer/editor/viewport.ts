@@ -69,7 +69,8 @@ export function getArrowRoutes(
     if (!geometry || age >= 8) {
       const candidate = router.bound(source, target);
       // Avoid route-side chatter for small improvements; reconsider periodically so old detours disappear.
-      if (!geometry || (candidate && routeLength(candidate) + 12 < routeLength(geometry) * 0.8)) geometry = candidate;
+      if (!geometry || (candidate && (router.prefers(candidate, geometry)
+        || routeLength(candidate) + 12 < routeLength(geometry) * 0.8))) geometry = candidate;
       age = 0;
     }
     if (geometry) {
