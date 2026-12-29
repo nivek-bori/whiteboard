@@ -164,6 +164,13 @@ function entersEndpoint(a: Point, b: Point, rect: Rect, error = 0): boolean {
   return segmentIntersectsRect(a, b, rect, error - inset);
 }
 
+function towardMidpoint(coordinate: number, midpoint: number, halfSpan: number): number {
+  const offset = coordinate - midpoint;
+  const transition = Math.max(0, Math.min(1, (Math.abs(offset) / halfSpan - 0.8) / 0.2));
+  const smooth = transition * transition * (3 - 2 * transition);
+  return midpoint + offset * (0.65 + 0.35 * smooth);
+}
+
 function midpointAttachment(point: Point, { x, y, w, h }: Rect): Point {
   if (w === 0 || h === 0) return point;
   const right = x + w;
@@ -172,9 +179,9 @@ function midpointAttachment(point: Point, { x, y, w, h }: Rect): Point {
   const midY = y + h / 2;
   const tolerance = 1e-9;
   if (Math.min(Math.abs(point.x - x), Math.abs(point.x - right)) <= tolerance) {
-    return { x: point.x <= midX ? x : right, y: midY + 0.65 * (point.y - midY) };
+    return { x: point.x <= midX ? x : right, y: towardMidpoint(point.y, midY, h / 2) };
   }
-  return { x: midX + 0.65 * (point.x - midX), y: point.y <= midY ? y : bottom };
+  return { x: towardMidpoint(point.x, midX, w / 2), y: point.y <= midY ? y : bottom };
 }
 
 function checkedHead(

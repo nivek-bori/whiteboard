@@ -83,7 +83,7 @@ describe('connector routing', () => {
     [-400, -200, { x: 0, y: 67.5 }, { x: -200, y: -67.5 }],
     [200, 400, { x: 132.5, y: 200 }, { x: 267.5, y: 400 }],
     [-200, -400, { x: 67.5, y: 0 }, { x: -67.5, y: -200 }],
-    [400, 400, { x: 200, y: 165 }, { x: 400, y: 435 }],
+    [400, 400, { x: 200, y: 200 }, { x: 400, y: 400 }],
   ] as const)('biases attachments to their side midpoint for target (%s, %s)', (x, y, start, end) => {
     const from = endpoint('from', 0, 0, 200, 200);
     const to = endpoint('to', x, y, 200, 200);
@@ -93,6 +93,20 @@ describe('connector routing', () => {
     expect(router.bound(to, from)).toMatchObject({ start: end, end: start });
     const cursor = { x: x + 100, y: y + 100 };
     expect(canvasArrowRouter([from], 1).free(from, cursor)).toMatchObject({ start, end: cursor });
+  });
+
+  it('keeps direct and retained attachments continuous across a corner', () => {
+    const from = endpoint('from', 0, 0, 200, 200);
+    const before = endpoint('to', 400, 399.999, 200, 200);
+    const after = endpoint('to', 399.999, 400, 200, 200);
+    const first = canvasArrowRouter([from, before], 1).bound(from, before)!;
+    const router = canvasArrowRouter([from, after], 1);
+    const next = router.bound(from, after)!;
+    expect(first.start.x).toBe(200);
+    expect(next.start.y).toBe(200);
+    expect(Math.hypot(next.start.x - first.start.x, next.start.y - first.start.y)).toBeLessThan(0.001);
+    expect(Math.hypot(next.end.x - first.end.x, next.end.y - first.end.y)).toBeLessThan(0.002);
+    expect(router.retain(from, after, first)).toEqual(next);
   });
 
   it('preserves 65% of fan spacing in each direction and allows duplicate connectors', () => {
