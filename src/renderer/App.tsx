@@ -305,7 +305,7 @@ export default function App() {
     });
     const offEditor=window.boards.onEditorRequest(request=>{
       if (request.action !== 'capture-workspace') {
-        hub.handleRequest(request);
+        void hub.handleRequest(request);
         return;
       }
       const { id, token, expiresAt } = request;
@@ -358,8 +358,15 @@ export default function App() {
       hub.finishActiveEdits();
       window.boards.rememberWorkspace(hub.captureWorkspace(views.current), true);
     };
+    const visibilityChanged = () => {
+      if (document.visibilityState === 'hidden') void hub.finishInBackground();
+    };
     window.addEventListener('beforeunload', capture);
-    return () => window.removeEventListener('beforeunload', capture);
+    document.addEventListener('visibilitychange', visibilityChanged);
+    return () => {
+      window.removeEventListener('beforeunload', capture);
+      document.removeEventListener('visibilitychange', visibilityChanged);
+    };
   }, [hub, workspaceReady]);
 
   async function guard<T>(work:()=>Promise<T>):Promise<T|undefined>{

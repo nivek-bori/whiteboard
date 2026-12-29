@@ -30,6 +30,7 @@ export type FileAction = typeof fileActions[number];
 
 export interface DocumentState {
   token: string;
+  managedLayout?: true;
   revision: number;
   generation: number;
   activityVersion: number;
@@ -186,7 +187,7 @@ export interface ReloadResponse extends EditorUpdate {
 }
 
 export type EditorCommand =
-  | { action: 'finish' }
+  | { action: 'finish'; reason?: 'save' | 'save-copy' | 'close' | 'history' | 'next-action' }
   | { action: 'allow-use-disk' }
   | { action: 'apply-codex' | 'apply-history'; path: string[]; revision: number; generation: number; board: Board };
 

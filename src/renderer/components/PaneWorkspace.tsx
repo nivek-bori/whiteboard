@@ -113,18 +113,20 @@ function BoardView({hub,id,token,blocked,busy,action,showChat,showGraph,showSubw
   },[hub,id,doc]);
   return <Canvas ref={editor} token={token} paneId={id} subwindow={subwindow} isActive={()=>hub.active===id}
     typewriter={typewriter} onTextWidthState={state=>onTextWidthState(id,state)}
-    savingStatus={doc.state.saving ? 'saving' : doc.state.dirty ? 'unsaved' : undefined}
+    savingStatus={doc.state.saving || !!doc.managed?.lane.pending.length ? 'saving' : doc.state.dirty ? 'unsaved' : undefined}
     graphOpen={!!hub.toolId(token,'graph',path)} onGraph={()=>showGraph(id)} onSelection={ids=>hub.select(id,ids)}
     onOpenSubwindow={owner=>showSubwindow(id,owner)}
     blocked={blocked} codexDraft={chat?.draft ?? null} draftVisible={!!chat?.draft && !chat.hidden}
-    onCommit={(board,textEdit)=>{
+    onCommit={(board,textEdit,before,sizes,restore)=>{
       try {
-        if (subwindow) return hub.commitSubwindow(id,token,path,editor,board,textEdit);
-        hub.commit(id,token,board,textEdit);
+        if (subwindow) return hub.commitSubwindow(id,token,path,editor,board,textEdit,before,sizes,restore);
+        hub.commit(id,token,board,textEdit,before,sizes,restore);
       } catch (error) { reportError(error); return false; }
     }} onActivity={active=>subwindow ? hub.subwindowActivity(id,token,editor,active) : hub.activity(id,token,active)}
+    canMeasureLayout={()=>hub.canMeasureLayout(id)}
+    prepareLayout={reason=>hub.prepareLayout(id, reason)}
     onTextEditEnd={session=>hub.finishTextEdit(id,token,session)}
-    onHistoryStep={(direction,holdId)=>window.boardHistory.step(token,direction,path,holdId)}>
+    onHistoryStep={(direction,holdId)=>hub.stepHistory(token,path,direction,holdId)}>
     <FileStatus state={doc.state} requestError={null}
       blocked={busy || doc.state.saving || !!editor.current?.isPointerActive()}
       onAction={operation=>action(id,operation)} />
