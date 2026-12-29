@@ -1,5 +1,6 @@
 import { type Board } from '../shared/board';
 import { migrateLegacyBoard } from '../shared/board-topology';
+import type { ActionRequest, LayoutPoseRequest, LayoutSealRequest, ScopePath } from '../shared/ipc';
 import type { HistoryStep } from '../shared/board-history';
 import { boardAtPath, sameStructure, setBoardAtPath, stripSubboards, subboardPaths } from '../shared/subboard';
 import type { UntitledHistoryIdentity } from '../shared/workspace-session';
@@ -24,7 +25,7 @@ export class HistorySession {
 
   constructor(private readonly directory: string, private path: string | null, initial: Board,
     private readonly recovered?: UntitledHistoryIdentity, private readonly boardPath: readonly string[] = [], private readonly legacyRecovery?: UntitledHistoryIdentity,
-    private readonly preserveRecovery = false) {
+    private readonly preserveRecovery = false, private readonly parent?: HistorySession) {
     this.board = initial;
     this.initialPath = path;
     this.initial = stripSubboards(initial);
@@ -42,21 +43,31 @@ export class HistorySession {
       const recovered = this.recovered?.scopes?.find(entry => entry.path.join('/') === key);
       const legacy = this.legacyRecovery?.scopes?.find(entry => entry.path.join('/') === key);
       scope = { path: [...path], history: new HistorySession(this.directory,
-        this.path, stripSubboards(boardAtPath(board, path)), recovered, path, legacy, this.preserveRecovery) };
+        this.path, stripSubboards(boardAtPath(board, path)), recovered, path, legacy, this.preserveRecovery, this) };
       this.scopes.set(key, scope);
     }
     return scope.history;
   }
 
+  private openStore(): BoardHistory {
+    if (!this.store) {
+      const parent = this.parent?.openStore();
+      this.store = new BoardHistory(this.directory, this.initialPath, this.initial, undefined, this.recovered,
+        this.boardPath, this.legacyRecovery, this.preserveRecovery, parent);
+      parent?.onRollback(() => { this.store = undefined; });
+    }
+    return this.store;
+  }
+
   flush() {
     try {
-      this.store ??= new BoardHistory(this.directory, this.initialPath, this.initial, undefined, this.recovered, this.boardPath, this.legacyRecovery, this.preserveRecovery);
+      const history = this.openStore();
       while (this.pending.length) {
         const op = this.pending[0];
-        if (op.type === 'record') this.store.record(op.board, op.external);
-        else if (op.type === 'move') this.store.move(op.step);
-        else if (op.type === 'move-path') this.store.movePath(op.destination);
-        else this.store.bind(op.destination);
+        if (op.type === 'record') history.record(op.board, op.external);
+        else if (op.type === 'move') history.move(op.step);
+        else if (op.type === 'move-path') history.movePath(op.destination);
+        else history.bind(op.destination);
         this.pending.shift();
       }
       this.failure = null;
@@ -65,7 +76,7 @@ export class HistorySession {
       throw new Error(this.failure);
     }
     for (const child of this.children) child.flush();
-    return this.store;
+    return this.store!;
   }
 
   private queue(operation: Change) {
@@ -90,6 +101,86 @@ export class HistorySession {
     else this.queue({ type: 'record', board: stripSubboards(board), external });
   }
 
+  private installBoard(board: Board, store: BoardHistory) {
+    const previous = this.board;
+    this.board = board;
+    store.onRollback(() => { this.board = previous; });
+  }
+
+  recordAction(request: ActionRequest, materializedDocument: Board) {
+    const result = this.recordDocument(materializedDocument, false, request.path, !!request.restore);
+    const root = this.openStore();
+    const scope = this.scope(request.path).openStore();
+    if (request.restore) root.sealScope(request.token);
+    else {
+      for (const path of result.paths) root.sealScope(request.token, path,
+        sameStructure(path, request.path) ? request.layout : undefined);
+      if (!result.paths.some(path => sameStructure(path, request.path))) root.sealScope(request.token, request.path, request.layout);
+    }
+    const binding = request.layout
+      ? scope.releaseBinding(request.token, request.path, request.layout, result.scopedChanged) : undefined;
+    return { changed: result.changed, track: scope.currentTrack, frame: scope.currentFrame, binding };
+  }
+
+  recordDocument(board: Board, external: boolean, editedPath: ScopePath = [], restore = false) {
+    const root = this.openStore();
+    const previous = this.board;
+    const paths = new Map([[], editedPath, ...subboardPaths(previous), ...subboardPaths(board)].map(path => [path.join('/'), path]));
+    const changedPaths: ScopePath[] = [];
+    let scopedChanged = false;
+    for (const path of paths.values()) {
+      const before = stripSubboards(boardAtPath(previous, path));
+      const next = stripSubboards(boardAtPath(board, path));
+      const edited = sameStructure(path, editedPath);
+      const traversing = edited && restore ? this.scope(path, previous).plan : undefined;
+      if (!traversing && sameStructure(before, next)) continue;
+      const history = this.scope(path, previous);
+      const store = history.openStore();
+      const step = traversing;
+      if (step && !sameStructure(step.board, next)) throw new Error('The prepared traversal does not match the accepted board.');
+      let changed: boolean;
+      if (step) {
+        store.move(step);
+        changed = true;
+      } else changed = store.record(next, external);
+      if (step) {
+        history.plan = undefined;
+        store.onRollback(() => { history.plan = step; });
+      }
+      if (path.length) history.installBoard(next, store);
+      if (changed && !sameStructure(before, next)) changedPaths.push(path);
+      if (edited) scopedChanged = changed;
+    }
+    this.installBoard(board, root);
+    return { changed: changedPaths.length > 0 || !sameStructure(previous, board), scopedChanged, paths: changedPaths };
+  }
+
+  amendLayout(request: LayoutPoseRequest) {
+    const scope = this.scope(request.binding.path);
+    const store = scope.openStore();
+    const { board, changed } = store.amendBinding(request.token, request.binding, request.sequence, request.positions);
+    if (request.binding.path.length) scope.installBoard(board, store);
+    const materialized = setBoardAtPath(this.board, request.binding.path, board);
+    this.installBoard(materialized, store);
+    return { board: materialized, changed };
+  }
+
+  sealLayout(request: LayoutSealRequest) {
+    this.scope(request.path).openStore().sealBinding(request.token, request.path, request.layout, request.sequence, request.binding);
+  }
+
+  preserveManagedRecovery() {
+    this.openStore().preserveManagedRecovery();
+    for (const { history } of this.scopes.values()) history.preserveManagedRecovery();
+  }
+
+  layoutCompletions() {
+    const scopes = [...this.scopes.values()].map(({ path, history }) => history.openStore().completion(path));
+    return [this.openStore().completion([]), ...scopes];
+  }
+
+  get bindingPath() { return this.path; }
+
   get frame() { return this.store?.currentFrame; }
 
   get canUndo() {
@@ -98,8 +189,8 @@ export class HistorySession {
     catch { return false; }
   }
 
-  prepare(direction: HistoryStep) {
-    this.plan = this.flush().plan(direction) ?? undefined;
+  prepare(direction: HistoryStep, includeLayoutFrames = false) {
+    this.plan = this.flush().plan(direction, includeLayoutFrames) ?? undefined;
     return this.plan?.board;
   }
 
@@ -140,6 +231,24 @@ export class HistorySession {
   retainForWorkspace(identity: UntitledHistoryIdentity) {
     this.store?.retainForWorkspace(identity.document);
     for (const scope of identity.scopes ?? []) this.scope(scope.path).retainForWorkspace(scope);
+  }
+
+  prepareManagedTransfer(destination: string) {
+    const root = this.openStore();
+    const storedPaths = this.path ? root.scopedPaths(this.path) : [];
+    for (const path of [...subboardPaths(this.board), ...storedPaths, ...root.scopedPaths(destination)]) this.scope(path);
+    return this.layoutCompletions();
+  }
+
+  bindManaged(destination: string) {
+    this.prepareManagedTransfer(destination);
+    for (const scope of [...this.children, this]) {
+      const history = scope.openStore();
+      const oldPath = scope.path;
+      history.bind(destination);
+      scope.path = destination;
+      history.onRollback(() => { scope.path = oldPath; });
+    }
   }
 
   private relocate(type: 'bind' | 'move-path', destination: string) {
