@@ -31,6 +31,8 @@ import {
   fitCamera, screenToWorld as toWorld, worldToScreen as toScreen, zoomAt,
   type Camera, type Point, type Rect,
 } from '../../shared/geometry';
+import { preflightTopology, type TopologyResult } from '../../shared/board-topology';
+import { componentMode, componentSelection, connectionMode, switchComponentSelection, type ComponentMode } from '../editor/component-layout';
 import { CanvasControls } from '../editor/CanvasControls';
 import { alignMove, alignResize, prepareSnapping } from '../editor/snapping';
 import { SnapGuides } from '../editor/SnapGuides';
@@ -45,8 +47,8 @@ import {
 } from '../editor/layout';
 import { marqueeSelection, rectBetween } from '../editor/marquee';
 import {
-  arrowStrokeWidth, arrowPath, canvasArrowRouter, freeArrowPath, getArrowRoutes, getVisibleArrows, hitArrow,
-  hitBox, initialCamera, selectionHaloWidth, type ArrowRouteMemory,
+  arrowStrokeWidth, arrowPath, boundArrowPreview, canvasArrowRouter, freeArrowPath, getArrowRoutes, getVisibleArrows, hitArrow,
+  hitBox, initialCamera, selectionHaloWidth, type ArrowRouteMemory, type ArrowRoutingWork,
 } from '../editor/viewport';
 import { CanvasContextMenu, type CanvasMenuAction, type ClipboardAction, type TextWidthAction } from './CanvasContextMenu';
 import { DraftOverlay, type DraftOverlayHandle } from './DraftOverlay';
@@ -201,6 +203,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   const measuredLayout = useRef<PositionedBox[]>([]);
   const measurementIdentity = useRef(0);
   const [managed, setManaged] = useState(false);
+  const [layoutSettled, setLayoutSettled] = useState(true);
+  const [routePass, setRoutePass] = useState(0);
   const layoutRef = useRef<PositionedBox[]>([]);
   const layoutScene = useRef<Board>(emptyBoard);
   const layoutBoard = useRef<Board | null>(null);
@@ -233,6 +237,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   const [layout, setLayout] = useState<PositionedBox[]>([]);
   const [menu, setMenu] = useState<OpenMenu | null>(null);
   const [operationError, setOperationError] = useState<string | null>(null);
+  const [cycleWitness, setCycleWitness] = useState<{ message: string; boxIds: ReadonlySet<string>; arrowIds: ReadonlySet<string> } | null>(null);
+  const witness = cycleWitness?.message === operationError ? cycleWitness : null;
   const [inspectorRevealed, setInspectorRevealed] = useState(false);
 
   const draggedBoard = !managed && gesture?.kind === 'move' ? gesture.current : undefined;
@@ -244,10 +250,19 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     [board, draggedBoard, overrideId, overrideBox],
   );
   const router = useMemo(() => canvasArrowRouter(layout, camera.scale), [layout, camera.scale]);
-  const { arrows, blocked } = useMemo(
-    () => getArrowRoutes(board, layout, camera.scale, router, routeMemory.current),
-    [board, layout, camera.scale, router],
-  );
+  const routing = useMemo(() => {
+    let work: ArrowRoutingWork | undefined;
+    const routes = getArrowRoutes(board, layout, camera.scale, router, routeMemory.current, managed ? {
+      kind: 'managed', settled: layoutSettled, onWork: result => { work = result; },
+    } : undefined);
+    return { ...routes, work };
+  }, [board, layout, camera.scale, router, managed, layoutSettled, routePass]);
+  const { arrows, blocked } = routing;
+  useEffect(() => {
+    if (!managed || !layoutSettled || !routing.work?.qualityRemaining || !routing.work.qualitySearches) return;
+    const frame = requestAnimationFrame(() => setRoutePass(pass => pass + 1));
+    return () => cancelAnimationFrame(frame);
+  }, [managed, layoutSettled, routing]);
   const [affected, setAffected] = useState<{draftId:string;boxes:Set<string>;arrows:Set<string>}|null>(null);
   const mask = draftVisible && affected?.draftId === codexDraft?.id ? affected : null;
   const selectableLayout = (items: readonly PositionedBox[]) => mask ? items.filter(n=>!mask.boxes.has(n.id)) : items;
@@ -316,6 +331,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     if (shift) changeCamera({...camera,x:camera.x+shift});
   }, [showGraph,selection,layout,arrows,editingOrDragging,viewportWidth]);
   const selectedIds = useMemo(() => new Set(selection), [selection]);
+  const layoutSelection = useMemo(() => managed ? componentSelection(board, selection) : undefined,
+    [board, managed, selection]);
   const marquee = gesture?.kind === 'marquee' ? gesture.rect : undefined;
   const selectedBox = tool === 'select' && !marquee && selection.length === 1
     ? layout.find(({ id }) => selectedIds.has(id) && !mask?.boxes.has(id)) : undefined;
@@ -327,9 +344,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   const arrowDrag = gesture?.kind === 'arrow' ? gesture : undefined;
   const source = arrowDrag && layout.find(({ id }) => id === arrowDrag.source);
   const target = arrowDrag?.target && layout.find(({ id }) => id === arrowDrag.target);
-  const boundPreview = source && target && router.bound(source, target);
+  const boundPreview = source && target && boundArrowPreview(source, target, router, camera.scale,
+    managed && board.schemaVersion === 2 ? connectionMode(board, source.id, target.id) : undefined, arrows);
   const previewPath = boundPreview ? arrowPath(boundPreview)
-    : source && arrowDrag?.cursor && !target ? freeArrowPath(source, arrowDrag.cursor, router) : undefined;
+    : source && arrowDrag?.cursor && !target ? freeArrowPath(source, arrowDrag.cursor, router,
+      managed && board.schemaVersion === 2 ? componentMode(board, source.id) : undefined) : undefined;
   const blockedPreview = source && target && !boundPreview;
   const draftLayout = draft && layout.find(({ id }) => id === draft.id);
   const draftId = draftLayout?.id;
@@ -524,6 +543,33 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
 
   function showOperationError(error: unknown) {
     setOperationError(error instanceof Error ? error.message : String(error));
+  }
+
+  function acceptTopology(result: TopologyResult, previous: Board) {
+    if (result.ok) {
+      if (result.board !== previous) {
+        setOperationError(null);
+        setCycleWitness(null);
+        commit(result.board);
+      }
+      return;
+    }
+    if (result.witness) {
+      const labels = result.witness.boxIds.map(id => previous.boxes[id]?.text.split(/\r?\n/, 1)[0].trim() || id);
+      const message = 'Tree requires a cycle-free layout. ' + labels.join(' → ');
+      setCycleWitness({ message, boxIds: new Set(result.witness.boxIds), arrowIds: new Set(result.witness.arrowIds) });
+      setOperationError(message);
+    } else {
+      setCycleWitness(null);
+      showOperationError(result.message);
+    }
+  }
+
+  function changeComponentMode(mode: ComponentMode) {
+    const previous = boardRef.current;
+    if (!layoutRuntime.current || previous.schemaVersion !== 2 || interactionBlocked || gestureRef.current || draftRef.current) return;
+    acceptTopology(switchComponentSelection(previous, selectionRef.current, mode), previous);
+    focusViewport();
   }
 
   function blockedTyping() {
@@ -911,6 +957,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
 
   function publishPose(frame: LayoutFrame) {
     poseFrame.current = frame;
+    setLayoutSettled(frame.settled);
     publishLayout(applyLayoutFrame(measuredLayout.current, frame, draftRef.current?.id));
   }
 
@@ -956,7 +1003,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     const ids = new Set(selectionRef.current);
     if (!viewport || !ids.size) return;
     const rectangles = layoutRef.current.filter(box => ids.has(box.id)).map(box => box.rect);
-    for (const { id, geometry } of getVisibleArrows(boardRef.current, layoutRef.current, cameraRef.current.scale)) {
+    const visible = layoutRuntime.current ? visibleArrowGeometry(layoutRef.current)
+      : getVisibleArrows(boardRef.current, layoutRef.current, cameraRef.current.scale);
+    for (const { id, geometry } of visible) {
       if (!ids.has(id)) continue;
       const points = [geometry.start, geometry.end, geometry.left, geometry.right,
         ...(geometry.pieces ?? []).flatMap(piece => piece.control ? [piece.end, piece.control] : [piece.end])];
@@ -1330,11 +1379,20 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     commit(setTextWidths(previous, widths));
   }
 
-  function arrowAt(world: Point, currentLayout = layoutRef.current): string | undefined {
+  function visibleArrowGeometry(currentLayout: PositionedBox[]) {
     const scale = cameraRef.current.scale;
-    const visible = board === boardRef.current && layout === currentLayout && camera.scale === scale
-      ? arrows : getVisibleArrows(boardRef.current, currentLayout, scale);
-    return hitArrow(mask ? visible.filter(a=>!mask.arrows.has(a.id)) : visible, world, scale);
+    const current = boardRef.current;
+    const managed = !!layoutRuntime.current;
+    const sameTopology = managed ? board.arrows === current.arrows && board.trees === current.trees : board === current;
+    return sameTopology && layout === currentLayout && camera.scale === scale
+      ? arrows
+      : getArrowRoutes(current, currentLayout, scale, undefined, managed ? routeMemory.current : undefined,
+        managed ? { kind: 'managed', settled: false } : undefined).arrows;
+  }
+
+  function arrowAt(world: Point, currentLayout = layoutRef.current): string | undefined {
+    const visible = visibleArrowGeometry(currentLayout);
+    return hitArrow(mask ? visible.filter(a => !mask.arrows.has(a.id)) : visible, world, cameraRef.current.scale);
   }
 
   function releasePointer(pointerId: number) {
@@ -1425,7 +1483,10 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     attachLayout(runtime) {
       layoutRuntime.current = runtime;
       if (!runtime) poseFrame.current = undefined;
-      if (!runtime) layoutDrag.current = undefined;
+      if (!runtime) {
+        layoutDrag.current = undefined;
+        setLayoutSettled(true);
+      }
       setManaged(!!runtime);
     },
     publishPose,
@@ -1791,9 +1852,15 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
         if (layoutRuntime.current) releaseLayoutGesture();
         else commit(updateBox(previous, current.id, width === undefined ? { x, y } : { x, y, width }));
       } else if (current.kind === 'arrow') {
-        if (current.target) {
-          commit(connect(previous, 'a_' + crypto.randomUUID(), current.source, current.target,
-            creationArrow.color));
+        const target = current.target ?? (layoutRuntime.current && current.cursor
+          ? hitBox(selectableLayout(layoutRef.current), current.cursor, 3 / current.camera.scale)?.id : undefined);
+        if (target) {
+          const id = 'a_' + crypto.randomUUID();
+          if (layoutRuntime.current && previous.schemaVersion === 2) {
+            acceptTopology(preflightTopology(previous, { kind: 'connect', id,
+              arrow: { from: current.source, to: target, ...(creationArrow.color && { color: creationArrow.color }) },
+            }), previous);
+          } else commit(connect(previous, id, current.source, target, creationArrow.color));
         }
       } else if (current.kind === 'text') {
         newDraft(toWorld(current.start, current.camera), current.current);
@@ -1819,7 +1886,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     const box = (directId && !mask?.boxes.has(directId) ? currentLayout.find(n=>n.id===directId) : undefined)
       ?? hitBox(selectableLayout(currentLayout), world, 3 / currentCamera.scale);
     if (box) editDraft(box.id);
-    else if (active === 'select' && !hitArrow(getVisibleArrows(boardRef.current, currentLayout, currentCamera.scale), world, currentCamera.scale)) {
+    else if (active === 'select' && !(layoutRuntime.current ? arrowAt(world, currentLayout)
+      : hitArrow(getVisibleArrows(boardRef.current, currentLayout, currentCamera.scale), world, currentCamera.scale))) {
       newDraft(world);
     }
   }
@@ -2205,17 +2273,18 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
         <svg className="wb-arrow-layer" aria-hidden="true">
           <g transform={`translate(${camera.x} ${camera.y}) scale(${camera.scale})`}
             strokeWidth={strokeWidth}>
-            {arrows.map(({ id, geometry }) => {
+            {arrows.map(({ id, geometry, paintPath }) => {
               if (mask?.arrows.has(id)) return null;
               const { color } = board.arrows[id];
               const picked = selectedIds.has(id);
               const selected = tool === 'select' && picked;
-              const path = arrowPath(geometry);
+              const path = paintPath ?? arrowPath(geometry);
               return <g key={id}>
                 {selected && color && <path className="wb-connector wb-connector-selection" d={path}
                   strokeWidth={selectionHaloWidth(camera.scale)} />}
                 <path data-arrow-id={id} className="wb-connector" data-board-color={color}
-                  data-selection={picked ? 'true' : undefined} data-selected={selected ? 'true' : undefined} d={path} />
+                  data-selection={picked ? 'true' : undefined} data-selected={selected ? 'true' : undefined}
+                  data-cycle-witness={witness?.arrowIds.has(id) || undefined} d={path} />
               </g>;
             })}
             {previewPath && <path d={previewPath} className="wb-connector wb-preview" data-board-color={creationArrow.color} />}
@@ -2226,6 +2295,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
             rect={gesture?.kind === 'resize' ? layout.find(item => item.id === gesture.id)?.rect : gesture?.snapRect} />
           {tool === 'select' && !draft && layout.filter(({ id }) => selectedIds.has(id) && !mask?.boxes.has(id)).map(({ id, rect }) => (
             <ScreenOutline key={id} rect={rect} camera={camera} />
+          ))}
+          {witness && layout.filter(({ id }) => witness.boxIds.has(id)).map(({ id, rect }) => (
+            <ScreenOutline key={id} rect={rect} camera={camera} className="wb-outline wb-cycle-witness" />
           ))}
           {source && <ScreenOutline rect={source.rect} camera={camera} />}
           {target && <ScreenOutline rect={target.rect} camera={camera} className="wb-outline wb-target" />}
@@ -2271,7 +2343,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
                 onCut={cutEditor}
                 onDrop={event => event.preventDefault()} />
             ) : (
-              <div key={id} className={className + (hasSubboard(box) ? ' wb-subwindow-owner' : '')} data-box-id={id} data-spelling-root={box.image ? undefined : true} style={{ ...boundsStyle(rect), minWidth: Math.min(16, rect.w) }}
+              <div key={id} className={className + (hasSubboard(box) ? ' wb-subwindow-owner' : '')} data-box-id={id} data-cycle-witness={witness?.boxIds.has(id) || undefined} data-spelling-root={box.image ? undefined : true} style={{ ...boundsStyle(rect), minWidth: Math.min(16, rect.w) }}
                 data-board-color={box.color} data-board-font={box.font}
                 data-selection={selectedIds.has(id) ? 'true' : undefined}>
                 <RichLabel box={box} onToggleTodo={offset => toggleTodo(id, offset)} />
@@ -2310,7 +2382,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
         </div>
       )}
       {operationError && !draftTooLong && (
-        <div className="wb-text-warning" role="alert">{operationError}</div>
+        <div className="wb-text-warning" data-cycle-warning={!!witness || undefined} role="alert">{operationError}</div>
       )}
       {(blocked.length > 0 || blockedPreview) && (
         <div className="wb-route-status" role="status" data-testid="blocked-connectors" data-blocked-count={blocked.length}>
@@ -2319,6 +2391,12 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
         </div>
       )}
       <CanvasControls savingStatus={savingStatus} localGraphOpen={neighborhood ? showGraph : undefined} toggleLocalGraph={toggleGraph} active={tool} percent={Math.round(camera.scale * 100)} zoomOpen={zoomOpen}
+        componentLayout={layoutSelection && {
+          enabled: layoutSelection.complete && !editingOrDragging && !interactionBlocked && !hiddenSelection,
+          incomplete: !layoutSelection.complete,
+          mode: layoutSelection.complete ? layoutSelection.mode : undefined,
+          change: changeComponentMode,
+        }}
         onTool={onToolbarTool} onToggleZoom={() => { if (finishDraft(false)) showZoom(!zoomOpenRef.current); }}
         onZoom={menuZoom} />
       </div>

@@ -231,6 +231,29 @@
   color: var(--wb-active-ink);
 }
 
+.wb-component-layout {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-inline-start: 5px;
+  border-inline-start: 1px solid var(--wb-hover);
+}
+
+.wb-component-layout button {
+  width: auto;
+  padding-inline: 7px;
+}
+
+.wb-component-layout button:disabled {
+  opacity: .5;
+  cursor: default;
+}
+
+.wb-connector[data-cycle-witness="true"],
+.wb-outline.wb-cycle-witness {
+  stroke: var(--wb-bright-red);
+}
+
 .wb-zoom-control {
   /* Keep the inset tied to the window in split panes, bounded to 6–18px. */
   --wb-zoom-inset: clamp(6px, 1.25vmin, 18px);
@@ -314,6 +337,12 @@
   border-radius: 8px;
   background: var(--wb-warning-surface);
   color: var(--wb-warning-ink);
+}
+
+.wb-text-warning[data-cycle-warning] {
+  max-height: calc(100% - 85px);
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 
 .wb-text-warning button {

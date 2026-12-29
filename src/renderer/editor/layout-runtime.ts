@@ -23,6 +23,7 @@ export type LayoutBarrierReason = 'next-action' | 'save' | 'close' | 'background
 export type LayoutBarrierResult = { status: 'complete'; target?: SaveTarget } | { status: 'blocked'; message: string };
 export interface LayoutFrame {
   epoch: string;
+  settled: boolean;
   positions: PositionMap;
   sizes: ReadonlyMap<string, LayoutSize>;
   fixedWidths: ReadonlySet<string>;
@@ -222,6 +223,7 @@ export class LayoutRuntime {
       this.engine.beginDrag(ids);
       for (const id of ids) this.engine.pin(id, this.frame.positions[id]);
     }
+    this.publish();
     this.schedule();
     return true;
   }
@@ -449,6 +451,7 @@ export class LayoutRuntime {
   }
 
   private publish(): void {
+    const settled = !this.held && this.sleeping;
     const positions = this.framePositions();
     const orderPreview = this.engine.orderLists();
     const sizes = this.sizeSnapshot ??= new Map(this.sizes);
@@ -461,10 +464,10 @@ export class LayoutRuntime {
       }
     }
     const previous = this.frame;
-    if (previous?.epoch === this.epoch && previous.sizes === sizes && previous.fixedWidths === this.fixedWidths && samePositions(previous.positions, positions)
+    if (previous?.epoch === this.epoch && previous.settled === settled && previous.sizes === sizes && previous.fixedWidths === this.fixedWidths && samePositions(previous.positions, positions)
       && (previous.orderPreview === orderPreview || previous.orderPreview.length === orderPreview.length
         && previous.orderPreview.every((list, i) => list.id === orderPreview[i].id && sameIds(list.members, orderPreview[i].members)))) return;
-    this.frame = { epoch: this.epoch, positions, sizes, fixedWidths: this.fixedWidths, orderPreview };
+    this.frame = { epoch: this.epoch, settled, positions, sizes, fixedWidths: this.fixedWidths, orderPreview };
     for (const view of this.views.values()) view.publish(this.frame);
   }
 
