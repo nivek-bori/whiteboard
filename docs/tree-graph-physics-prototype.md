@@ -6,7 +6,8 @@ The pure solver accepts measured finite positive rectangles, unique IDs, valid e
 
 - **Contact** — Six exact reciprocal sweeps can leave a chain of contacts slightly penetrated. In the baseline, the subsequent single-box search sometimes resolved that residue by moving a box approximately 129 units in one tick. The solver now allows up to 24 sweeps, continuing after the sixth with an extra separation of half the remaining penetration, capped at 0.5 units per contact. Both free endpoints share each correction equally. Pins absorb their reactions and retain their exact positions. Local fallback remains bounded to 128 units and checks all boxes within the maximum candidate reach.
 - **Response** — A common 2.5× response rate speeds up integration across the original force and damping terms. The frequency estimate includes the same scale and increases the number of fixed substeps as needed. Relative force weights remain equal across shared parents. The isolated 40-unit parent step overshoots by 0.087 units (0.22%) and sleeps after 675 ms.
-- **Idle** — Sleep requires 36 consecutive 120 Hz ticks in which every accepted substep moves below 0.5 units/s. This bounds cumulative movement per tick below 0.0042 units. Each substep measures its own movement after all priority corrections, so opposite motion across substeps cannot mask itself. Infeasible movable contact must be stationary to numerical precision. Velocities reset at sleep. The unpresented integration prediction can still carry a velocity canceled by contact or preference reaction.
+- **Velocity** — Contact preparation clears the initial pose and external pin or resize edits before dynamic integration. The next substep uses velocity from the accepted dynamic displacement after all priority corrections. A body relocated by local fallback keeps zero velocity for that substep. This avoids carrying approach velocity that the geometry canceled, and keeps a 52-unit resize clearance displacement out of the release velocity.
+- **Idle** — Sleep requires 36 consecutive 120 Hz ticks in which every accepted substep moves below 0.5 units/s. This bounds cumulative movement per tick below 0.0042 units. Each substep measures its own movement after all priority corrections, so opposite motion across substeps cannot mask itself. Infeasible movable contact must be stationary to numerical precision. Velocities reset at sleep.
 - **Cost** — Straight shafts reject obstacles outside their padded bounds before computing witnesses. Preference checks use scalar penetration instead of cloning bodies. Fallback tests successively closer candidates against the bounded local neighborhood.
 
 ## Asymmetric shared-child replay · G02
@@ -38,23 +39,22 @@ Apple M4 arm64, macOS 27.3.1, Node 24.18.0 with TSX. The 40-node grid loads cont
 
 | 40-node workload | Baseline p95 tick (ms) | Current p95 / p99 / max tick (ms) | Baseline → current fallback placements |
 | --- | ---: | ---: | ---: |
-| Branching Tree · 39 edges | 1.28 | 1.03 / 1.13 / 1.17 | 767 → 0 |
-| Shared DAG · 60 edges | 2.78 | 0.74 / 0.79 / 0.92 | 999 → 0 |
-| Shared DAG · 120 edges | 2.59 | 1.55 / 1.63 / 1.85 | 957 → 0 |
-| Cyclic Graph · 40 edges | 2.01 | 0.46 / 0.51 / 0.56 | 572 → 0 |
-| Cyclic Graph · 120 edges | 3.17 | 1.15 / 1.31 / 1.89 | 817 → 0 |
+| Branching Tree · 39 edges | 1.28 | 0.97 / 1.04 / 1.20 | 767 → 0 |
+| Shared DAG · 60 edges | 2.78 | 0.70 / 0.78 / 0.83 | 999 → 0 |
+| Shared DAG · 120 edges | 2.59 | 1.50 / 1.60 / 1.70 | 957 → 0 |
+| Cyclic Graph · 40 edges | 2.01 | 0.46 / 0.54 / 0.66 | 572 → 0 |
+| Cyclic Graph · 120 edges | 3.17 | 1.12 / 1.22 / 1.74 | 817 → 0 |
 
-The fallback counters cover the first 120-tick run. All five loads also had zero residual padded penetration and zero fallbacks in separate six-second settling traces. All five were still moving at the end. The table reports the maximum accepted movement of any single substep in the final second and the travel and net displacement of the body with the longest traveled path in that window.
+The fallback counters cover the first 120-tick run. All five loads also had zero residual padded penetration and zero fallbacks in separate settling traces. The 120-edge Graph slept 3.65 seconds after release. With the previous velocity update it was still active after six seconds, when its most active body traveled 7.67 units per second and displaced 0.042 units. The remaining four were active after six seconds. The table reports the maximum accepted movement of any single substep in the final second and the travel and net displacement of the body with the longest traveled path in that window.
 
 | Workload | Maximum substep (units) | Longest traveled path / net displacement (units) |
 | --- | ---: | ---: |
-| Branching Tree · 39 edges | 0.133 | 54.266 / 54.257 |
-| Shared DAG · 60 edges | 3.643 | 121.527 / 49.993 |
-| Shared DAG · 120 edges | 0.176 | 13.298 / 0.288 |
-| Cyclic Graph · 40 edges | 0.060 | 5.187 / 5.187 |
-| Cyclic Graph · 120 edges | 0.048 | 7.668 / 0.042 |
+| Branching Tree · 39 edges | 0.042 | 16.120 / 16.117 |
+| Shared DAG · 60 edges | 1.900 | 87.396 / 87.236 |
+| Shared DAG · 120 edges | 0.194 | 34.207 / 9.432 |
+| Cyclic Graph · 40 edges | 0.029 | 5.546 / 5.534 |
 
-The branching Tree and sparse Graph show directed drift. The dense Tree and dense Graph show repeated motion with little net displacement. The shared 60-edge DAG combines drift and reversals. These rows need distinct convergence work. Stable contact normals and the switching obstruction force warrant separate trials, especially on the dense loads.
+The branching Tree, 60-edge DAG, and sparse Graph show directed drift. The dense Tree combines drift and repeated motion. Slow long-path relaxation and normal switching need distinct convergence trials.
 
 Run `node --import tsx tests/fixtures/layout/measure.ts --only=40`.
 
@@ -64,8 +64,8 @@ Two 48-tick cold-grid trials per row, with 24 drag ticks and 24 release ticks. T
 
 | Workload | p95 / p99 / max tick (ms) | Fallback placements per 48 ticks | Ticks with residual penetration | Peak penetration (units) |
 | --- | ---: | ---: | ---: | ---: |
-| Chain Tree · 299 edges | 28.85 / 67.68 / 67.68 | 1,826 | 41 | 0.582 |
-| Cyclic Graph · 450 edges | 20.97 / 21.35 / 21.35 | 1,490 | 44 | 2.107 |
+| Chain Tree · 299 edges | 30.86 / 33.81 / 33.81 | 1,591 | 42 | 0.267 |
+| Cyclic Graph · 450 edges | 25.05 / 26.03 / 26.03 | 1,034 | 43 | 1.387 |
 
 A shorter bounded fallback search reduces allocation cost, but dense simultaneous contacts still saturate the sweep budget and trigger frequent relocation. The connected cold loads remain above the 4 ms trial physics budget. Mixed-board performance, interacting-island sleep, and large-scene ordinary release are open. The next contact comparison should test a bounded island-local chain solve against the current sweeps, retaining exact pins, reciprocal motion, and independent clearance checks.
 

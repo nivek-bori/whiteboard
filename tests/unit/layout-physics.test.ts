@@ -24,6 +24,18 @@ describe('layout physics prototype', () => {
     expect(physics.diagnostics.movableOverlaps).toBe(0);
   });
 
+  it('clears a large resize before computing the neighbor’s release velocity', () => {
+    const physics = new LayoutPhysics([box('a', 0, 0, 80, 48), box('b', 90, 0, 80, 48)], []);
+    physics.pin('a', { x: 0, y: 0 }, { w: 320, h: 48 });
+    physics.tick();
+    const cleared = byId(physics, 'b');
+    expect(cleared.y).toBeGreaterThanOrEqual(52);
+    expect(physics.diagnostics.movableOverlaps).toBe(0);
+    physics.release();
+    for (let tick = 0; tick < 120; tick += 1) physics.tick();
+    expect(byId(physics, 'b').y - cleared.y).toBeLessThan(20);
+  });
+
   it('preserves overlapping legal pins and goes idle with explicit infeasibility', () => {
     const physics = new LayoutPhysics([box('a', 0, 0), box('b', 0, 0)], []);
     physics.pin('a', { x: 1e6, y: 1e6 });
@@ -103,7 +115,7 @@ describe('layout physics prototype', () => {
     const coincident = new LayoutPhysics([box('a', 0, 0), box('b', 0, 0), box('c', 0, 0)], [
       { from: 'a', to: 'b', mode: 'graph' },
     ]);
-    coincident.wake();
+    for (const id of ['a', 'b', 'c']) coincident.pin(id, { x: 0, y: 0 });
     coincident.tick();
     expect(coincident.diagnostics.straightContacts).toBeGreaterThan(0);
     expect(coincident.boxes().every(({ x, y }) => Number.isFinite(x) && Number.isFinite(y))).toBe(true);

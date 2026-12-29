@@ -97,3 +97,19 @@ it('lays out a cyclic Graph with independently moving unheld endpoints', () => {
   expect(b.x - boxes[1].x).not.toEqual(c.x - boxes[2].x);
   expect(physics.orderConstraints()).toEqual({ accepted: [], omitted: [] });
 });
+
+it('settles the dense Graph drag with clear accepted poses', () => {
+  const { boxes, edges } = workload(40, 120, 'graph');
+  const physics = new LayoutPhysics(boxes, edges);
+  const held = boxes[13];
+  for (let tick = 0; tick < 24; tick += 1) {
+    physics.pin(held.id, { x: held.x + tick * 4, y: held.y - tick * 2 });
+    physics.tick();
+  }
+  physics.release();
+  for (let tick = 0; tick < 720 && physics.tick(); tick += 1) {}
+  expect(physics.sleeping).toBe(true);
+  expect(physics.diagnostics.movableOverlaps).toBe(0);
+  expect(physics.diagnostics.fallbackPlacements).toBe(0);
+  expect(physics.tick()).toBe(false);
+});

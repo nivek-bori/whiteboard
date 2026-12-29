@@ -184,6 +184,7 @@ export class LayoutPhysics {
   private orders: ReturnType<typeof layoutOrderPairs>;
   private readonly microsteps: number;
   private quietTicks = 36;
+  private prepareContacts = true;
   readonly diagnostics = {
     ticks: 0, substeps: 0, candidateContacts: 0, projections: 0, fallbackPlacements: 0, straightContacts: 0,
     pinnedOverlaps: 0, movableOverlaps: 0, maxPenetration: 0, orderConflicts: 0, hierarchyConflicts: 0, maxSubstepMovement: 0,
@@ -237,6 +238,7 @@ export class LayoutPhysics {
     body.y = topLeft.y + body.h / 2;
     body.vx = 0;
     body.vy = 0;
+    this.prepareContacts = true;
     this.wake();
   }
 
@@ -358,6 +360,7 @@ export class LayoutPhysics {
       });
       if (!projected) return;
     }
+    let relocated: Set<Body> | undefined;
     for (const body of this.nodes) {
       if (body.pin) continue;
       const nearby = this.nodes.filter(other => other !== body
@@ -381,8 +384,10 @@ export class LayoutPhysics {
       }
       if (!found) continue;
       Object.assign(body, found, { vx: 0, vy: 0 });
+      (relocated ??= new Set()).add(body);
       this.diagnostics.fallbackPlacements += 1;
     }
+    return relocated;
   }
 
   private prefer(a: Body, b: Body, axis: 'x' | 'y', min: number) {
@@ -411,14 +416,19 @@ export class LayoutPhysics {
   tick() {
     if (this.sleeping) return false;
     const dt = LAYOUT_STEP / this.microsteps;
+    const responseStep = dt * RESPONSE_RATE;
     let maxMovementSquared = 0;
     const d = this.diagnostics;
     d.ticks += 1;
+    if (this.prepareContacts) {
+      this.clearContacts();
+      this.prepareContacts = false;
+    }
     for (let i = 0; i < this.microsteps; i += 1) {
       const previous = this.nodes.map(({ x, y }) => ({ x, y }));
       d.substeps += 1;
       this.integrate(dt);
-      this.clearContacts();
+      const relocated = this.clearContacts();
       for (const { left, right } of this.orders.accepted) {
         this.prefer(this.byId.get(left)!, this.byId.get(right)!, 'x', 1);
       }
@@ -428,7 +438,13 @@ export class LayoutPhysics {
       for (const [index, body] of this.nodes.entries()) {
         if (body.pin) continue;
         const { x, y } = previous[index];
-        maxMovementSquared = Math.max(maxMovementSquared, (body.x - x) ** 2 + (body.y - y) ** 2);
+        const dx = body.x - x;
+        const dy = body.y - y;
+        if (!relocated?.has(body)) {
+          body.vx = dx / responseStep;
+          body.vy = dy / responseStep;
+        }
+        maxMovementSquared = Math.max(maxMovementSquared, dx ** 2 + dy ** 2);
       }
     }
     d.pinnedOverlaps = 0;
