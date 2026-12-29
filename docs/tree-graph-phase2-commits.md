@@ -3,7 +3,7 @@
 ## Entry gate and scope
 
 - **Status:** model and writer foundation implemented on `feat/tree-graph-model`; isolated activation and history integration are under packaged review. Normal launches remain v1. Live physics is not enabled.
-- **Review boundary:** Phase 1 feasibility evidence supports implementing the versioned foundation behind isolated activation. The current prototype uses drag-start sibling thresholds with bounded local yielding. Its ordering interaction remains under user review; the foundation does not finalize that interaction policy or enable production migration.
+- **Review boundary:** the user confirmed drag-start sibling thresholds with bounded local yielding and parent-local shared-child updates on 2026-12-28. The foundation remains isolated until runtime, persistence and packaged acceptance gates pass.
 - **Authority:** `TREE_GRAPH_EXECUTION.md` contains the latest decisions. Tree crossings below 30° are forbidden; Graph may retain shallow crossings. Crossing geometry belongs to later routing work, not persisted topology validation.
 - **Deliverable:** version-preserving readers, strict v2 validation, explicit legacy activation, shared topology commands, all writer guards, immutable legacy history access, and protected first v2 writes.
 - **Excluded:** live physics, pose-amendment IPC, new mode controls, crossing paint, and motion tuning. These are later phases.
@@ -101,8 +101,9 @@ Three implementers can work with these nonoverlapping file boundaries. Foundatio
 
 Run only the suites covering these changes: board/topology/commands/clipboard/draft-merge/Codex/subboard unit tests and history-session/board-file/workspace file tests, plus typecheck and explicit v1/v2 CLI fixtures. Packaged UI regression belongs to the final integrated revision; passing a Node codec test does not close live persistence gates.
 
-## User decisions still required
+## User decisions and remaining gates
 
-- **Ordering threshold policy:** the current question is whether deliberate reorder uses sibling positions captured at drag start or their moving positions. This supersedes the earlier replay approval request because fallback movement influenced that replay's order result. Keep the v2 order contract provisional until the current answer and corrected prototype evidence are reviewed.
+- **Ordering threshold policy, confirmed:** use sibling positions captured at drag start, even if physics moves those siblings ahead. Shared-child authoring updates each parent's list without changing topology.
+- **Mode eligibility, confirmed:** every selected component must be fully selected before the mode action is enabled; a partial component disables the selection-wide action. Arrow selection is irrelevant.
 - **No other Phase 2 product choice is required by this inspection.** Version namespaces, backup names, deterministic ID allocation, and explicit array-order semantics are implementation details under the accepted plan.
 - **Later routing gate:** exceptional missing-shaft display remains unapproved. It does not block the v2 file contract and must not be invented while implementing it.

@@ -16,6 +16,8 @@ import { initBoardClipboard } from './board-clipboard';
 import { initBoardImages } from './board-images';
 import { initBoardLibrary } from './board-library';
 import { initCodexChat } from './codex-chat';
+import { wireId, wireObject } from './layout-requests';
+import { findNamedLayoutRecovery, pendingLayoutWorkspace } from './layout-recovery';
 import { isChatBoardPath } from '../shared/codex-chat';
 import { BoardFile, errorMessage, readBoardFile, whiteboardFilename, type OpenFile } from './board-file';
 import { canonicalDestination, isSameFile, PaneDocuments } from './pane-documents';
@@ -65,6 +67,7 @@ const filters = [{ name: 'Whiteboard', extensions: ['whiteboard'] }];
 
 const profile = app.commandLine.getSwitchValue('user-data-dir');
 const treeGraphV2 = app.commandLine.hasSwitch('tree-graph-v2') && isIsolatedV2Profile(profile);
+const treeGraphLayout = treeGraphV2 && app.commandLine.hasSwitch('tree-graph-layout');
 if (profile) app.setPath('userData', resolve(profile));
 // Keep automated desktop checks in their isolated profile, off the user's desktop.
 const backgroundTest = !!profile && process.env.WHITEBOARD_E2E_BACKGROUND === '1';
@@ -113,6 +116,7 @@ function bindDocument(paneId: string, source: BoardFile, replace = false): Windo
     try {
       if (source.recoveredHistory) source.adoptRecoveredBoard(history.recoverBoard());
       else history.flush();
+      if (treeGraphLayout) source.enableManagedLayout(join(app.getPath('userData'), 'history'));
     } catch { /* Snapshot exposes the error; Retry reopens the journal. */ }
     source.startWatching();
   }
@@ -268,7 +272,7 @@ type LeaveDecision = 'clean' | 'discard' | 'recover';
 async function prepareLeave(source: BoardFile, recoverUntitled = false): Promise<LeaveDecision | false> {
   const target = window;
   if (!target || target.isDestroyed()) return false;
-  const finish: EditorCommand = { action: 'finish' };
+  const finish: EditorCommand = { action: 'finish', reason: 'close' };
   if (!await requestEditor(source, finish)) return false;
   await source.observe();
   if (!source.dirty) {
@@ -330,7 +334,17 @@ function newDocument() {
 }
 
 async function openReadBoard(raw: OpenFile) {
+  const historyDirectory = join(app.getPath('userData'), 'history');
+  if (!treeGraphLayout && findNamedLayoutRecovery(historyDirectory, raw.path, raw.revision.digest)) {
+    throw new Error('This whiteboard has a preserved layout checkpoint. Reopen the isolated layout build to recover it.');
+  }
   if (!treeGraphV2) return new BoardFile(raw, publish);
+  if (treeGraphLayout) {
+    const opened = await BoardFile.reopenManaged(raw, historyDirectory, publish);
+    if (opened.backup) migrationNotices.set(opened.document,
+      migrationNotice(opened.document, 'removedEdges' in opened ? opened.removedEdges ?? [] : [], opened.backup.boardFile));
+    return opened.document;
+  }
   if (raw.revision.board.schemaVersion === 2) return BoardFile.openActive(raw, publish);
   const { document, removedEdges, backup } = await BoardFile.activateLegacy(raw, join(app.getPath('userData'), 'history'), publish);
   migrationNotices.set(document, migrationNotice(document, removedEdges, backup.boardFile));
@@ -429,7 +443,9 @@ async function perform(action: FileAction, source: BoardFile | undefined, pane: 
     case 'save-as':
     case 'copy':
     case 'retry':
-      if (!await requestEditor(source, 'finish')) break;
+      const destination = action === 'save-as' || action === 'copy' || !source.currentPath ||
+        (action === 'retry' && !!source.retryDestination);
+      if (!await requestEditor(source, { action: 'finish', reason: destination ? 'save-copy' : 'save' })) break;
       if (action === 'retry') {
         if (source.retryDestination) {
           if (await isOpenDestination(source, source.retryDestination.path) || await source.retry() === 'destination-changed') {
@@ -451,7 +467,7 @@ async function perform(action: FileAction, source: BoardFile | undefined, pane: 
 
 async function leavePane({ id, source }: LivePane, onLeave: () => Promise<boolean>): Promise<boolean> {
   if (documents.pane(id) !== source) return false;
-  if (!documents.isLastView(source)) return await requestEditor(source, 'finish') && onLeave();
+  if (!documents.isLastView(source)) return await requestEditor(source, { action: 'finish', reason: 'close' }) && onLeave();
   return leaveDocuments([source], onLeave);
 }
 
@@ -519,7 +535,7 @@ async function leaveWorkspace(target: BrowserWindow, close: () => boolean) {
           const journal = document.history!;
           const history = journal.prepareRecovery(board);
           entry = { id: history.document, board, history };
-          retained.push({ journal, history });
+          retained.push({ journal, history, document });
         } else entry = { id: pane.id };
         saved.set(document, entry);
       }
@@ -528,7 +544,10 @@ async function leaveWorkspace(target: BrowserWindow, close: () => boolean) {
     const { x, y, width: w, height: h } = target.getNormalBounds();
     saveWorkspace(app.getPath('userData'), { version: 1, layout, documents: [...saved.values()], bounds: { x, y, w, h } },
       workspaceMigrationDigest);
-    for (const { journal, history } of retained) journal.retainForWorkspace(history);
+    for (const { journal, history, document } of retained) {
+      journal.retainForWorkspace(history);
+      document.keepManagedRecovery();
+    }
     return close();
   }, true);
 }
@@ -619,16 +638,30 @@ function installMenu() {
 }
 
 async function restoreWorkspace(target: BrowserWindow, saved: ReturnType<typeof readWorkspace>) {
-  const reopened = saved.session && await reopenWorkspace(saved.session, path => openablePath(path, false), publish,
-    treeGraphV2 ? { userData: app.getPath('userData'), digest: saved.digest, open: openReadBoard, notice: migrationNotice } : undefined);
+  const historyDirectory = join(app.getPath('userData'), 'history');
+  const recovery = pendingLayoutWorkspace(historyDirectory, saved.session);
+  const blocked = !treeGraphLayout && recovery.pending;
+  const reopened = !blocked && saved.session ? await reopenWorkspace(saved.session, path => openablePath(path, false), publish,
+    treeGraphV2 ? { userData: app.getPath('userData'), digest: saved.digest, open: openReadBoard, notice: migrationNotice } : undefined) : undefined;
   if (target !== window || target.isDestroyed()) throw new Error('Whiteboard renderer unavailable.');
   const notices = [...saved.notices, ...(reopened?.notices ?? [])];
   workspaceMigrationDigest = reopened?.migrationDigest;
-  preserveWorkspaceSnapshot = reopened?.preserveSnapshot ?? false;
+  preserveWorkspaceSnapshot = blocked || (reopened?.preserveSnapshot ?? false);
+  if (blocked) notices.push('The previous workspace has preserved layout checkpoints. Reopen the isolated layout build to recover it.');
   const layout: WorkspaceStart['layout'] = reopened?.layout ?? {
     root: firstPane, active: initialPaneId, panes: [{ id: initialPaneId, document: initialPaneId, kind: 'board' as const }],
   };
   const sources = reopened?.layout ? reopened.sources : new Map([[initialPaneId, newDocument()]]);
+  const recoveries = treeGraphLayout ? BoardFile.recoverManagedUntitled(historyDirectory, publish, recovery.represented) : [];
+  for (const [id, source] of sources) {
+    const track = source.recoveredHistory?.track;
+    if (!track) continue;
+    const found = recoveries.findIndex(candidate => candidate.recoveredHistory?.track === track);
+    if (found >= 0) {
+      sources.set(id, recoveries.splice(found, 1)[0]);
+      source.close();
+    }
+  }
   for (const pane of layout.panes) {
     const source = sources.get(pane.document)!;
     pane.document = source.token;
@@ -666,6 +699,24 @@ async function restoreWorkspace(target: BrowserWindow, saved: ReturnType<typeof 
     }
   }
   if (target !== window || target.isDestroyed()) throw new Error('Whiteboard renderer unavailable.');
+  for (const source of recoveries) {
+    const blank = !reopened?.layout && layout.panes.length === 1 && !documents.pane(initialPaneId)?.currentPath &&
+      !documents.pane(initialPaneId)?.recoveredHistory;
+    const id = blank ? initialPaneId : randomUUID();
+    const root = blank ? layout.root : leafIds(layout.root).reduce<WorkspaceLayout['root'] | null>((tree, current) =>
+      tree ?? splitPane(layout.root, current, id, 'right') ?? splitPane(layout.root, current, id, 'bottom'), null);
+    if (!root) {
+      source.keepManagedRecovery();
+      source.close();
+      notices.push('An interrupted untitled whiteboard remains available for a future workspace with more room.');
+      continue;
+    }
+    const pane = { id, document: source.token, kind: 'board' as const };
+    if (blank) layout.panes = [pane];
+    else layout.panes.push(pane);
+    layout.root = root;
+    bindDocument(id, source);
+  }
   for (const source of documents.all()) {
     const notice = migrationNotices.get(source);
     if (notice) {
@@ -804,30 +855,31 @@ ipcMain.handle(historyIpc.name, (event, token: unknown, name: string, path: unkn
   const source = historyDocument(event, token);
   const history = historyScope(source, path);
   return queueFileAction(async () => {
-    if (!await requestEditor(source, 'finish')) throw new Error('Finish the current board action first.');
+    if (!await requestEditor(source, { action: 'finish', reason: 'history' })) throw new Error('Finish the current board action first.');
     history.flush().named(name);
     publish(source);
   });
 });
 
 async function applyHistory(source: BoardFile & { history: HistorySession }, path: string[], action: HistoryStep | 'restore', id?: number, isValid = () => true) {
-  if (!await requestEditor(source, 'finish') || !isValid()) return false;
+  if (!await requestEditor(source, { action: 'finish', reason: 'history' }) || !isValid()) return false;
   await source.observe();
   if (!isValid()) return false;
   if (source.blocksCodexEdits) throw new Error('Finish the current action or resolve the file conflict first.');
   const { board, generation, revision } = source.snapshot();
   const history = source.history.scope(path);
   const restored = action === 'restore' ? history.editableVersion(id!) : undefined;
-  const target = restored?.board ?? (action === 'restore' ? undefined : history.prepare(action));
+  const target = restored?.board ?? (action === 'restore' ? undefined : history.prepare(action, source.snapshot().managedLayout === true));
   if (!target) return false;
+  const scoped = boardAtPath(setBoardAtPath(board, path, target), path);
+  const release = source.authorizeLayoutRestore(path, scoped);
   try {
-    const applied = await requestEditor(source, { action: 'apply-history', path,
-      board: boardAtPath(setBoardAtPath(board, path, target), path), generation, revision });
+    const applied = await requestEditor(source, { action: 'apply-history', path, board: scoped, generation, revision });
     if (source.history.error) throw new Error(source.history.error);
     if (!applied) throw new Error('The board changed during the history action. Try again.');
     if (restored?.removedEdges.length) publish(source, undefined, migrationNotice(source, restored.removedEdges, undefined, path));
     return true;
-  } finally { source.history.cancelPlan(); }
+  } finally { release(); source.history.cancelPlan(); }
 }
 
 // Serialize rapid keyboard repeats with file-open/close actions but return errors to the initiating surface.
@@ -919,7 +971,7 @@ ipcMain.handle(ipc.rename, (event, paneId: unknown, token: unknown, name: unknow
     if (documents.pane(paneId) !== source || source.currentPath !== previous) {
       throw new Error('This whiteboard changed before it could be renamed.');
     }
-    if (!await requestEditor(source, 'finish')) throw new Error('Finish the current board action before renaming.');
+    if (!await requestEditor(source, { action: 'finish', reason: source.currentPath ? 'save' : 'save-copy' })) throw new Error('Finish the current board action before renaming.');
     if (!previous) return chooseDestination(source, false, filename);
     const destination = join(dirname(previous), filename);
     if (destination === previous) return true;
@@ -962,6 +1014,18 @@ ipcMain.handle(ipc.closePane, async (event, paneId: unknown) => {
       return true;
     });
   }) === true;
+});
+ipcMain.handle(ipc.transaction, (event, request: unknown) => {
+  const source = trusted(event) && treeGraphLayout && wireObject(request) && wireId(request.token) && documents.document(request.token);
+  if (source) return source.applyTransaction(request);
+  return { status: 'rejected', requestId: wireObject(request) && wireId(request.requestId) ? request.requestId : '',
+    code: 'identity', message: 'Managed whiteboard editing is unavailable.', retry: 'never' };
+});
+ipcMain.handle(ipc.durability, (event, request: unknown) => {
+  const source = trusted(event) && treeGraphLayout && wireObject(request) && wireObject(request.target) &&
+    wireId(request.target.token) && documents.document(request.target.token);
+  if (!source) throw new Error('Managed whiteboard editing is unavailable.');
+  return source.awaitDurability(request);
 });
 ipcMain.on(ipc.update, (event, message: EditorUpdate) => {
   if (!trusted(event) || !message || !Number.isSafeInteger(message.revision) || message.revision < 0) return;

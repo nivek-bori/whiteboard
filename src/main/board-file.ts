@@ -6,13 +6,17 @@ import type { BigIntStats, FSWatcher } from 'node:fs';
 import { access, link, lstat, mkdir, mkdtemp, open, readFile, rename, rm, unlink, type FileHandle } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
-import { emptyBoard, parseBoard, parseBoardFile, serializeBoard } from '../shared/board';
+import { emptyBoard, parseBoard, parseBoardFile, serializeBoard, validateActiveBoard } from '../shared/board';
 import type { ActiveBoard, Board } from '../shared/board';
-import { migrateLegacyBoard } from '../shared/board-topology';
-import { subboardPaths } from '../shared/subboard';
+import { migrateLegacyBoard, type RemovedLegacyEdge } from '../shared/board-topology';
+import { boardAtPath, sameStructure, setBoardAtPath, subboardPaths } from '../shared/subboard';
 import { imageIds, imageInfo, MAX_EMBEDDED_BASE64 } from '../shared/board-image';
-import { dataUrlPrefix, decodeImages, embeddedSize, lookup, readImage } from './image-store';
-import type { DocumentState, EditorUpdate, ReloadResponse } from '../shared/ipc';
+import { dataUrlPrefix, decodeImages, embeddedSize, lookup, persistImages, readImage } from './image-store';
+import { BoardHistory, LayoutHistoryRejection, type StoredCheckpoint } from './board-history';
+import { findNamedLayoutRecovery, findUntitledLayoutRecovery, recognizeStagedLayout, retireNamedLayoutRecovery, retireUntitledLayoutRecovery, stageRecoveredTransfer } from './layout-recovery';
+import { fingerprint, hasLayoutScope, isEditorTransaction, replaceLayoutScope, wireHead, wireId, wireObject } from './layout-requests';
+import type { DocumentState, DurabilityAck, EditorTransactionAck, EditorTransactionRequest, EditorUpdate,
+  LayoutBinding, ReloadResponse, SaveTarget, ScopePath, TransactionRejection } from '../shared/ipc';
 import type { UntitledHistoryIdentity } from '../shared/workspace-session';
 
 export const WATCH_DEBOUNCE_MS = 100;
@@ -43,6 +47,11 @@ export interface Revision {
 export interface OpenFile {
   path: string;
   revision: Revision;
+}
+
+async function syncParent(path: string) {
+  const handle = await open(dirname(path), 'r');
+  try { await handle.sync(); } finally { await handle.close(); }
 }
 
 interface LegacyBackup {
@@ -198,7 +207,7 @@ export async function captureDestination(path: string): Promise<Destination> {
 interface Written { digest: string; stamp?: FileStamp; section?: ImageSection }
 type Fill = (temp: string) => Promise<Written>;
 
-export async function replaceBoardFile(destination: Destination, content: Buffer | Fill): Promise<Written> {
+export async function replaceBoardFile(destination: Destination, content: Buffer | Fill, beforeReplace?: (written: Written) => void): Promise<Written> {
   const { path, expected } = destination;
   const temp = join(dirname(path), `.whiteboard-${randomUUID()}.tmp`);
   let ownsTemp = false;
@@ -219,6 +228,7 @@ export async function replaceBoardFile(destination: Destination, content: Buffer
       }
     }
 
+    beforeReplace?.(written);
     if (expected.digest === null) {
       try {
         await link(temp, path);
@@ -300,15 +310,20 @@ function fullWrite(ids: readonly string[], canonical: string): Fill {
   };
 }
 
-export async function writeBoardFile(destination: Destination, canonical: string, ids: readonly string[], accepted?: Revision, source?: string | null) {
-  if (!ids.length) return replaceBoardFile(destination, Buffer.from(canonical, 'utf8'));
+export async function writeBoardFile(destination: Destination, canonical: string, ids: readonly string[], accepted?: Revision, source?: string | null,
+  beforeReplace?: (written: Written) => void) {
+  if (!ids.length) return replaceBoardFile(destination, Buffer.from(canonical, 'utf8'), beforeReplace);
   if (accepted?.section && destination.path === source &&
       destination.expected.digest === accepted.digest && await stampMatches(destination.path, accepted.stamp) &&
       !needsImageRewrite(accepted, ids)) {
+    let staged = false;
     try {
-      return await replaceBoardFile(destination, tailWrite(destination.path, accepted.section, canonical));
+      return await replaceBoardFile(destination, tailWrite(destination.path, accepted.section, canonical), beforeReplace && (written => {
+        staged = true;
+        beforeReplace(written);
+      }));
     } catch (error) {
-      if (error instanceof TargetChanged) throw error;
+      if (error instanceof TargetChanged || staged) throw error;
     }
   }
   if (source && ids.some(id => !lookup(id))) {
@@ -318,7 +333,7 @@ export async function writeBoardFile(destination: Destination, canonical: string
   if (embeddedSize(available) > MAX_EMBEDDED_BASE64) {
     throw new Error('This board’s images are over 256 MB, so it can’t be saved. Remove an image, then save again.');
   }
-  return replaceBoardFile(destination, fullWrite(available, canonical));
+  return replaceBoardFile(destination, fullWrite(available, canonical), beforeReplace);
 }
 
 function nameTaken(path: string) {
@@ -409,6 +424,17 @@ export class BoardFile {
   private autosavePauses = 0;
   private autosaveQueued = false;
   private io: Promise<unknown> = Promise.resolve();
+  private mutation: Promise<unknown> = Promise.resolve();
+  private managedStore?: BoardHistory;
+  private managedDirectory?: string;
+  private retainedManagedRecovery = false;
+  private writingManagedDestination = false;
+  private recoveredCheckpoint?: { id: string; token: string; conflict: boolean };
+  private unfinishedRequest?: { id: string; fingerprint: string };
+  private layoutRestore?: { path: ScopePath; board: Board };
+  private layoutText?: { session: string; path: ScopePath };
+  private latestTarget?: SaveTarget;
+  private readonly checkpointJobs = new Map<string, Promise<DurabilityAck>>();
   private readonly legacyBackup?: LegacyBackup;
 
   // Track active typing for conflict fencing; every accepted input is journaled.
@@ -459,6 +485,103 @@ export class BoardFile {
     return { document, removedEdges, backup };
   }
 
+  static async reopenManaged(initial: OpenFile, historyDirectory: string, onChange: (document: BoardFile) => void):
+    Promise<{ document: BoardFile; backup?: LegacyBackup; removedEdges?: RemovedLegacyEdge[] }> {
+    const pending = findNamedLayoutRecovery(historyDirectory, initial.path, initial.revision.digest);
+    if (!pending) {
+      if (initial.revision.board.schemaVersion === 1) {
+        const converted = await BoardFile.activateLegacy(initial, historyDirectory, onChange);
+        converted.document.enableManagedLayout(historyDirectory);
+        return converted;
+      }
+      const document = BoardFile.openActive(initial, onChange);
+      document.history = new HistorySession(historyDirectory, initial.path, initial.revision.board);
+      document.enableManagedLayout(historyDirectory);
+      return { document };
+    }
+    if (pending.transfer && pending.safePredecessor) {
+      const raw = initial.revision;
+      const canonical = serializeBoard(pending.board);
+      let revision = raw;
+      if (raw.digest !== pending.targetDigest) {
+        const written = await writeBoardFile({ path: initial.path, expected: { digest: raw.digest } }, canonical,
+          imageIds(pending.board), raw, initial.path,
+          staged => stageRecoveredTransfer(historyDirectory, initial.path, pending.id, raw.digest, staged.digest));
+        revision = { ...written, canonical, board: pending.board };
+      }
+      await syncParent(initial.path);
+      BoardHistory.finishRecordedTransfer(historyDirectory, initial.path, pending.id, revision.digest);
+      return BoardFile.reopenManaged({ ...initial, revision }, historyDirectory, onChange);
+    }
+    const backup = initial.revision.board.schemaVersion === 1 && pending.safePredecessor
+      ? await preserveLegacyFile(initial.path, initial.revision.digest, historyDirectory, 'source.whiteboard') : undefined;
+    const document = new BoardFile(initial, onChange, undefined, undefined, { mode: activation, board: pending.board, backup });
+    document.history = new HistorySession(historyDirectory, initial.path, pending.board);
+    document.enableManagedLayout(historyDirectory);
+    const store = document.managedStore!;
+    store.transaction(() => store.sealScope(pending.token));
+    document.generation = 1;
+    document.recoveredCheckpoint = { id: pending.id, token: pending.token, conflict: !pending.safePredecessor };
+    if (pending.safePredecessor) {
+      try { await document.resumeRecoveredCheckpoint(); }
+      catch (error) { document.reportSaveError(error); }
+    } else document.localConflict();
+    return { document, backup };
+  }
+
+  static recoverManagedUntitled(historyDirectory: string, onChange: (document: BoardFile) => void,
+    represented: readonly string[] = []) {
+    return findUntitledLayoutRecovery(historyDirectory).filter(record => !represented.includes(record.recovery.track)).map(record => {
+      const document = BoardFile.openActive(null, onChange, record.board, record.recovery);
+      document.history = new HistorySession(historyDirectory, null, record.board, record.recovery);
+      document.enableManagedLayout(historyDirectory);
+      const store = document.managedStore!;
+      store.transaction(() => store.sealScope(record.token));
+      document.history.preserveManagedRecovery();
+      if (!record.receipt && imageIds(record.board).every(id => lookup(id))) store.completeCheckpoint(record.id, record.targetDigest);
+      else if (!record.receipt) document.reportSaveError('Some images in the recovered whiteboard could not be verified.');
+      return document;
+    });
+  }
+
+  private async resumeRecoveredCheckpoint() {
+    const pending = this.recoveredCheckpoint;
+    const store = this.managedStore;
+    const location = this.path;
+    if (!pending || !store || !location || !this.managedDirectory) return;
+    if (pending.conflict) throw new Error('The recovered layout conflicts with changed disk bytes.');
+    const initial = await readBoardFile(location);
+    const evidence = findNamedLayoutRecovery(this.managedDirectory, location, initial.revision.digest);
+    const checkpoint = store.checkpointRecord(pending.id);
+    if (!checkpoint || (!checkpoint.receipt && (evidence?.id !== pending.id || !evidence.safePredecessor))) {
+      pending.conflict = true;
+      this.localConflict();
+      throw new TargetChanged(location);
+    }
+    const canonical = serializeBoard(checkpoint.board);
+    const raw = initial.revision;
+    let saved = raw;
+    if (!checkpoint.receipt && raw.digest !== checkpoint.targetDigest) {
+      const written = await writeBoardFile({ path: location, expected: { digest: raw.digest } }, canonical, imageIds(checkpoint.board),
+        raw, location, staged => store.stageCheckpoint(checkpoint.id, raw.digest, staged.digest));
+      saved = { ...written, board: checkpoint.board, canonical };
+    }
+    if (!checkpoint.receipt) {
+      await syncParent(location);
+      store.completeCheckpoint(checkpoint.id, saved.digest);
+    } else if (raw.digest !== checkpoint.targetDigest) {
+      pending.conflict = true;
+      this.localConflict();
+      throw new TargetChanged(location);
+    }
+    this.accepted = saved;
+    retireNamedLayoutRecovery(this.managedDirectory, location, pending.token);
+    this.recoveredCheckpoint = undefined;
+    this.savedGeneration = this.generation;
+    this.diskIssue = null;
+    this.saveError = null;
+  }
+
   private get migrationPending() {
     return this.accepted?.board.schemaVersion === 1 && this.board.schemaVersion === 2;
   }
@@ -483,6 +606,7 @@ export class BoardFile {
   snapshot(): DocumentState {
     return {
       token: this.token,
+      ...(this.managedStore && { managedLayout: true as const }),
       revision: this.revision,
       generation: this.generation,
       activityVersion: this.activityVersion,
@@ -494,6 +618,300 @@ export class BoardFile {
       diskIssue: this.diskIssue,
       saveError: this.history?.error ?? this.saveError,
     };
+  }
+
+  enableManagedLayout(historyDirectory?: string) {
+    if (this.managedStore) return;
+    if (this.closed || this.board.schemaVersion !== 2 || !this.history) throw new Error('Managed layout requires active v2 history.');
+    for (const path of subboardPaths(this.board)) this.history.scope(path);
+    const store = this.history.flush();
+    store.initLayoutJournal();
+    this.managedStore = store;
+    this.managedDirectory = historyDirectory;
+  }
+
+  authorizeLayoutRestore(path: ScopePath, board: Board) {
+    const authorization = { path, board };
+    this.layoutRestore = authorization;
+    return () => { if (this.layoutRestore === authorization) this.layoutRestore = undefined; };
+  }
+
+  applyTransaction(request: unknown): Promise<EditorTransactionAck> {
+    const result = this.mutation.then(() => this.acceptTransaction(request));
+    this.mutation = result.catch(() => {});
+    return result;
+  }
+
+  private acceptTransaction(value: unknown): EditorTransactionAck {
+    const requestId = wireObject(value) && wireId(value.requestId) ? value.requestId : '';
+    const reject = (code: TransactionRejection['code'], message: string,
+      retry: TransactionRejection['retry'] = 'never'): TransactionRejection => ({
+      status: 'rejected', requestId, code, message, retry, ...(retry === 'resolve-head' && { state: this.snapshot() }),
+    });
+    const store = this.managedStore;
+    const history = this.history;
+    if (!isEditorTransaction(value)) return reject('invalid', 'Invalid editor transaction.');
+    const request = value;
+    if (this.closed || request.token !== this.token || !store || !history) {
+      return reject('identity', 'This board does not have an open managed editor.');
+    }
+    let signature: string;
+    try { signature = fingerprint(request); }
+    catch { return reject('invalid', 'Invalid editor transaction payload.'); }
+
+    try {
+      const prior = store.journalRequest(this.token, requestId);
+      if (prior) return prior.fingerprint === signature ? prior.ack : reject('request-mismatch', 'That request ID has different content.');
+      if (this.recoveredCheckpoint) return reject('history-failed', 'Resolve the recovered save before editing again.', 'same-request');
+      if (this.writingManagedDestination) return reject('history-failed', 'Wait for the destination change to finish.', 'same-request');
+      if (this.unfinishedRequest && this.unfinishedRequest.id !== requestId) {
+        return reject('history-failed', 'Retry the previous history request before editing again.', 'same-request');
+      }
+      if (this.unfinishedRequest && this.unfinishedRequest.fingerprint !== signature) {
+        return reject('request-mismatch', 'That request ID has different content.');
+      }
+      const pending = this.pendingReload;
+      if (pending && request.kind !== 'reloadResolution') {
+        return reject('reload-pending', 'Resolve the external file revision first.', 'resolve-head');
+      }
+      if (request.expected.revision !== this.revision || request.expected.generation !== this.generation) {
+        return reject('stale-head', 'The document changed before this transaction arrived.', 'resolve-head');
+      }
+      if (request.kind === 'reloadResolution' && !pending) return reject('invalid', 'No external revision is waiting.');
+      const path = request.kind === 'layoutPose' ? request.binding.path : request.kind === 'reloadResolution' ? [] : request.path;
+      if (!hasLayoutScope(this.board, path)) return reject('invalid', 'The requested board scope is no longer installed.');
+
+      let next = this.board;
+      let accepted = this.accepted;
+      let nextText = this.layoutText;
+      let changed = false;
+      let actionBinding: LayoutBinding | undefined;
+      if (request.kind === 'action') {
+        try {
+          const scope = parseBoard(JSON.stringify(request.board));
+          validateActiveBoard(scope);
+          if (request.restore && (!this.layoutRestore || !sameStructure(this.layoutRestore.path, path) ||
+              !sameStructure(this.layoutRestore.board, scope))) {
+            return reject('identity', 'This history restore is no longer authorized.');
+          }
+          if (!sameStructure(boardAtPath(next, path), scope)) {
+            next = request.restore ? setBoardAtPath(next, path, scope) : replaceLayoutScope(next, path, scope);
+          }
+          validateActiveBoard(next);
+        } catch (error) { return reject('invalid', errorMessage(error)); }
+        nextText = request.textEdit ? { session: request.textEdit.id, path } : undefined;
+      } else if (request.kind === 'textFinish') {
+        if (!nextText || nextText.session !== request.session || !sameStructure(nextText.path, path)) {
+          return reject('identity', 'This text edit session is no longer active.');
+        }
+        nextText = undefined;
+      } else if (request.kind === 'reloadResolution' && pending && !request.acceptExternal) {
+        next = pending.board;
+        accepted = pending.previous;
+      }
+
+      this.unfinishedRequest = { id: requestId, fingerprint: signature };
+      if (!store.claimLayoutRequest(this.token, requestId, signature)) {
+        this.unfinishedRequest = undefined;
+        return reject('request-mismatch', 'That request ID has different content.');
+      }
+      const ack = store.transaction(() => {
+        if (request.kind === 'action') {
+          const result = history.recordAction(request, next);
+          changed = result.changed;
+          actionBinding = result.binding;
+        } else if (request.kind === 'layoutPose') {
+          const result = history.amendLayout(request);
+          next = result.board;
+          changed = result.changed;
+        } else if (request.kind === 'layoutSeal') {
+          history.sealLayout(request);
+        } else if (request.kind === 'textFinish') {
+          store.sealScope(this.token, path);
+        } else if (request.acceptExternal) {
+          changed = history.recordDocument(next, true).changed;
+          store.sealScope(this.token);
+          nextText = undefined;
+        }
+
+        const head = { revision: this.revision, generation: this.generation + Number(changed) };
+        const save = { token: this.token, checkpointId: randomUUID(), head };
+        const completed = history.layoutCompletions();
+        const recovery = this.path === null ? history.prepareRecovery(next) : undefined;
+        store.journalCheckpoint({
+          id: save.checkpointId, token: this.token, head, board: next, path: this.path,
+          predecessor: accepted?.digest ?? null, targetDigest: recovery ? digest(Buffer.from(serializeBoard(next))) : null,
+          receipt: null, scopes: completed, recovery,
+        });
+        const base = { status: 'accepted' as const, requestId, head, save };
+        let response: Exclude<EditorTransactionAck, TransactionRejection>;
+        if (request.kind === 'action') {
+          response = changed ? { ...base, kind: 'action', changed: true, binding: actionBinding }
+            : { ...base, kind: 'action', changed: false };
+        } else if (request.kind === 'layoutPose') {
+          response = { ...base, kind: request.kind, binding: request.binding, sequence: request.sequence, changed };
+        } else if (request.kind === 'layoutSeal') {
+          response = { ...base, kind: request.kind, path, layout: request.layout, sequence: request.sequence };
+        } else response = { ...base, kind: request.kind };
+        store.journalAccepted(this.token, requestId, signature, response, completed);
+        return response;
+      });
+
+      this.unfinishedRequest = undefined;
+      this.board = next;
+      this.accepted = accepted;
+      this.generation = ack.head.generation;
+      this.layoutText = nextText;
+      this.pendingTextEdit = nextText?.session ?? null;
+      if (request.activityVersion >= this.activityVersion) {
+        this.activityVersion = request.activityVersion;
+        this.active = request.active;
+      }
+      if (request.kind === 'reloadResolution') {
+        this.pendingReload = null;
+        if (request.acceptExternal) {
+          this.savedGeneration = this.generation;
+          this.diskIssue = null;
+        } else this.localConflict();
+      }
+      this.latestTarget = ack.save;
+      if (this.path === null) history.preserveManagedRecovery();
+      this.scheduleCheckpoint(ack.save);
+      this.changed();
+      return ack;
+    } catch (error) {
+      if (error instanceof LayoutHistoryRejection) {
+        this.unfinishedRequest = undefined;
+        return reject(error.code, error.message);
+      }
+      this.reportSaveError(error);
+      return reject('history-failed', errorMessage(error), 'same-request');
+    }
+  }
+
+  async awaitDurability(value: unknown): Promise<DurabilityAck> {
+    if (!wireObject(value) || !wireId(value.requestId) || !wireObject(value.target) ||
+        !wireId(value.target.token) || !wireId(value.target.checkpointId) || !wireHead(value.target.head)) {
+      throw new Error('Invalid durability request.');
+    }
+    const target: SaveTarget = { token: value.target.token, checkpointId: value.target.checkpointId, head: value.target.head };
+    const result = await this.scheduleCheckpoint(target);
+    return { ...result, requestId: value.requestId };
+  }
+
+  private scheduleCheckpoint(target: SaveTarget) {
+    const existing = this.checkpointJobs.get(target.checkpointId);
+    if (existing && target.token === this.token && sameStructure(this.managedStore?.checkpointRecord(target.checkpointId)?.head, target.head)) {
+      return existing;
+    }
+    if (existing) return Promise.resolve(this.invalidatedTarget(target));
+    const task = this.serialize(() => this.writeCheckpoint(target));
+    this.checkpointJobs.set(target.checkpointId, task);
+    void task.then(() => this.checkpointJobs.delete(target.checkpointId), () => this.checkpointJobs.delete(target.checkpointId));
+    return task;
+  }
+
+  private invalidatedTarget(target: SaveTarget, message = 'This save target is no longer on the open document.'): DurabilityAck {
+    return { status: 'invalidated', requestId: '', target, message };
+  }
+
+  private async writeCheckpoint(target: SaveTarget): Promise<DurabilityAck> {
+    const store = this.managedStore;
+    if (!store || this.closed || target.token !== this.token) return this.invalidatedTarget(target);
+    const durable = (receiptId: string, checkpoint: StoredCheckpoint): DurabilityAck => ({
+      status: 'durable', requestId: '', target, receiptId, storage: checkpoint.recovery ? 'untitled-recovery' : 'named-file',
+    });
+    let writing = false;
+    try {
+      const checkpoint = store.checkpointRecord(target.checkpointId);
+      if (!checkpoint || checkpoint.token !== this.token || !sameStructure(checkpoint.head, target.head)) {
+        return this.invalidatedTarget(target);
+      }
+      if (checkpoint.receipt) return durable(checkpoint.receipt, checkpoint);
+      if (checkpoint.path !== this.path || checkpoint.head.revision !== this.revision) return this.invalidatedTarget(target);
+      if (checkpoint.recovery && !checkpoint.path) {
+        const ids = imageIds(checkpoint.board);
+        if (ids.some(id => !lookup(id)) || !await persistImages(ids)) throw new Error('Checkpoint images could not be stored.');
+        const receipt = store.completeCheckpoint(checkpoint.id, checkpoint.targetDigest!);
+        if (this.saveError) {
+          this.saveError = null;
+          this.changed();
+        }
+        return durable(receipt, checkpoint);
+      }
+      let accepted = this.accepted;
+      if (!checkpoint.path || !accepted) return this.invalidatedTarget(target);
+      if (checkpoint.head.generation < this.savedGeneration) {
+        return this.invalidatedTarget(target, 'A later document snapshot was saved before this target could be written.');
+      }
+      const current = await readBoardFile(checkpoint.path);
+      if (this.closed || checkpoint.head.revision !== this.revision || checkpoint.path !== this.path) return this.invalidatedTarget(target);
+      const raw = current.revision;
+      if (raw.digest === checkpoint.targetDigest) {
+        await syncParent(checkpoint.path);
+        const receipt = store.completeCheckpoint(checkpoint.id, raw.digest);
+        this.accepted = raw;
+        this.savedGeneration = checkpoint.head.generation;
+        this.saveError = null;
+        this.diskIssue = null;
+        this.changed();
+        return durable(receipt, checkpoint);
+      }
+      if (raw.digest !== accepted.digest && await this.restoreStagedPredecessor(raw)) accepted = raw;
+      if (raw.digest !== accepted.digest) {
+        this.localConflict();
+        this.changed();
+        return { status: 'failed', requestId: '', target, message: this.diskIssue!.message, retryable: true };
+      }
+      const canonical = serializeBoard(checkpoint.board);
+      const ids = imageIds(checkpoint.board);
+      if (raw.canonical === canonical && !needsImageRewrite(raw, ids)) {
+        store.stageCheckpoint(checkpoint.id, raw.digest, raw.digest);
+        const receipt = store.completeCheckpoint(checkpoint.id, raw.digest);
+        this.accepted = raw;
+        this.savedGeneration = checkpoint.head.generation;
+        this.saveError = null;
+        this.diskIssue = null;
+        this.changed();
+        return durable(receipt, checkpoint);
+      }
+      this.saving = writing = true;
+      this.changed();
+      const written = await writeBoardFile({ path: checkpoint.path, expected: { digest: raw.digest } }, canonical, ids, raw, checkpoint.path,
+        staged => store.stageCheckpoint(checkpoint.id, raw.digest, staged.digest));
+      if (this.closed) return this.invalidatedTarget(target);
+      await syncParent(checkpoint.path);
+      const receipt = store.completeCheckpoint(checkpoint.id, written.digest);
+      this.accepted = { ...written, canonical, board: checkpoint.board };
+      this.savedGeneration = checkpoint.head.generation;
+      this.saveError = null;
+      this.diskIssue = null;
+      return durable(receipt, checkpoint);
+    } catch (error) {
+      if (!this.closed) {
+        if (error instanceof TargetChanged) this.localConflict();
+        this.reportSaveError(error);
+      }
+      return { status: 'failed', requestId: '', target, message: errorMessage(error), retryable: !this.closed };
+    } finally {
+      if (writing && !this.closed) {
+        this.saving = false;
+        this.changed();
+      }
+    }
+  }
+
+  private async restoreStagedPredecessor(raw: Revision) {
+    if (!this.managedDirectory || !this.managedStore || !this.path || !this.accepted) return false;
+    const known = recognizeStagedLayout(this.managedDirectory, this.token, this.path, raw.digest, this.accepted.digest, this.revision);
+    if (!known || known.head.revision !== this.revision) return false;
+    await syncParent(this.path);
+    this.managedStore.completeCheckpoint(known.id, raw.digest);
+    this.accepted = raw;
+    this.savedGeneration = Math.max(this.savedGeneration, known.head.generation);
+    this.diskIssue = null;
+    this.saveError = null;
+    return true;
   }
 
   private changed() {
@@ -533,13 +951,18 @@ export class BoardFile {
     clearTimeout(this.watchTimer);
   }
 
+  keepManagedRecovery() { this.retainedManagedRecovery = true; }
+
   close() {
     if (this.closed) return;
+    if (this.path === null && this.managedStore && this.managedDirectory && !this.retainedManagedRecovery) {
+      retireUntitledLayoutRecovery(this.managedDirectory, this.managedStore.currentTrack);
+    }
     this.closed = true;
     this.stopWatching();
     // Normal leave sends an explicit finish. If the editor disappeared, only
     // finalize a board already saved; a discarded generation must stay off disk.
-    if (!this.dirty) this.finishTextEdit();
+    if (!this.dirty && !this.managedStore) this.finishTextEdit();
     this.history?.close();
   }
 
@@ -567,7 +990,7 @@ export class BoardFile {
   }
 
   private canAutosave() {
-    return !this.closed && this.autosavePauses === 0 && this.path !== null && (this.dirty || (!this.migrationPending && this.imageRewrite())) &&
+    return !this.managedStore && !this.closed && this.autosavePauses === 0 && this.path !== null && (this.dirty || (!this.migrationPending && this.imageRewrite())) &&
       !this.diskIssue && !this.saveError && !this.history?.error;
   }
 
@@ -594,6 +1017,7 @@ export class BoardFile {
 
   detachEditor() {
     this.active = false;
+    if (this.managedStore) return;
     this.finishTextEdit();
     if (this.pendingReload && !this.pendingReload.fenced) this.history?.record(this.board, true);
     this.pendingReload = null;
@@ -616,6 +1040,15 @@ export class BoardFile {
   }
 
   applyEditorUpdate(update: EditorUpdate) {
+    if (this.managedStore) {
+      if (!this.closed && update.token === this.token && update.revision === this.revision && update.generation === this.generation &&
+          update.board === undefined && update.textEdit === undefined && Number.isSafeInteger(update.activityVersion) &&
+          update.activityVersion >= this.activityVersion && typeof update.active === 'boolean') {
+        this.active = update.active;
+        this.activityVersion = update.activityVersion;
+      }
+      return;
+    }
     if (this.closed || update.token !== this.token || update.revision > this.revision ||
         !Number.isSafeInteger(update.generation) || update.generation < this.generation ||
         !Number.isSafeInteger(update.activityVersion) || update.activityVersion < this.activityVersion ||
@@ -662,6 +1095,7 @@ export class BoardFile {
   }
 
   acknowledgeReload(response: ReloadResponse) {
+    if (this.managedStore) return;
     if (this.closed || response.token !== this.token || response.revision !== this.revision ||
         !this.pendingReload) return;
     if (response.accepted) {
@@ -696,8 +1130,13 @@ export class BoardFile {
       ? this.pendingReload ?? { previous: this.accepted, board: this.board, fenced: false }
       : null;
     if (loadKind === 'use-disk') {
+      if (this.managedStore) this.managedStore.transaction(() => {
+        this.history!.recordDocument(revision.board, true);
+        this.managedStore!.sealScope(this.token);
+      });
+      else this.history?.record(revision.board, true);
+      this.layoutText = undefined;
       this.pendingTextEdit = null;
-      this.history?.record(revision.board, true);
     }
     this.accepted = revision;
     this.board = revision.board;
@@ -726,6 +1165,18 @@ export class BoardFile {
       const read = await readBoardFile(path, useDisk || this.migrationPending ? undefined : this.accepted);
       if (this.closed) return false;
       const incoming = read.revision;
+      if (this.recoveredCheckpoint) {
+        if (!useDisk || incoming.board.schemaVersion !== 2) return false;
+        const original = this.recoveredCheckpoint;
+        this.installRevision(incoming, 'use-disk');
+        retireNamedLayoutRecovery(this.managedDirectory!, path, original.token);
+        this.recoveredCheckpoint = undefined;
+        return true;
+      }
+      if (!useDisk && incoming.digest !== this.accepted.digest && await this.restoreStagedPredecessor(incoming)) {
+        this.changed();
+        return true;
+      }
       if (this.migrationPending && incoming.board.schemaVersion === 1) {
         if (incoming.digest !== this.legacyBackup?.digest) {
           this.localConflict();
@@ -792,6 +1243,15 @@ export class BoardFile {
 
   private async saveCurrent(automatic: boolean): Promise<WriteResult> {
     if (this.closed || !this.path || !this.accepted || (automatic && !this.canAutosave())) return 'blocked';
+    if (this.recoveredCheckpoint) {
+      try { await this.resumeRecoveredCheckpoint(); }
+      catch (error) { this.reportSaveError(error); return 'failed'; }
+    }
+    if (this.managedStore && this.latestTarget) {
+      const status = (await this.writeCheckpoint(this.latestTarget)).status;
+      if (status === 'failed') return 'failed';
+      if (status !== 'durable') return 'blocked';
+    }
     if (!await this.reconcile() || (automatic && !this.canAutosave())) return 'blocked';
     if (!this.dirty && !this.imageRewrite() && !this.migrationPending) {
       try { this.history?.flush(); } catch (error) { this.reportSaveError(error); return 'failed'; }
@@ -853,6 +1313,8 @@ export class BoardFile {
   private async write(destination: Destination, switchPath: boolean): Promise<WriteResult> {
     const generation = this.generation;
     const board = this.board;
+    const transfer = switchPath ? this.managedStore : undefined;
+    let landed: Written | undefined;
     let wroteDestination = false;
     try { this.history?.flush(); } catch (error) {
       this.failedDestination = switchPath ? destination : null;
@@ -869,6 +1331,7 @@ export class BoardFile {
       return 'saved';
     }
     this.saving = true;
+    this.writingManagedDestination = !!transfer;
     this.saveError = null;
     this.failedDestination = null;
     this.changed();
@@ -878,15 +1341,42 @@ export class BoardFile {
       const target = !switchPath && this.migrationPending
         ? { path: destination.path, expected: { digest: this.legacyBackup!.digest } }
         : destination;
-      const { digest, stamp, section } = await writeBoardFile(target, canonical, ids, switchPath ? undefined : this.accepted ?? undefined, this.path);
+      const checkpointId = transfer ? randomUUID() : undefined;
+      if (transfer && checkpointId) transfer.transaction(() => {
+        const history = this.history!;
+        const origin = history.bindingPath;
+        const scopes = history.prepareManagedTransfer(destination.path);
+        const recovery = origin === null ? history.prepareRecovery(board) : undefined;
+        const tokens = [this.token, ...(this.recoveredCheckpoint ? [this.recoveredCheckpoint.token] : [])];
+        transfer.journalCheckpoint({ id: checkpointId, token: this.token, head: { revision: this.revision, generation },
+          board, path: destination.path, predecessor: destination.expected.digest, targetDigest: null, receipt: null,
+          scopes });
+        transfer.journalTransfer(checkpointId, origin, tokens, recovery, scopes);
+      });
+      if (transfer && this.path === null) this.history!.preserveManagedRecovery();
+      landed = await writeBoardFile(target, canonical, ids, switchPath ? undefined : this.accepted ?? undefined, this.path,
+        transfer && checkpointId ? written => transfer.stageCheckpoint(checkpointId, target.expected.digest, written.digest) : undefined);
       if (this.closed) return 'blocked';
-      this.accepted = { digest, canonical, board, stamp, section };
+      if (transfer && checkpointId) {
+        await syncParent(destination.path);
+        transfer.transaction(() => {
+          this.history!.bindManaged(destination.path);
+          transfer.completeCheckpoint(checkpointId, landed!.digest);
+        });
+        this.latestTarget = undefined;
+      }
+      this.accepted = { ...landed, canonical, board };
       wroteDestination = true;
       this.savedGeneration = generation;
       this.diskIssue = null;
       if (switchPath) {
+        const recovery = this.recoveredCheckpoint;
+        if (recovery && this.path && this.managedDirectory) {
+          if (!transfer) retireNamedLayoutRecovery(this.managedDirectory, this.path, recovery.token);
+          this.recoveredCheckpoint = undefined;
+        }
         this.path = destination.path;
-        this.history?.bind(destination.path);
+        if (!transfer) this.history?.bind(destination.path);
         this.pendingReload = null;
         this.startWatching();
         // File bytes can be saved before SQLite binds the journal. Do not let Save-and-close discard it.
@@ -903,11 +1393,13 @@ export class BoardFile {
         if (await this.reconcile()) this.scheduleSave();
         return 'blocked';
       }
-      this.failedDestination = switchPath && !wroteDestination ? destination : null;
+      this.failedDestination = transfer && landed ? { path: destination.path, expected: { digest: landed.digest, stamp: landed.stamp } }
+        : switchPath && !wroteDestination ? destination : null;
       this.reportSaveError(error);
       return 'failed';
     } finally {
       this.saving = false;
+      this.writingManagedDestination = false;
       this.changed();
       if (this.generation > generation) this.scheduleSave();
     }
