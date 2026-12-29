@@ -81,6 +81,75 @@ test('midpoint attachments preserve a spread of branching and converging arrows'
   expect((await disk(file)).boxes).toEqual(boxes);
 });
 
+test('a near-equal detour uses roomy right-angle bends and an interior approach after movement', async ({ desk }, info) => {
+  const { page } = desk;
+  const file = path.join(desk.dir, 'Corner routing.whiteboard');
+  const board = {
+    schemaVersion: 1,
+    boxes: {
+      source: { x: 128, y: 67, text: 'node 1', width: 96 },
+      left: { x: 64, y: 168, text: 'node 2', width: 96 },
+      right: { x: 201, y: 168, text: 'node 3', width: 96 },
+      target: { x: 238, y: 266, text: 'asfdsadf', width: 120 },
+    },
+    arrows: {
+      edge0: { from: 'source', to: 'left' },
+      edge1: { from: 'source', to: 'right' },
+      edge4: { from: 'source', to: 'target' },
+    },
+  };
+  await replaceFile(file, JSON.stringify(board));
+  await desk.open(file);
+  const arrow = page.locator('[data-arrow-id="edge4"]');
+  await expect(arrow).toBeVisible();
+  async function verifyDetour() {
+    const d = (await arrow.getAttribute('d'))!;
+    const commands = d.split(' M ')[0].match(/[MLQ][^MLQ]*/g)!;
+    let at = { x: 0, y: 0 };
+    let lastStraight = 0;
+    let bends = 0;
+    const axisAligned = (a: Point, b: Point) => expect(Math.min(Math.abs(a.x - b.x), Math.abs(a.y - b.y))).toBeLessThan(0.000001);
+    for (const command of commands) {
+      const values = command.slice(1).trim().split(/\s+/).map(Number);
+      const first = { x: values[0], y: values[1] };
+      if (command.startsWith('L')) {
+        axisAligned(at, first);
+        lastStraight = Math.hypot(first.x - at.x, first.y - at.y);
+      } else if (command.startsWith('Q')) {
+        const end = { x: values[2], y: values[3] };
+        axisAligned(at, first);
+        axisAligned(first, end);
+        expect((first.x - at.x) * (end.x - first.x) + (first.y - at.y) * (end.y - first.y)).toBeCloseTo(0);
+        expect(Math.hypot(first.x - at.x, first.y - at.y)).toBeGreaterThanOrEqual(8);
+        expect(Math.hypot(end.x - first.x, end.y - first.y)).toBeGreaterThanOrEqual(8);
+        bends += 1;
+        at = end;
+        continue;
+      }
+      at = first;
+    }
+    expect(bends).toBeGreaterThan(0);
+    expect(lastStraight).toBeGreaterThanOrEqual(10.5);
+    const target = await page.locator('[data-box-id="target"]').evaluate(el => ({
+      x: parseFloat(el.style.left), y: parseFloat(el.style.top), h: parseFloat(el.style.height),
+    }));
+    expect(at.x).toBeCloseTo(target.x);
+    expect(at.y - target.y).toBeGreaterThan(8);
+    expect(target.y + target.h - at.y).toBeGreaterThan(8);
+    await verifyStroke(arrow, page.locator('[data-box-id="left"]'));
+    await verifyStroke(arrow, page.locator('[data-box-id="right"]'));
+    return d;
+  }
+  const initial = await verifyDetour();
+  await page.screenshot({ path: info.outputPath('corner-detour.png') });
+  board.boxes.source.x += 6;
+  board.boxes.target.x += 20;
+  board.boxes.target.y -= 4;
+  await replaceFile(file, JSON.stringify(board));
+  await expect(arrow).not.toHaveAttribute('d', initial);
+  await verifyDetour();
+});
+
 test('tree router shares bends between pointer previews and canvas selection', async ({ desk }) => {
   const { page } = desk;
   const file = path.join(desk.dir, 'Routing.whiteboard');
