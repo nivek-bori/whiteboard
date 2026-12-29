@@ -72,9 +72,22 @@ describe('connector routing', () => {
       const geometry = router.bound(from, target)!;
       expect(bends(geometry)).toBe(0);
       expect([geometry.start.x, geometry.end.x].sort((a, b) => a - b)).toEqual([224, 320]);
+      expect(geometry.start.y).toBeCloseTo(middle(from.rect).y);
+      expect(geometry.end.y).toBeCloseTo(middle(target.rect).y);
       assertEnds(geometry, from, target);
       assertClear(geometry, blockers, 7.25);
     }
+  });
+
+  it('keeps a short inset straight route when the midpoint would greatly lengthen it', () => {
+    const from = endpoint('source', 0, 0, 200, 200);
+    const to = endpoint('target', 201, 201, 200, 200);
+    const geometry = canvasArrowRouter([from, to], 1).bound(from, to)!;
+    expect(bends(geometry)).toBe(0);
+    expect(routeLength(geometry)).toBeLessThanOrEqual(20);
+    expect(span(geometry.start, { x: 200, y: 200 })).toBeGreaterThanOrEqual(9.25 - 1e-6);
+    expect(span(geometry.end, { x: 201, y: 201 })).toBeGreaterThanOrEqual(9.25 - 1e-6);
+    assertEnds(geometry, from, to);
   });
 
   it('finds a straight line through two narrow gates with both attachments in the interior', () => {
@@ -98,6 +111,7 @@ describe('connector routing', () => {
   it('uses a short safe detour for the lower target and reattaches to the current layout', () => {
     const boxes = [cornerSource, cornerTarget, ...nearCornerBlockers];
     const geometry = canvasArrowRouter(boxes, 1).bound(cornerSource, cornerTarget)!;
+    expect(geometry.end.y).toBeCloseTo(middle(cornerTarget.rect).y);
     expect(bends(geometry)).toBeGreaterThan(0);
     expect(bends(geometry)).toBeLessThanOrEqual(3);
     expect(span(geometry.pieces!.at(-2)!.end, geometry.end)).toBeGreaterThanOrEqual(10.5);

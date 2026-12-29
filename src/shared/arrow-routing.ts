@@ -66,7 +66,7 @@ function obstacleOnSegment(
     for (const item of index.items) {
       if (item.id === from || item.id === to || !segmentIntersectsRect(start, end, item.rect, padding)) continue;
       if (!found) return true;
-      found.add(item);
+      if (found.size < DISCOVERY_LIMIT) found.add(item);
       if (found.size >= DISCOVERY_LIMIT) return true;
       blocked = true;
     }
@@ -199,6 +199,10 @@ function sides(rect: Rect, aim: Point, cornerInset: number): Side[] {
 function attachment(side: Side, lambda: number): Point {
   return { ...side.natural, [side.tangent]: side.natural[side.tangent]
     + lambda * (side.middle[side.tangent] - side.natural[side.tangent]) };
+}
+
+function cornerDeficit(side: Side, point: Point): number {
+  return side.insetLambda > 0 ? distance(side.middle, point) : 0;
 }
 
 function incidence(side: Side, attachment: Point, away: Point): number {
@@ -344,6 +348,7 @@ type Candidate = {
   length: number;
   bends: number;
   corner: number;
+  inset: number;
   movement: number;
   angle: number;
 };
@@ -367,9 +372,10 @@ function bestDetour(candidates: readonly Candidate[]): Candidate | undefined {
 function bestAttachment(candidates: readonly Candidate[]): Candidate | undefined {
   const shortest = bestDetour(candidates);
   if (!shortest) return;
-  const clearCorners = candidates.filter(candidate => candidate.bends === shortest.bends
-    && candidate.corner <= EPSILON && candidate.length <= shortest.length * 1.25);
-  return bestDetour(clearCorners) ?? shortest;
+  const comparable = candidates.filter(candidate => candidate.bends === shortest.bends
+    && candidate.length <= shortest.length * 1.25);
+  const deficit = comparable.reduce((best, candidate) => Math.min(best, candidate.corner), Infinity);
+  return bestDetour(comparable.filter(candidate => candidate.corner <= deficit + EPSILON)) ?? shortest;
 }
 
 export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
@@ -408,12 +414,13 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
       const b = attachedSide(final, end, last);
       if (to && !b) return null;
       const movement = (side: Side, point: Point) => distance(side.natural, point);
-      const deficit = (side: Side, point: Point) =>
+      const inset = (side: Side, point: Point) =>
         Math.max(0, distance(side.natural, attachment(side, side.insetLambda)) - movement(side, point));
       return {
         angle: Math.min(incidence(a, start, first), b ? incidence(b, end, last) : Infinity),
         movement: movement(a, start) + (b ? movement(b, end) : 0),
-        corner: deficit(a, start) + (b ? deficit(b, end) : 0),
+        corner: cornerDeficit(a, start) + (b ? cornerDeficit(b, end) : 0),
+        inset: inset(a, start) + (b ? inset(b, end) : 0),
       };
     }
     function head(shaft: ArrowShaft): ArrowGeometry | null {
@@ -445,15 +452,31 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
     }
     function straight(): Candidate | undefined {
       const clipped = clipArrowShaft(from, to ?? { ...cursor, w: 0, h: 0 });
-      let best = clipped ? validate(clipped) : undefined;
-      if (best && best.corner <= EPSILON && best.movement <= EPSILON) return best;
+      const natural = clipped ? validate(clipped) : undefined;
+      if (natural && natural.corner <= EPSILON && natural.movement <= EPSILON) return natural;
       const c = center(from);
       if (distance(c, cursor) <= EPSILON) return;
       const pairs: [Side, Side | undefined][] = [];
+      const candidates: Candidate[] = natural ? [natural] : [];
+      let shortest = natural?.length ?? Infinity;
+      let shortestInset = natural && natural.inset <= EPSILON ? natural.length : Infinity;
       function consider(shaft: ArrowShaft) {
-        const shape = metadata(shaft);
-        if (!shape || (best && !better(shape.corner - best.corner, shape.movement - best.movement, best.angle - shape.angle))) return;
-        best = validate(shaft) ?? best;
+        if (distance(shaft.start, shaft.end) > Math.max(shortest, shortestInset) * 1.25) return;
+        const candidate = validate(shaft);
+        if (!candidate) return;
+        candidates.push(candidate);
+        shortest = Math.min(shortest, candidate.length);
+        if (candidate.inset <= EPSILON) shortestInset = Math.min(shortestInset, candidate.length);
+      }
+      function preferred() {
+        let best: Candidate | undefined;
+        const inset = Number.isFinite(shortestInset);
+        const limit = (inset ? shortestInset : shortest) * 1.25;
+        for (const candidate of candidates) {
+          if ((inset && candidate.inset > EPSILON) || candidate.length > limit) continue;
+          if (!best || better(candidate.corner - best.corner, candidate.movement - best.movement, best.angle - candidate.angle)) best = candidate;
+        }
+        return best;
       }
       for (const a of initial) {
         for (const b of to ? final : [undefined]) {
@@ -465,7 +488,7 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
           }
         }
       }
-      if (!best && discovered.size) {
+      if (!candidates.length && discovered.size) {
         const blockers: ArrowEndpoint[] = [];
         const selected = new Set<ArrowEndpoint>();
         for (const avoidCorners of [true, false]) {
@@ -480,12 +503,12 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
             for (const [a, b] of pairs) {
               for (const shaft of clearLineCells(a, b, cursor, blockers, padding, avoidCorners)) consider(shaft);
             }
-            if (best) return best;
+            if (candidates.length) return preferred();
             if (known === discovered.size || blockers.length === 24) break;
           }
         }
       }
-      return best;
+      return preferred();
     }
     function rounded(points: readonly Point[]): Candidate | undefined {
       const line = simplify(points);
@@ -524,7 +547,7 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
           if (!incidence(side, end, point) || !visible(end, point, !ending, ending)) continue;
           if (ending && (!head({ start: point, end }) || distance(point, end) < terminal + 2 - EPSILON)) continue;
           const movement = distance(side.natural, end);
-          const corner = Math.max(0, distance(side.natural, attachment(side, side.insetLambda)) - movement);
+          const corner = cornerDeficit(side, end);
           options.push({ point: end, corner, movement, length: distance(point, end) });
         }
       }
