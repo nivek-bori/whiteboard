@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { type Locator } from 'playwright';
-import { clipArrowShaft, quadraticChords, segmentIntersectsRect, type Point } from '../../src/shared/geometry';
+import { quadraticChords, segmentIntersectsRect, type Point, type Rect } from '../../src/shared/geometry';
 import { test, expect, disk, drag, interior, replaceFile } from './desktop';
 
 function svgPoints(d: string): Point[][] {
@@ -33,64 +33,100 @@ async function verifyStroke(path: Locator, obstacle: Locator) {
   }
 }
 
-test('midpoint attachments preserve a spread of branching and converging arrows', async ({ desk }, info) => {
+async function readRect(box: Locator): Promise<Rect> {
+  return box.evaluate(el => ({
+    x: parseFloat(el.style.left), y: parseFloat(el.style.top),
+    w: parseFloat(el.style.width), h: parseFloat(el.style.height),
+  }));
+}
+
+async function verifyEndpoints(path: Locator, source: Locator, target: Locator) {
+  const d = (await path.getAttribute('d'))!;
+  const commands = d.split(' M ')[0].match(/[MLQ][^MLQ]*/g)!;
+  const values = commands.map(command => command.slice(1).trim().split(/\s+/).map(Number));
+  const start = { x: values[0][0], y: values[0][1] };
+  let at = start;
+  let first: Point | undefined;
+  let last: Point | undefined;
+  for (let i = 1; i < commands.length; i += 1) {
+    const control = commands[i][0] === 'Q' ? { x: values[i][0], y: values[i][1] } : undefined;
+    const end = { x: values[i][control ? 2 : 0], y: values[i][control ? 3 : 1] };
+    const incoming = { x: (control ?? end).x - at.x, y: (control ?? end).y - at.y };
+    const outgoing = { x: end.x - (control ?? at).x, y: end.y - (control ?? at).y };
+    if (!first && Math.hypot(incoming.x, incoming.y) > 1e-9) first = incoming;
+    if (Math.hypot(outgoing.x, outgoing.y) > 1e-9) last = outgoing;
+    at = end;
+  }
+  expect(first).toBeDefined();
+  expect(last).toBeDefined();
+  const from = await readRect(source);
+  const to = await readRect(target);
+  function verify(point: Point, outward: Point, box: Rect, other: Rect) {
+    const cx = box.x + box.w / 2, cy = box.y + box.h / 2;
+    const dx = other.x + other.w / 2 - cx, dy = other.y + other.h / 2 - cy;
+    const sides = [
+      { vertical: true, edge: box.x, normal: -1 },
+      { vertical: true, edge: box.x + box.w, normal: 1 },
+      { vertical: false, edge: box.y, normal: -1 },
+      { vertical: false, edge: box.y + box.h, normal: 1 },
+    ];
+    const valid = sides.some(side => {
+      if (Math.abs((side.vertical ? point.x : point.y) - side.edge) > 0.001) return false;
+      const normal = side.normal * (side.vertical ? outward.x : outward.y);
+      const tangent = side.vertical ? outward.y : outward.x;
+      if (Math.atan2(normal, Math.abs(tangent)) * 180 / Math.PI <= 40) return false;
+      const low = side.vertical ? box.y : box.x;
+      const span = side.vertical ? box.h : box.w;
+      const midpoint = low + span / 2;
+      const denominator = side.normal * (side.vertical ? dx : dy);
+      const projected = Math.abs(denominator) < 1e-9 ? midpoint
+        : midpoint + (side.vertical ? dy : dx) * (side.vertical ? box.w : box.h) / 2 / denominator;
+      const natural = Math.max(low, Math.min(low + span, projected));
+      const position = side.vertical ? point.y : point.x;
+      return position >= Math.min(natural, midpoint) - 0.001 && position <= Math.max(natural, midpoint) + 0.001;
+    });
+    expect(valid, JSON.stringify({ point, outward, box, other })).toBe(true);
+  }
+  verify(start, first!, from, to);
+  verify(at, { x: -last!.x, y: -last!.y }, to, from);
+  return { d, start, end: at, bends: commands.filter(command => command[0] === 'Q').length };
+}
+
+test('branching and converging arrows obey current-layout endpoint rules without moving items', async ({ desk }) => {
   const { page } = desk;
-  const file = path.join(desk.dir, 'Midpoint attachments.whiteboard');
+  const file = path.join(desk.dir, 'Endpoint rules.whiteboard');
   const boxes = {
     hub: { x: 100, y: 40, text: 'Shared starting point\nSeveral paths leave this item\nEach keeps its own position', width: 380 },
     ...Object.fromEntries([-180, -10, 160, 330, 500].map((x, i) => [
-      `target${i}`, { x, y: 350, text: ['Research', 'Sketches', 'Prototype', 'Feedback', 'Delivery'][i], width: 140 },
+      'target' + i, { x, y: 350, text: ['Research', 'Sketches', 'Prototype', 'Feedback', 'Delivery'][i], width: 140 },
     ])),
   };
-  const arrows = Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`edge${i}`, { from: 'hub', to: `target${i}` }]));
+  const arrows = Object.fromEntries(Array.from({ length: 5 }, (_, i) => ['edge' + i, { from: 'hub', to: 'target' + i }]));
   const board = { schemaVersion: 1, boxes, arrows };
   await replaceFile(file, JSON.stringify(board));
   await desk.open(file);
   await expect(desk.arrows).toHaveCount(5);
-  const rect = (id: string) => page.locator(`[data-box-id="${id}"]`).evaluate(el => ({
-    x: parseFloat(el.style.left), y: parseFloat(el.style.top),
-    w: parseFloat(el.style.width), h: parseFloat(el.style.height),
-  }));
-  const hub = await rect('hub');
-  const midpoint = hub.x + hub.w / 2;
-  const starts: Point[] = [];
-  const oldStarts: Point[] = [];
-  for (let i = 0; i < 5; i += 1) {
-    const old = clipArrowShaft(hub, await rect(`target${i}`))!;
-    const shaft = svgPoints((await page.locator(`[data-arrow-id="edge${i}"]`).getAttribute('d'))!)[0];
-    expect(shaft).toHaveLength(2);
-    expect(shaft[0].y).toBeCloseTo(hub.y + hub.h);
-    expect(Math.abs(shaft[0].x - midpoint)).toBeLessThan(Math.abs(old.start.x - midpoint));
-    starts.push(shaft[0]);
-    oldStarts.push(old.start);
-    if (i) expect(starts[i].x - starts[i - 1].x).toBeGreaterThan((oldStarts[i].x - oldStarts[i - 1].x) / 2);
-  }
-  await page.getByRole('button', { name: /^Zoom \d+%$/ }).click();
-  await page.getByRole('button', { name: 'Fit', exact: true }).click();
-  await page.screenshot({ path: info.outputPath('midpoint-branching.png') });
+  const box = (id: string) => page.locator('[data-box-id="' + id + '"]');
+  for (let i = 0; i < 5; i += 1) await verifyEndpoints(page.locator('[data-arrow-id="edge' + i + '"]'), box('hub'), box('target' + i));
+  const before = (await desk.arrows.first().getAttribute('d'))!;
   await replaceFile(file, JSON.stringify({ ...board, arrows: Object.fromEntries(
     Object.entries(arrows).map(([id, edge]) => [id, { from: edge.to, to: edge.from }]),
   ) }));
-  for (let i = 0; i < 5; i += 1) {
-    await expect.poll(async () => {
-      const shaft = svgPoints((await page.locator(`[data-arrow-id="edge${i}"]`).getAttribute('d'))!)[0];
-      const end = shaft.at(-1)!;
-      return Math.hypot(end.x - starts[i].x, end.y - starts[i].y);
-    }).toBeLessThan(0.000001);
-  }
+  await expect(desk.arrows.first()).not.toHaveAttribute('d', before);
+  for (let i = 0; i < 5; i += 1) await verifyEndpoints(page.locator('[data-arrow-id="edge' + i + '"]'), box('target' + i), box('hub'));
   expect((await disk(file)).boxes).toEqual(boxes);
 });
 
-test('a near-equal detour uses roomy right-angle bends and an interior approach after movement', async ({ desk }, info) => {
+test('the reported staircase becomes straight with inward valid endpoints', async ({ desk }, info) => {
   const { page } = desk;
-  const file = path.join(desk.dir, 'Corner routing.whiteboard');
+  const file = path.join(desk.dir, 'Straight first.whiteboard');
   const board = {
     schemaVersion: 1,
     boxes: {
       source: { x: 128, y: 67, text: 'node 1', width: 96 },
       left: { x: 64, y: 168, text: 'node 2', width: 96 },
-      right: { x: 201, y: 168, text: 'node 3', width: 96 },
-      target: { x: 238, y: 266, text: 'asfdsadf', width: 120 },
+      right: { x: 176, y: 168, text: 'node 3', width: 96 },
+      target: { x: 320, y: 145, text: 'asfdsadf', width: 120 },
     },
     arrows: {
       edge0: { from: 'source', to: 'left' },
@@ -101,53 +137,49 @@ test('a near-equal detour uses roomy right-angle bends and an interior approach 
   await replaceFile(file, JSON.stringify(board));
   await desk.open(file);
   const arrow = page.locator('[data-arrow-id="edge4"]');
+  const source = page.locator('[data-box-id="source"]');
+  const target = page.locator('[data-box-id="target"]');
   await expect(arrow).toBeVisible();
-  async function verifyDetour() {
-    const d = (await arrow.getAttribute('d'))!;
-    const commands = d.split(' M ')[0].match(/[MLQ][^MLQ]*/g)!;
-    let at = { x: 0, y: 0 };
-    let lastStraight = 0;
-    let bends = 0;
-    const axisAligned = (a: Point, b: Point) => expect(Math.min(Math.abs(a.x - b.x), Math.abs(a.y - b.y))).toBeLessThan(0.000001);
-    for (const command of commands) {
-      const values = command.slice(1).trim().split(/\s+/).map(Number);
-      const first = { x: values[0], y: values[1] };
-      if (command.startsWith('L')) {
-        axisAligned(at, first);
-        lastStraight = Math.hypot(first.x - at.x, first.y - at.y);
-      } else if (command.startsWith('Q')) {
-        const end = { x: values[2], y: values[3] };
-        axisAligned(at, first);
-        axisAligned(first, end);
-        expect((first.x - at.x) * (end.x - first.x) + (first.y - at.y) * (end.y - first.y)).toBeCloseTo(0);
-        expect(Math.hypot(first.x - at.x, first.y - at.y)).toBeGreaterThanOrEqual(8);
-        expect(Math.hypot(end.x - first.x, end.y - first.y)).toBeGreaterThanOrEqual(8);
-        bends += 1;
-        at = end;
-        continue;
-      }
-      at = first;
-    }
-    expect(bends).toBeGreaterThan(0);
-    expect(lastStraight).toBeGreaterThanOrEqual(10.5);
-    const target = await page.locator('[data-box-id="target"]').evaluate(el => ({
-      x: parseFloat(el.style.left), y: parseFloat(el.style.top), h: parseFloat(el.style.height),
-    }));
-    expect(at.x).toBeCloseTo(target.x);
-    expect(at.y - target.y).toBeGreaterThan(8);
-    expect(target.y + target.h - at.y).toBeGreaterThan(8);
-    await verifyStroke(arrow, page.locator('[data-box-id="left"]'));
-    await verifyStroke(arrow, page.locator('[data-box-id="right"]'));
-    return d;
-  }
-  const initial = await verifyDetour();
-  await page.screenshot({ path: info.outputPath('corner-detour.png') });
-  board.boxes.source.x += 6;
-  board.boxes.target.x += 20;
-  board.boxes.target.y -= 4;
+  const first = await verifyEndpoints(arrow, source, target);
+  expect(first.bends).toBe(0);
+  await page.screenshot({ path: info.outputPath('straight-first-routing.png') });
+  board.boxes.target.x += 12;
+  board.boxes.target.y += 4;
   await replaceFile(file, JSON.stringify(board));
-  await expect(arrow).not.toHaveAttribute('d', initial);
-  await verifyDetour();
+  await expect(arrow).not.toHaveAttribute('d', first.d);
+  expect((await verifyEndpoints(arrow, source, target)).bends).toBe(0);
+});
+
+test('obstructed routes keep valid endpoints and immediately simplify when the corridor clears', async ({ desk }, info) => {
+  const { page } = desk;
+  const file = path.join(desk.dir, 'Detour rules.whiteboard');
+  const board = {
+    schemaVersion: 1,
+    boxes: {
+      source: { x: 128, y: 67, text: 'node 1', width: 96 },
+      left: { x: 64, y: 168, text: 'node 2', width: 96 },
+      right: { x: 201, y: 168, text: 'node 3', width: 96 },
+      target: { x: 238, y: 266, text: 'asfdsadf', width: 120 },
+    },
+    arrows: { edge: { from: 'source', to: 'target' } },
+  };
+  await replaceFile(file, JSON.stringify(board));
+  await desk.open(file);
+  const arrow = desk.arrows.first();
+  const box = (id: string) => page.locator('[data-box-id="' + id + '"]');
+  await expect(arrow).toBeVisible();
+  const initial = await verifyEndpoints(arrow, box('source'), box('target'));
+  expect(initial.bends).toBeGreaterThan(0);
+  expect(initial.bends).toBeLessThanOrEqual(3);
+  await verifyStroke(arrow, box('left'));
+  await verifyStroke(arrow, box('right'));
+  await page.screenshot({ path: info.outputPath('minimal-detour-routing.png') });
+  board.boxes.right.x = 176;
+  board.boxes.target.x = 320;
+  board.boxes.target.y = 145;
+  await replaceFile(file, JSON.stringify(board));
+  await expect(arrow).not.toHaveAttribute('d', initial.d);
+  expect((await verifyEndpoints(arrow, box('source'), box('target'))).bends).toBe(0);
 });
 
 test('tree router shares bends between pointer previews and canvas selection', async ({ desk }) => {

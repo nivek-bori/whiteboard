@@ -1,5 +1,7 @@
 # Optional orthogonal detours and gentle terminal turns
 
+> Superseded by [Unified arrow routing rules](ARROW_ROUTING_RULES_PLAN.md). This file records the earlier implementation.
+
 ## Confirmed scope
 
 - “Rapid acceleration” means the abrupt curve near the arrowhead, not animation timing.

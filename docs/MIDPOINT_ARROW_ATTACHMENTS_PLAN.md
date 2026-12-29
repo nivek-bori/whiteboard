@@ -1,5 +1,7 @@
 # Midpoint arrow attachments
 
+> Superseded by [Unified arrow routing rules](ARROW_ROUTING_RULES_PLAN.md). This file records the earlier implementation.
+
 ## Confirmed behavior
 
 Kevin clarified on December 28: shift existing attachments toward their side midpoint without crowding; shifts may be large. Entry and exit arrows may overlap. Preserve a distributed set of attachment positions rather than snapping arrows to one midpoint or a narrow central band.
