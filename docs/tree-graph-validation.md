@@ -70,3 +70,10 @@
 - Independent activation review found two blockers: Electron had already applied the requested profile before the isolation comparison, and normal launch could discard an untitled v2 workspace reference. Both were fixed and passed 24 focused tests plus independent startup/recovery probes.
 - The clean committed `9ea43f7` app passed all three packaged flows using the corrected test harness: legacy conversion/Save/reopen/raw preview/restore and downgrade fence; ordinary v1 edit/Save; mixed-workspace normal close followed by exact v2 journal recovery. Renderer errors were empty. The final flow explicitly selects the existing Keep in Workspace dialog and verifies the original SQLite track remains referenced.
 - Proof files are in the session scratch `v2-history/verified-package`: actual migrated-open screenshot, exact original-byte backup, backup receipt, and saved v2 file. Normal launches still use v1; production physics and release/pose persistence remain disabled.
+
+## Reviewed Phase 3 solver adapter and pure runtime
+
+- Solver adapter source: `f01a30a`. All 44 focused checks passed. Independent review exercised 35 strained split cases, snapshot reuse/mutation, passive measurement and unrelated-component stability. Removed or reversed unilateral order forces and split-component net forces are not retained as perpetual motion.
+- Runtime source: `5cd9078`. Fifteen runtime tests plus 22 solver checks passed. Independent probes confirmed callback-to-callback elapsed time, native text identity through topology edits, exact anchors for new text nodes, order-preserving geometry resize, and actions without a scoped binding.
+- The committed runtime is not attached to production editing. Renderer integration, shared resize-size overlays and main durability/recovery are later changes with their own audit gates; these results do not certify them.
+- Clean `5cd9078` typecheck and arm64 package passed. The signed runtime variation ZIP passed integrity checking; SHA-256 `d41b77ba4b4bfbcbb7f7c29bfffd2878f88fdaae8019ba0290987aa3a1fc843d`. It retains normal launch behavior and does not claim live physics verification.

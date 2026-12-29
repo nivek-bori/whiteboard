@@ -5,6 +5,7 @@
 - Approved source: [Tree graph plan](https://app.blob.cloud/artifacts/tree-graph-plan-33ofb5jrgupjade2), version 1, retrieved 2026-12-28.
 - Full source retained in `TREE_GRAPH_IMPLEMENTATION_PLAN.md`.
 - Phase 1 branch: `feat/tree-graph-layout`; Phase 2 stack: `feat/tree-graph-model`.
+- Phase 3 stack: `feat/tree-graph-runtime`. Draft reviews are #5, #6 and #7 respectively; no merge has been requested.
 - Starting revision: `e1dd6f1`; the plan inspected `0c054c59`.
 - Baseline difference: indented-list cursor fixes and their tests/docs. Preserve these changes.
 - Current code supports `WHITEBOARD_E2E_BACKGROUND=1` when an isolated profile is supplied, contrary to the plan's caution; verified in `src/main/index.ts` and existing desktop tests.
@@ -39,6 +40,8 @@ The three prototype workstreams own separate files. Packaging and git commits ar
 ## Integration gates
 
 - Phase 2 foundation is staged behind isolated developer activation following the history/version inspection. Shared-child ordering interaction remains under review before final production activation.
+- Phase 2 packaged migration, ordinary v1 editing, and mixed-workspace recovery checks passed against application source `9ea43f7` with the final test harness in `f67aa4b`.
+- The committed Phase 3 runtime core passed independent review. Renderer integration and Phase 4 main persistence remain separate, uncommitted work pending full audits and packaged checks.
 - Phase 4 must establish immediate release durability and same-action pose amendments before feature activation.
 - Phase 5 must address safe-route completeness beyond the current waypoint cap and preserve continuous picking.
 - Phases 6–7 require packaged evidence; solver-only timings never establish renderer performance.
@@ -48,6 +51,7 @@ The three prototype workstreams own separate files. Packaging and git commits ar
 - Build each completed code iteration serially using Electron Forge.
 - Phase 1 variation: `/Users/kevinboriboonsomsin/Github/whiteboard/whiteboard_tree-graph-layout.app` and the corresponding `.zip`.
 - Phase 2 variation: `/Users/kevinboriboonsomsin/Github/whiteboard/whiteboard_tree-graph-model.app` and the corresponding `.zip`.
+- Phase 3 variation: `/Users/kevinboriboonsomsin/Github/whiteboard/whiteboard_tree-graph-runtime.app` and the corresponding `.zip`. Current reviewed exports keep live layout disabled.
 - Preserve the ordinary Whiteboard app and all user boards/history.
 - Use isolated profiles and synthetic fixture copies for verification.
 - Record actual source revision and checksums at delivery.
