@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -6,7 +6,7 @@ import { test, expect } from '@playwright/test';
 import { _electron as electron, type ElectronApplication } from 'playwright';
 import { BoardHistory } from '../../src/main/board-history';
 import { HistorySession } from '../../src/main/history-session';
-import { saveWorkspace } from '../../src/main/workspace-session';
+import { readWorkspace, saveWorkspace } from '../../src/main/workspace-session';
 import { firstPane, splitPane } from '../../src/shared/pane-layout';
 import type { ActiveBoard, LegacyBoard } from '../../src/shared/board';
 import { binary, Desktop, disk } from './desktop';
@@ -68,18 +68,24 @@ test('isolated v2 opens legacy cycles without writing, saves, reopens, and resto
     expect(await readFile(backup, 'utf8')).toBe(original);
     await expect(desk.page.locator('.pane-error')).toContainText('ca (cycle)');
     await expect(desk.page.locator('.pane-error')).toContainText(backup);
-    await info.attach('migrated-open', { body: await desk.page.screenshot(), contentType: 'image/png' });
-    await info.attach('original-source-backup.whiteboard', { body: await readFile(backup), contentType: 'application/json' });
-    await info.attach('backup-receipt.json', {
-      body: await readFile(join(historyDirectory, backupDirectory, 'receipt.json')), contentType: 'application/json',
-    });
+    const screenshot = info.outputPath('migrated-open.png');
+    const originalBackup = info.outputPath('original-source-backup.whiteboard');
+    const receipt = info.outputPath('backup-receipt.json');
+    await desk.page.screenshot({ path: screenshot });
+    await copyFile(backup, originalBackup);
+    await copyFile(join(historyDirectory, backupDirectory, 'receipt.json'), receipt);
+    await info.attach('migrated-open', { path: screenshot, contentType: 'image/png' });
+    await info.attach('original-source-backup.whiteboard', { path: originalBackup, contentType: 'application/json' });
+    await info.attach('backup-receipt.json', { path: receipt, contentType: 'application/json' });
     const snapshot = new DatabaseSync(join(historyDirectory, backupDirectory, 'board-history.sqlite'), { readOnly: true });
     try { expect(snapshot.prepare('SELECT name FROM marker WHERE id=?').get(marker.id)?.name).toBe(marker.name); }
     finally { snapshot.close(); }
 
     await desk.menu('Save');
     await expect.poll(() => disk(file)).toEqual(migrated);
-    await info.attach('saved-v2.whiteboard', { body: await readFile(file), contentType: 'application/json' });
+    const savedV2 = info.outputPath('saved-v2.whiteboard');
+    await copyFile(file, savedV2);
+    await info.attach('saved-v2.whiteboard', { path: savedV2, contentType: 'application/json' });
     await close();
     desk = await open(false);
     await expect(desk.page.locator('[data-box-id="a"]')).toBeVisible();
@@ -223,7 +229,20 @@ test('ordinary close preserves a mixed workspace and the isolated launch recover
       if (!state) throw new Error('Missing recovered v2 whiteboard.');
       return window.boardHistory.preview(state.token, id);
     }, marker.id)).toEqual(active);
+    await app.evaluate(({ dialog }) => {
+      dialog.showMessageBox = async (first: Electron.BaseWindow | Electron.MessageBoxOptions, options?: Electron.MessageBoxOptions) => {
+        const response = (options ?? first as Electron.MessageBoxOptions).buttons?.indexOf('Keep in Workspace') ?? -1;
+        if (response < 0) throw new Error('Recovered v2 whiteboard could not be kept in the workspace.');
+        return { response, checkboxChecked: false };
+      };
+    });
     await close();
+    const recovered = readWorkspace(profile).session?.documents.find(document => !('path' in document));
+    expect(recovered).toMatchObject({ board: active, history: { track: identity.track } });
+    const persisted = new DatabaseSync(join(journalDir, 'board-history.sqlite'), { readOnly: true });
+    try {
+      expect(persisted.prepare('SELECT track FROM recovery WHERE document=?').get(recovered!.id)?.track).toBe(identity.track);
+    } finally { persisted.close(); }
     expect(pageErrors).toEqual([]);
     passed = true;
   } finally {
