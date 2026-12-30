@@ -1,6 +1,6 @@
 import { test as base, expect } from '@playwright/test';
 import { _electron as electron, type ElectronApplication, type Locator, type Page } from 'playwright';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { parseBoardFile, type Board } from '../../src/shared/board';
@@ -62,10 +62,13 @@ export class Desktop {
     return file;
   }
   async open(file: string) {
-    await this.app.evaluate(({dialog}, filePath) => {
-      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] });
-    }, file);
-    await this.menu('Open');
+    file = await realpath(file);
+    await this.app.evaluate(({dialog}, folder) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] });
+    }, path.dirname(file));
+    await this.menu('Add Folder');
+    await expect.poll(async () => (await this.page.evaluate(() => window.boardLibrary.list())).entries.some(entry => entry.path === file)).toBe(true);
+    await this.page.evaluate(file => window.boardLibrary.open(file), file);
   }
 }
 

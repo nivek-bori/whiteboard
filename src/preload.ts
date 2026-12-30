@@ -37,6 +37,7 @@ const bridge: BoardBridge = {
   focusPane: (paneId) => { ipcRenderer.sendSync(ipc.focusPane, paneId); },
   closePane: (paneId) => ipcRenderer.invoke(ipc.closePane, paneId),
   onState: (callback) => subscribe(ipc.state, callback),
+  onFocusPane: (callback) => subscribe(ipc.focusPane, callback),
   onPaneReplace: (callback) => subscribe(ipc.paneReplace, callback),
   onEditorRequest: (callback) => subscribe(ipc.editor, callback),
   onEdit: (callback) => subscribe<NativeEdit>(ipc.edit, ({ action, paneId, holdId }) => callback(action, paneId, holdId)),

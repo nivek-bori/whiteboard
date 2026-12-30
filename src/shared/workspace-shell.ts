@@ -139,6 +139,7 @@ export function isNativeEditAction(value: unknown): value is NativeEditAction {
 }
 
 const reservedShortcuts = new Map([
+  ['CommandOrControl+Shift+N', 'New Window'],
   [settingsShortcut, 'Settings'],
   [primary + 'O', 'Open'],
   [primary + 'S', 'Save'],

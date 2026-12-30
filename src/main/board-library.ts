@@ -6,6 +6,7 @@ import { dialog, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'el
 import { boardLibraryIpc, type BoardCatalog, type BoardCatalogEntry } from '../shared/board-library';
 import { isPaneId, type WindowState } from '../shared/ipc';
 const maxRecent = 100;
+const profiles = new Map<string, { profile: Promise<CatalogProfile>; queue: Promise<unknown> }>();
 
 interface CatalogProfile {
   recent: string[];
@@ -19,6 +20,7 @@ interface CurrentBoard {
 }
 
 interface BoardLibraryOptions {
+  ipc?: Electron.IpcMain;
   userData: string;
   window(): BrowserWindow | null;
   trusted(event: IpcMainInvokeEvent): boolean;
@@ -81,16 +83,20 @@ async function isMissingBoard(path: string): Promise<boolean> {
   }
 }
 
-export function initBoardLibrary({ userData, window, trusted, open: openDocument, attach, current }: BoardLibraryOptions) {
+export function initBoardLibrary({ ipc = ipcMain, userData, window, trusted, open: openDocument, attach, current }: BoardLibraryOptions) {
   const profilePath = join(userData, 'board-library.json');
-  const profile = readProfile(profilePath);
+  let shared = profiles.get(profilePath);
+  if (!shared) {
+    shared = { profile: readProfile(profilePath), queue: Promise.resolve() };
+    profiles.set(profilePath, shared);
+  }
+  const store = shared;
   const filenameOrder = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
   let permitted = new Set<string>();
-  let profileQueue: Promise<unknown> = Promise.resolve();
 
   function withProfile<T>(operation: (stored: CatalogProfile) => Promise<T>): Promise<T> {
-    const result = profileQueue.then(async () => operation(await profile));
-    profileQueue = result.catch(() => {});
+    const result = store.queue.then(async () => operation(await store.profile));
+    store.queue = result.catch(() => {});
     return result;
   }
 
@@ -177,7 +183,7 @@ export function initBoardLibrary({ userData, window, trusted, open: openDocument
     return { entries, unavailableFolders: unavailableFolders.map(path => boardDisplayPath(path)) };
   }
 
-  ipcMain.handle(boardLibraryIpc.list, (event) => {
+  ipc.handle(boardLibraryIpc.list, (event) => {
     if (!trusted(event)) return { entries: [], unavailableFolders: [] };
     return withProfile(scan);
   });
@@ -213,7 +219,7 @@ export function initBoardLibrary({ userData, window, trusted, open: openDocument
     return true;
   }
 
-  ipcMain.handle(boardLibraryIpc.open, async (event, path: unknown) => {
+  ipc.handle(boardLibraryIpc.open, async (event, path: unknown) => {
     if (!trusted(event) || typeof path !== 'string') return false;
     const origin = current?.();
     if (!await isAvailable(path)) return false;
@@ -222,7 +228,7 @@ export function initBoardLibrary({ userData, window, trusted, open: openDocument
     return opened;
   });
 
-  ipcMain.handle(boardLibraryIpc.attach, async (event, path: unknown, paneId: unknown) => {
+  ipc.handle(boardLibraryIpc.attach, async (event, path: unknown, paneId: unknown) => {
     if (!trusted(event) || !isPaneId(paneId) || typeof path !== 'string' || !await isAvailable(path)) {
       throw new Error('This whiteboard is unavailable.');
     }

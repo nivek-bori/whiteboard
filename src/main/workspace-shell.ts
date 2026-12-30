@@ -38,7 +38,8 @@ function readShortcuts(userData: string): WorkspaceShortcuts {
       candidate[action] = value;
     }
     // Pane numbers are now fixed commands; migrate only the bindings they displace.
-    const displaced = isMac ? shortcutActions.filter(action => isPaneShortcut(candidate[action])) : [];
+    const displaced = shortcutActions.filter(action => candidate[action] === 'CommandOrControl+Shift+N' ||
+      (isMac && isPaneShortcut(candidate[action])));
     for (const action of displaced) {
       const alternatives = [defaults[action], ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(key => `CommandOrControl+Alt+Shift+${key}`)];
       const replacement = alternatives.find(value => validateShortcut(action, value, candidate, isMac).ok);
@@ -94,13 +95,14 @@ interface ShortcutRepeat {
 }
 
 interface WorkspaceShellOptions {
+  ipc?: Electron.IpcMain;
   userData: string;
   window: () => BrowserWindow | null;
   trusted: (event: IpcMainInvokeEvent) => boolean;
   refreshMenu: () => void;
 }
 
-export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: WorkspaceShellOptions) {
+export function initWorkspaceShell({ ipc = ipcMain, userData, window, trusted, refreshMenu }: WorkspaceShellOptions) {
   let shortcuts = readShortcuts(userData);
   let recording: WebContents | null = null;
   let zen = false;
@@ -138,12 +140,12 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
     else target.webContents.send(workspaceShellChannels.toggle, command);
   }
 
-  ipcMain.handle(workspaceShellChannels.getShortcuts, (event) => {
+  ipc.handle(workspaceShellChannels.getShortcuts, (event) => {
     if (!trusted(event)) throw new Error('Whiteboard renderer unavailable.');
     return shortcuts;
   });
 
-  ipcMain.handle(workspaceShellChannels.setShortcut, (event, action: unknown, value: unknown): ChatShortcutResult => {
+  ipc.handle(workspaceShellChannels.setShortcut, (event, action: unknown, value: unknown): ChatShortcutResult => {
     if (!trusted(event)) throw new Error('Whiteboard renderer unavailable.');
     if (typeof action !== 'string' || !Object.hasOwn(shortcutNames, action)) {
       return { ok: false, error: 'Unknown shortcut action.' };
@@ -163,21 +165,21 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
     return result;
   });
 
-  ipcMain.handle(workspaceShellChannels.setZen, (event, value: unknown) => {
+  ipc.handle(workspaceShellChannels.setZen, (event, value: unknown) => {
     if (!trusted(event) || typeof value !== 'boolean') throw new Error('Whiteboard renderer unavailable.');
     if (value === zen) return;
     zen = value;
     refreshMenu();
   });
 
-  ipcMain.handle(workspaceShellChannels.setTypewriter, (event, value: unknown) => {
+  ipc.handle(workspaceShellChannels.setTypewriter, (event, value: unknown) => {
     if (!trusted(event) || typeof value !== 'boolean') throw new Error('Whiteboard renderer unavailable.');
     if (value === typewriter) return;
     typewriter = value;
     refreshMenu();
   });
 
-  ipcMain.handle(workspaceShellChannels.setTextWidthState, (event, value: unknown) => {
+  ipc.handle(workspaceShellChannels.setTextWidthState, (event, value: unknown) => {
     if (!trusted(event) || (value !== null && value !== 'fixed' && value !== 'flexible' && value !== 'mixed')) {
       throw new Error('Whiteboard renderer unavailable.');
     }
@@ -186,7 +188,7 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
     refreshMenu();
   });
 
-  ipcMain.handle(workspaceShellChannels.setShortcutRecording, (event, value: unknown) => {
+  ipc.handle(workspaceShellChannels.setShortcutRecording, (event, value: unknown) => {
     if (!trusted(event) || typeof value !== 'boolean') throw new Error('Whiteboard renderer unavailable.');
     const contents = event.sender;
     if (!value) {
@@ -209,12 +211,12 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
     contents.setIgnoreMenuShortcuts(true);
   });
 
-  ipcMain.handle(workspaceShellChannels.nativeEdit, (event, action: unknown) => {
+  ipc.handle(workspaceShellChannels.nativeEdit, (event, action: unknown) => {
     if (!trusted(event) || !isNativeEditAction(action)) throw new Error('Whiteboard renderer unavailable.');
     if (event.sender !== recording) event.sender[action]();
   });
 
-  ipcMain.handle(workspaceShellChannels.learnSpelling, (event, word: unknown) => {
+  ipc.handle(workspaceShellChannels.learnSpelling, (event, word: unknown) => {
     if (!trusted(event) || typeof word !== 'string' || !word || word.length > 128 || /[\s\p{Cc}\p{Cf}]/u.test(word)) {
       throw new Error('Invalid spelling word.');
     }
@@ -227,6 +229,10 @@ export function initWorkspaceShell({ userData, window, trusted, refreshMenu }: W
   });
 
   return {
+    refreshPreferences() {
+      shortcuts = readShortcuts(userData);
+      window()?.webContents.send(workspaceShellChannels.shortcutsChanged, shortcuts);
+    },
     attachSpellingContext(target: BrowserWindow) {
       const contents = target.webContents;
       contents.on('context-menu', (_event, params) => {

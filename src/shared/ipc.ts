@@ -110,6 +110,7 @@ export interface BoardBridge {
   focusPane(paneId: string | null): void;
   closePane(paneId: string): Promise<boolean>;
   onState(callback: (state: WindowState) => void): () => void;
+  onFocusPane(callback: (paneId: string) => void): () => void;
   onPaneReplace(callback: (replacement: PaneReplacement) => void): () => void;
   onEditorRequest(callback: (request: EditorRequest) => void): () => void;
   onEdit(callback: (action: NativeEdit['action'], paneId: NativeEdit['paneId'], holdId?: string) => void): () => void;

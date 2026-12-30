@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { HistorySession } from '../../src/main/history-session';
-import { readWorkspace, reopenWorkspace, saveWorkspace, clampWorkspaceBounds } from '../../src/main/workspace-session';
+import { readWorkspace, readWorkspaces, reopenWorkspace, saveWorkspace, saveWorkspaces, clampWorkspaceBounds } from '../../src/main/workspace-session';
 import { serializeBoard, type Board } from '../../src/shared/board';
 import { checkedWorkspaceLayout, workspaceForBindings, type WorkspaceSession } from '../../src/shared/workspace-session';
 import { firstPane, leafIds, metrics, resizePane, splitPane, type Layout } from '../../src/shared/pane-layout';
@@ -342,5 +342,37 @@ describe('last workspace', () => {
       expect(reopened.history!.prepare('redo')).toEqual(board('C'));
       expect(reopened.history!.prepare('undo')).toEqual(board('A'));
     } finally { reopened.close(); }
+  });
+});
+
+
+describe('multiple workspaces', () => {
+  const session = (name: string): WorkspaceSession => ({
+    version: 1,
+    layout: { root: firstPane, active: 'main', panes: [{ id: 'main', document: 'main', kind: 'board' }] },
+    documents: [{ id: 'main', board: board(name) }],
+    bounds: { x: 20, y: 30, w: 900, h: 700 },
+  });
+
+  it('reads a legacy workspace and round-trips independently arranged windows', () => {
+    const first = session('First');
+    const second = session('Second');
+    second.layout = { root: twoPanes, active: 'second', panes: [
+      { id: 'main', document: 'main', kind: 'board' },
+      { id: 'second', document: 'main', kind: 'board', camera: { x: 14, y: 35, scale: .7 } },
+    ] };
+    saveWorkspace(dir, first);
+    expect(readWorkspaces(dir)).toMatchObject({ sessions: [first], notices: [] });
+    saveWorkspaces(dir, [first, second]);
+    expect(readWorkspaces(dir)).toMatchObject({ sessions: [first, second], notices: [] });
+    expect(readWorkspaces(dir).sessions[1].layout.panes).toHaveLength(2);
+    saveWorkspaces(dir, [second]);
+    expect(readWorkspace(dir)).toMatchObject({ session: second, notices: [] });
+  });
+
+  it('retains valid windows when another saved window is corrupt', async () => {
+    const valid = session('Survivor');
+    await writeFile(join(dir, 'last-workspace.json'), JSON.stringify({ version: 2, windows: [null, valid, { version: 7 }] }));
+    expect(readWorkspaces(dir)).toMatchObject({ sessions: [valid], notices: [expect.any(String), expect.any(String)] });
   });
 });

@@ -293,6 +293,13 @@ export default function App() {
       setNavigation(null);setDrag(null);setError('');
       focusView(paneId);
     });
+    const offFocus=window.boards.onFocusPane(paneId=>{
+      if (capturing.current || !hub.bindings.has(paneId)) return;
+      const editor=hub.editor();
+      if (editor && !editor.finish()) return;
+      hub.focus(paneId,true);
+      focusView(paneId);
+    });
     const offCapture=window.boards.onWorkspaceCaptureCancelled(()=>{
       capturing.current=false;
       setCapturingWorkspace(false);
@@ -323,13 +330,13 @@ export default function App() {
       setRestoredPane(workspace.layout.active);
       if (workspace.notices.length) setError(workspace.notices.join(' '));
     }).catch(e=>{if(mounted)setError(message(e));});
-    return ()=>{mounted=false;offState();offEditor();offReplace();offCapture();};
+    return ()=>{mounted=false;offState();offEditor();offReplace();offCapture();offFocus();};
   },[hub,focusView]);
   useEffect(()=>{
     if (restoredPane === null) return;
     const frame = requestAnimationFrame(()=>{
       void window.boards.workspaceReady().then(()=>{
-        setWorkspaceReady(true);
+        flushSync(()=>setWorkspaceReady(true));
         hub.focus(restoredPane,true);
         focusView(restoredPane);
       }).catch(error=>setError(message(error)));
