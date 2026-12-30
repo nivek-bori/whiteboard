@@ -1,19 +1,21 @@
 import {
-  arrowStrokeWidth, ARROW_OBSTACLE_PADDING, clipArrow, clipArrowShaft, distanceToArrowHead, distanceToSegment, pointInRect, shaftPath, shaftSegments,
+  arrowPath, arrowStrokeWidth, ARROW_OBSTACLE_PADDING, clipArrow, clipArrowShaft, distanceToArrowHead, distanceToSegment, pointInRect, shaftPath, shaftSegments,
   type ArrowGeometry, type Camera, type Point, type Rect,
 } from '../../shared/geometry';
 import { createArrowRouter, portPoint, type ArrowEndpoint, type ArrowPort, type ArrowPortSide } from '../../shared/arrow-routing';
 import { crossingPaintPaths, hasShallowCrossing } from '../../shared/arrow-crossings';
 import { type Board } from '../../shared/board';
+import { layoutMetrics, recordLayoutMetric } from './layout-metrics';
 import type { PositionedBox } from './layout';
+import { paintTolerance, samePaintHead, subpixelShaft, type PaintDetail } from './paint-detail';
 
 export { arrowPath, arrowStrokeWidth } from '../../shared/geometry';
 
-export type VisibleArrow = { id: string; geometry: ArrowGeometry; paintPath?: string };
+export type VisibleArrow = { id: string; geometry: ArrowGeometry; paintPath?: string; overviewPath?: string };
 export type ArrowRoutingMode = 'tree' | 'graph';
 export type ArrowRoutingWork = { safetyRepairs: number; safetyMs: number; qualitySearches: number; qualityMs: number; qualityRemaining: number };
 export type ArrowRoutingPolicy = { kind: 'legacy' | 'projection' }
-  | { kind: 'managed'; settled: boolean; onWork?: (work: ArrowRoutingWork) => void };
+  | { kind: 'managed'; settled: boolean; detail?: PaintDetail; onWork?: (work: ArrowRoutingWork) => void };
 type RememberedRoute = {
   from: string; to: string; scale: number; source: Rect; target: Rect; geometry: ArrowGeometry;
   mode?: ArrowRoutingMode; fromPort?: ArrowPort; toPort?: ArrowPort; lane?: number;
@@ -44,7 +46,7 @@ function intersects(a: Rect, b: Rect, padding: number): boolean {
     && a.y <= b.y + b.h + padding && b.y <= a.y + a.h + padding;
 }
 
-function routeBounds(geometry: ArrowGeometry): Rect {
+export function routeBounds(geometry: ArrowGeometry): Rect {
   let bounds: Rect = { ...geometry.start, w: 0, h: 0 };
   function include(point: Point) { bounds = swept(bounds, { ...point, w: 0, h: 0 }); }
   for (const { end, control } of geometry.pieces ?? []) {
@@ -116,11 +118,13 @@ function translatedRoute(route: ArrowGeometry, x: number, y: number): ArrowGeome
 
 const ARROW_HIT_RADIUS = 6;
 
-export function canvasArrowRouter(boxes: readonly ArrowEndpoint[], scale: number) {
+export function canvasArrowRouter(boxes: readonly ArrowEndpoint[], scale: number, managed = false) {
+  const metrics = managed ? layoutMetrics() : undefined;
   return createArrowRouter(boxes, {
     // Reserve the selected colored connector's halo so selection never changes the route.
     strokeRadius: (arrowStrokeWidth(scale) + 3) / 2,
     minimumArm: 3 / scale,
+    onIndex: metrics ? (ms, count) => recordLayoutMetric(metrics, 'route-index', ms, count) : undefined,
   });
 }
 
@@ -132,10 +136,14 @@ export const initialCamera: Camera = { x: 0, y: 0, scale: 1 };
 
 export function getArrowRoutes(
   board: Board, boxes: readonly ArrowEndpoint[], scale = 1,
-  router = canvasArrowRouter(boxes, scale),
+  suppliedRouter?: ReturnType<typeof canvasArrowRouter>,
   memory?: ArrowRouteMemory,
   policy: ArrowRoutingPolicy = { kind: 'legacy' },
 ): RoutingResult {
+  const managed = policy.kind === 'managed';
+  const metrics = managed ? layoutMetrics() : undefined;
+  const router = suppliedRouter ?? canvasArrowRouter(boxes, scale, managed);
+  const routeStart = metrics ? performance.now() : 0;
   let state = memory && scenes.get(memory);
   if (!state || state.kind !== policy.kind) {
     if (state) memory?.clear();
@@ -283,15 +291,37 @@ export function getArrowRoutes(
       geometry, mode, fromPort: start, toPort: end, lane });
   }
 
-  const paint = policy.kind === 'managed' && modes.size ? crossingPaintPaths([...visible.values()], scale, selectionHaloWidth(scale)) : undefined;
-  for (const [id] of entries) {
+  if (metrics) recordLayoutMetric(metrics, 'route', performance.now() - routeStart, entries.length);
+  const paint = managed && modes.size ? crossingPaintPaths([...visible.values()], scale, selectionHaloWidth(scale),
+    metrics ? (crossingMs, pairs, fragmentMs, paths) => {
+      recordLayoutMetric(metrics, 'crossing', crossingMs, pairs);
+      recordLayoutMetric(metrics, 'fragment', fragmentMs, paths);
+    } : undefined) : undefined;
+  const detail = policy.kind === 'managed' && policy.detail;
+  const tolerance = detail && detail !== 'full' ? paintTolerance(detail, scale) : 0;
+  let occupied: Map<string, Rect> | undefined;
+  for (const [id, { from, to }] of entries) {
     const arrow = visible.get(id);
     if (!arrow) continue;
     const paintPath = paint?.get(id);
+    const candidate = tolerance && !paintPath && modes.get(from) === 'tree' && subpixelShaft(arrow.geometry, tolerance);
+    if (candidate) {
+      occupied ??= new Map([...visible].map(([edge, { geometry }]) => [edge, routeBounds(geometry)]));
+      const bounds = occupied.get(id)!;
+      const isolated = [...occupied].every(([edge, other]) => edge === id || !intersects(bounds, other, tolerance));
+      if (isolated) {
+        const checked = router.retain(byId.get(from)!, byId.get(to)!, candidate, false);
+        if (checked && samePaintHead(arrow.geometry, checked, tolerance)) {
+          arrows.push({ ...arrow, overviewPath: arrowPath(checked) });
+          continue;
+        }
+      }
+    }
     arrows.push(paintPath ? { ...arrow, paintPath } : arrow);
   }
   work.qualityRemaining = state.pendingQuality.size;
   reportWork?.(work);
+  if (metrics) recordLayoutMetric(metrics, 'preparation', performance.now() - routeStart, entries.length);
   return { arrows, blocked };
 }
 

@@ -519,3 +519,26 @@ it.each(['before', 'after'])('keeps copied v1 root and nested previews when the 
     }
   } finally { recovered.close(); }
 });
+
+it('accepts a text finish without a matching session and leaves the active session open', async () => {
+  const finish = (requestId: string, session: string) =>
+    document.applyTransaction({ ...base(requestId), kind: 'textFinish', path: [], session });
+  const head = () => {
+    const { revision, generation, board } = document.snapshot();
+    return { revision, generation, board };
+  };
+  const before = head();
+  expect(await finish('unstarted', 'cancelled')).toMatchObject({ status: 'accepted', kind: 'textFinish' });
+  expect(head()).toEqual(before);
+  const opened = await document.applyTransaction({
+    ...action('draft', changed('Draft')), textEdit: { id: 'draft', phase: 'update' },
+  }) as ActionAck & { changed: true };
+  expect(opened).toMatchObject({ status: 'accepted', changed: true });
+  expect(await finish('stale', 'cancelled')).toMatchObject({ status: 'accepted', kind: 'textFinish' });
+  const pose = (requestId: string, sequence: number) => document.applyTransaction({
+    ...base(requestId), kind: 'layoutPose', binding: opened.binding!, sequence, positions: { a: { x: 5, y: 6 } },
+  });
+  expect(await pose('open-pose', 1)).toMatchObject({ status: 'accepted', kind: 'layoutPose' });
+  expect(await finish('matching', 'draft')).toMatchObject({ status: 'accepted', kind: 'textFinish' });
+  expect(await pose('sealed-pose', 2)).toMatchObject({ status: 'rejected', code: 'stale-binding' });
+});

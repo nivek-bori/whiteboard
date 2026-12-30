@@ -7,6 +7,7 @@
 - Phase 1 branch: `feat/tree-graph-layout`; Phase 2 stack: `feat/tree-graph-model`.
 - Phase 3 stack: `feat/tree-graph-runtime`. Draft reviews are #5, #6 and #7 respectively; no merge has been requested.
 - Phase 4 stack: `feat/tree-graph-persistence`.
+- Follow-up stacks: `feat/tree-graph-routing` (#9), `feat/tree-graph-motion` (#10), and `feat/tree-graph-overview`.
 - Starting revision: `e1dd6f1`; the plan inspected `0c054c59`.
 - Baseline difference: indented-list cursor fixes and their tests/docs. Preserve these changes.
 - Current code supports `WHITEBOARD_E2E_BACKGROUND=1` when an isolated profile is supplied, contrary to the plan's caution; verified in `src/main/index.ts` and existing desktop tests.
@@ -46,8 +47,10 @@ The three prototype workstreams own separate files. Packaging and git commits ar
 - Phase 2 packaged migration, ordinary v1 editing, and mixed-workspace recovery checks passed against application source `9ea43f7` with the final test harness in `f67aa4b`.
 - The Phase 3 runtime and renderer integration passed independent review. Application source `db39577` passed the relevant packaged legacy/model flows with the corrected persisted-box Shift-drag assertion.
 - Phase 4 persistence passed independent recovery review and all three managed packaged flows at source `d7177e2`. Relevant legacy/migration flows also pass after correcting a poll to wait for restored owner bytes before inspecting its nested payload. Mode controls, routing presentation and numerical performance remain separate gates.
-- Phase 4 must establish immediate release durability and same-action pose amendments before feature activation.
-- Phase 5 must address safe-route completeness beyond the current waypoint cap and preserve continuous picking.
+- Phase 4 immediate release durability and same-action pose amendment integration passed the scoped review and packaged checks recorded above.
+- Phase 5 routing and complete-group controls passed scoped review and 11 packaged cases at `428b5c6`, including continuous gap picking and the expanded obstacle adversary.
+- Overview application `671954f` passed all 11 packaged routing/Local Graph/managed-layout cases, including four zoom tiers and unchanged-editor quit. Independent persistence review passed its additional rollback, retry, cross-scope and reopen probes with no material findings.
+- Cold Tree constraint convergence and target-size performance remain unresolved. The isolated warm-started repair is not integrated; its 300-node residuals and cost do not meet acceptance.
 - Phases 6–7 require packaged evidence; solver-only timings never establish renderer performance.
 
 ## Artifact contract
@@ -57,6 +60,7 @@ The three prototype workstreams own separate files. Packaging and git commits ar
 - Phase 2 variation: `/Users/kevinboriboonsomsin/Github/whiteboard/whiteboard_tree-graph-model.app` and the corresponding `.zip`.
 - Phase 3 variation: `/Users/kevinboriboonsomsin/Github/whiteboard/whiteboard_tree-graph-runtime.app` and the corresponding `.zip`. Current reviewed exports keep live layout disabled.
 - Phase 4 variation: `/Users/kevinboriboonsomsin/Github/whiteboard/whiteboard_tree-graph-persistence.app` and the corresponding `.zip`. Managed tests require both isolated developer switches; normal launch remains unchanged.
+- Latest overview variation: `/Users/kevinboriboonsomsin/Github/whiteboard/whiteboard_tree-graph-overview.app` and the corresponding `.zip`, application source `671954f`. The same isolated activation requirements apply.
 - Preserve the ordinary Whiteboard app and all user boards/history.
 - Use isolated profiles and synthetic fixture copies for verification.
 - Record actual source revision and checksums at delivery.

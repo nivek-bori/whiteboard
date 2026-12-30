@@ -45,10 +45,11 @@ import {
   applyLayoutFrame, boxBounds, clamp, isValidDraftLength, MAX_BOX_WIDTH, MAX_TEXT_LENGTH, measureBoxes,
   MIN_BOX_WIDTH, type BoxLayoutCache, type PositionedBox,
 } from '../editor/layout';
+import { nextPaintDetail, paintArrowDetail, paintsInViewport, paintViewport, type PaintDetail } from '../editor/paint-detail';
 import { marqueeSelection, rectBetween } from '../editor/marquee';
 import {
   arrowStrokeWidth, arrowPath, boundArrowPreview, canvasArrowRouter, freeArrowPath, getArrowRoutes, getVisibleArrows, hitArrow,
-  hitBox, initialCamera, selectionHaloWidth, type ArrowRouteMemory, type ArrowRoutingWork,
+  hitBox, initialCamera, routeBounds, selectionHaloWidth, type ArrowRouteMemory, type ArrowRoutingWork,
 } from '../editor/viewport';
 import { CanvasContextMenu, type CanvasMenuAction, type ClipboardAction, type TextWidthAction } from './CanvasContextMenu';
 import { DraftOverlay, type DraftOverlayHandle } from './DraftOverlay';
@@ -205,6 +206,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   const [managed, setManaged] = useState(false);
   const [layoutSettled, setLayoutSettled] = useState(true);
   const [routePass, setRoutePass] = useState(0);
+  const [hoveredArrow, setHoveredArrow] = useState<string>();
+  const [focusedPaintBox, setFocusedPaintBox] = useState<string>();
+  const paintDetail = useRef<PaintDetail>('full');
   const layoutRef = useRef<PositionedBox[]>([]);
   const layoutScene = useRef<Board>(emptyBoard);
   const layoutBoard = useRef<Board | null>(null);
@@ -249,15 +253,17 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     () => overrideId && overrideBox ? withBoxOverride(board, overrideId, overrideBox) : draggedBoard ?? board,
     [board, draggedBoard, overrideId, overrideBox],
   );
-  const router = useMemo(() => canvasArrowRouter(layout, camera.scale), [layout, camera.scale]);
+  const detail = managed ? paintDetail.current : 'full';
+  const router = useMemo(() => canvasArrowRouter(layout, camera.scale, managed), [layout, camera.scale, managed]);
   const routing = useMemo(() => {
     let work: ArrowRoutingWork | undefined;
     const routes = getArrowRoutes(board, layout, camera.scale, router, routeMemory.current, managed ? {
-      kind: 'managed', settled: layoutSettled, onWork: result => { work = result; },
+      kind: 'managed', settled: layoutSettled, detail, onWork: result => { work = result; },
     } : undefined);
     return { ...routes, work };
-  }, [board, layout, camera.scale, router, managed, layoutSettled, routePass]);
+  }, [board, layout, camera.scale, router, managed, layoutSettled, detail, routePass]);
   const { arrows, blocked } = routing;
+  const arrowBounds = useMemo(() => managed ? new Map(arrows.map(arrow => [arrow.id, routeBounds(arrow.geometry)])) : undefined, [managed, arrows]);
   useEffect(() => {
     if (!managed || !layoutSettled || !routing.work?.qualityRemaining || !routing.work.qualitySearches) return;
     const frame = requestAnimationFrame(() => setRoutePass(pass => pass + 1));
@@ -270,7 +276,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   const editingOrDragging = !!gesture || !!draft;
   function toggleGraph() { if (neighborhood && !interactionBlocked) onGraph?.(); }
 
-  const [viewportWidth,setViewportWidth] = useState(0);
+  const [viewportSize, setViewportSize] = useState({ w: 0, h: 0 });
+  const viewportWidth = viewportSize.w;
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
@@ -282,7 +289,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
       const nw = area.clientWidth, nh = area.clientHeight;
       const nextTop = area.getBoundingClientRect().top;
       const nextZen = !!area.closest('.workspace-root')?.hasAttribute('data-zen');
-      setViewportWidth(viewport.clientWidth);
+      const width = viewport.clientWidth, height = viewport.clientHeight;
+      setViewportSize(size => size.w === width && size.h === height ? size : { w: width, h: height });
       const zenChanged = nextZen !== zen;
       if (w && h && nw && nh && (zenChanged || (!gestureRef.current && (nw !== w || nh !== h)))) {
         const current = cameraRef.current;
@@ -388,6 +396,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   }
 
   function publishCamera(next: Camera) {
+    paintDetail.current = nextPaintDetail(next.scale, paintDetail.current);
     cameraRef.current = next;
     setCamera(next);
   }
@@ -1813,9 +1822,14 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     if (overViewport) pointerRef.current = { x: event.clientX, y: event.clientY };
     if (event.isPrimary) {
       const point = clientToLocal(event.clientX, event.clientY);
-      const hovering = overViewport && !gestureRef.current && !draftRef.current && toolRef.current === 'select' && !spaceRef.current
-        && !!handleAt(point) && !!handleAt(point, !!arrowAt(toWorld(point, cameraRef.current)));
-      setEdgeHover(hovering);
+      const selectHover = overViewport && !gestureRef.current && !draftRef.current && toolRef.current === 'select' && !spaceRef.current;
+      const handle = selectHover && handleAt(point);
+      const world = toWorld(point, cameraRef.current);
+      const detailHover = selectHover && layoutRuntime.current && paintDetail.current !== 'full'
+        && !hitBox(selectableLayout(layoutRef.current), world);
+      const arrow = handle || detailHover ? arrowAt(world) : undefined;
+      setEdgeHover(!!handle && !!handleAt(point, !!arrow));
+      if (layoutRuntime.current) setHoveredArrow(detailHover && !handleAt(point, !!arrow) ? arrow : undefined);
     }
     const next = advanceGesture(event, true);
     if (next && next !== gestureRef.current) changeGesture(next);
@@ -2250,13 +2264,22 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
       };
     })()
     : undefined;
+  const clip = managed ? paintViewport(camera, viewportSize.w, viewportSize.h) : undefined;
+  const boxPaint = (id: string, rect: Rect) => selectedIds.has(id) || id === draftId || id === focusedPaintBox
+    || id === renamedBox?.id || witness?.boxIds.has(id) || paintsInViewport(rect, clip);
+
   return (
     <div className="canvas-and-graph">
       <div className="canvas-column">
       <div className="wb-canvas-shell" data-typewriter={typewriter || undefined} data-inspector-revealed={inspectorHoverEnabled && inspectorRevealed || undefined}
         inert={interactionBlocked} ref={rootRef} onPointerMove={hoverInspector} onPointerLeave={cancelInspectorReveal}>
       <div className="wb-viewport" data-testid="canvas" aria-label="Whiteboard canvas" role="region" tabIndex={0}
-        ref={viewportRef} style={{ cursor: activeCursor }}
+        ref={viewportRef} style={{ cursor: activeCursor }} data-paint-detail={managed ? detail : undefined}
+        onPointerLeave={managed ? () => setHoveredArrow(undefined) : undefined}
+        onFocusCapture={managed ? event => setFocusedPaintBox((event.target as HTMLElement).closest('[data-box-id]')?.getAttribute('data-box-id') ?? undefined) : undefined}
+        onBlurCapture={managed ? event => {
+          if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setFocusedPaintBox(undefined);
+        } : undefined}
         onPointerDown={pointerDown} onDoubleClick={doubleClick} onContextMenu={contextMenu}
         onDragOver={dragOver} onDrop={event => { void drop(event); }}
         onPointerDownCapture={event => { if (event.button === MIDDLE_BUTTON) pointerDown(event); }}
@@ -2273,12 +2296,15 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
         <svg className="wb-arrow-layer" aria-hidden="true">
           <g transform={`translate(${camera.x} ${camera.y}) scale(${camera.scale})`}
             strokeWidth={strokeWidth}>
-            {arrows.map(({ id, geometry, paintPath }) => {
+            {arrows.map(({ id, geometry, paintPath, overviewPath }) => {
               if (mask?.arrows.has(id)) return null;
               const { color } = board.arrows[id];
               const picked = selectedIds.has(id);
               const selected = tool === 'select' && picked;
-              const path = paintPath ?? arrowPath(geometry);
+              const emphasized = picked || id === hoveredArrow || !!witness?.arrowIds.has(id);
+              const bounds = arrowBounds?.get(id);
+              if (!emphasized && bounds && !paintsInViewport(bounds, clip)) return null;
+              const path = paintArrowDetail(paintPath ?? arrowPath(geometry), overviewPath, emphasized);
               return <g key={id}>
                 {selected && color && <path className="wb-connector wb-connector-selection" d={path}
                   strokeWidth={selectionHaloWidth(camera.scale)} />}
@@ -2306,7 +2332,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
         </svg>
         <div className="wb-world" style={{ transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.scale})` }}>
           {layout.map(({ id, box, rect, fixedWidth }) => {
-            if (mask?.boxes.has(id) && id !== draftId) return null;
+            if ((mask?.boxes.has(id) && id !== draftId) || !boxPaint(id, rect)) return null;
             const className = 'wb-text wb-label' + ((fixedWidth ?? (box.width !== undefined)) ? ' wb-text-fixed' : '');
             return id === draftId && draft ? (
               <div key={'rich-' + id} ref={richEditor} contentEditable spellCheck suppressContentEditableWarning role="textbox" data-spelling-root

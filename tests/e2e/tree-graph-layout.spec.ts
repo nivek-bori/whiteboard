@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, expect } from '@playwright/test';
 import { _electron as electron, type ElectronApplication, type Locator } from 'playwright';
+import type { LayoutMetrics } from '../../src/renderer/editor/layout-metrics';
 import type { ActiveBoard } from '../../src/shared/board';
 import { firstPane, splitPane } from '../../src/shared/pane-layout';
 import type { WorkspaceSession } from '../../src/shared/workspace-session';
@@ -318,21 +319,25 @@ test('mode controls switch only complete selections as one action and highlight 
   }
 });
 
-test('managed crossing gaps exclude both paint and halo while the continuous shaft stays pickable', async ({}, info) => {
+test('managed overview culls offscreen paint and preserves continuous gap picking at every zoom tier', async ({}, info) => {
   const initial: ActiveBoard = {
     schemaVersion: 2,
     boxes: {
       left: { x: 45, y: 190, width: 65, text: 'Left' },
       right: { x: 450, y: 190, width: 65, text: 'Right' },
       top: { x: 245, y: 45, width: 65, text: 'Top' },
-      bottom: { x: 245, y: 350, width: 65, text: 'Bottom' },
+      bottom: { x: 245, y: 520, width: 65, text: 'Bottom' },
+      farLeft: { x: 50000, y: 450, width: 65, text: 'Distant left' },
+      farRight: { x: 50500, y: 450, width: 65, text: 'Distant right' },
     },
     arrows: {
       a: { from: 'left', to: 'right', color: 'red' },
       b: { from: 'top', to: 'bottom', color: 'blue' },
+      far: { from: 'farLeft', to: 'farRight' },
     },
     trees: {
       horizontal: { layout: 'graph', x: 0, y: 0, members: ['left', 'right'] },
+      distant: { layout: 'graph', x: 0, y: 0, members: ['farLeft', 'farRight'] },
       vertical: { layout: 'tree', x: 0, y: 0, members: ['top', 'bottom'], order: { roots: ['top'], children: { top: ['bottom'] } } },
     },
   };
@@ -372,14 +377,51 @@ test('managed crossing gaps exclude both paint and halo while the continuous sha
       expect(clear).toBe(true);
     }
 
-    const zoom = page.getByRole('button', { name: 'Zoom 100%' });
-    await zoom.click();
-    await page.getByRole('button', { name: 'Zoom In', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Zoom 100%' })).toHaveCount(0);
-    const zoomed = await gap();
-    expect(zoomed.pathX).toBeGreaterThan(110);
-    await expect(halo).toHaveAttribute('d', (await painted.getAttribute('d'))!);
+    const canvas = page.getByTestId('canvas');
+    const current = () => page.evaluate(async () => {
+      const { token, revision, generation } = await window.boards.start();
+      return { revision, generation, history: await window.boardHistory.list(token) };
+    });
+    const before = await current();
+    await page.evaluate(() => Object.assign(window, { __whiteboardMeasureLayout: true }));
+    const bounds = (await canvas.boundingBox())!;
+    const centerOfCanvas = { clientX: bounds.x + bounds.width / 2, clientY: bounds.y + bounds.height / 2 };
+    let scale = 1;
+    const zoom = async (target: number) => {
+      await canvas.dispatchEvent('wheel', {
+        ...centerOfCanvas, ctrlKey: true, deltaY: 100 * Math.log(scale / target) / 1.15,
+      });
+      scale = target;
+      await expect.poll(() => page.locator('.wb-world').evaluate(element =>
+        new DOMMatrix(getComputedStyle(element).transform).a)).toBeCloseTo(target, 5);
+    };
+    for (const [target, detail] of [[1, 'full'], [.5, 'full'], [.2, 'reduced'], [.05, 'minimal']] as const) {
+      if (target !== scale) await zoom(target);
+      await expect(canvas).toHaveAttribute('data-paint-detail', detail);
+      await expect(page.locator('[data-box-id="farLeft"], [data-box-id="farRight"], [data-arrow-id="far"]')).toHaveCount(0);
+      if (target !== 1) {
+        const aim = await gap(.15);
+        await page.mouse.click(aim.x, aim.y);
+        await expect(painted).toHaveAttribute('data-selection', 'true');
+      }
+      await expect(halo).toHaveAttribute('d', (await painted.getAttribute('d'))!);
+    }
+    const metrics = await page.evaluate(() =>
+      (window as Window & { __whiteboardLayoutMetrics?: LayoutMetrics }).__whiteboardLayoutMetrics?.samples ?? []);
+    expect(metrics.map(sample => sample.kind)).toEqual(expect.arrayContaining(['route', 'route-index', 'crossing', 'fragment']));
+    expect(metrics.some(sample => ['tick', 'publication', 'acceptance', 'durability'].includes(sample.kind))).toBe(false);
+    expect(await current()).toEqual(before);
     expect(await disk(fixture.file)).toEqual(initial);
+
+    await zoom(1);
+    await page.locator('[data-box-id="left"]').dblclick();
+    await expect(desk.draft).toBeFocused();
+    await canvas.dispatchEvent('wheel', { ...centerOfCanvas, deltaX: 50000, deltaY: 0 });
+    await expect(desk.draft).toBeFocused();
+    await expect(page.locator('[data-box-id="farLeft"]')).toBeVisible();
+    await expect(page.locator('[data-arrow-id="far"]')).toHaveCount(1);
+    await expect(page.locator('[data-box-id="right"]')).toHaveCount(0);
+    await page.keyboard.press('Escape');
     await close(desk.app);
     desk = undefined;
     passed = true;

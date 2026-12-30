@@ -35,6 +35,7 @@ type RoutingStyle = {
   minimumArm?: number;
   standardArm?: number;
   obstaclePadding?: number;
+  onIndex?: (ms: number, count: number) => void;
 };
 
 const WAYPOINT_GAP = 0.01;
@@ -212,16 +213,24 @@ function checkedHead(
 
 /** A measured scene's reusable obstacle index. Ordinary arrows retain center-line clipping. */
 export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
-  strokeRadius, minimumArm = 0, standardArm = 10.5, obstaclePadding = ARROW_OBSTACLE_PADDING,
+  strokeRadius, minimumArm = 0, standardArm = 10.5, obstaclePadding = ARROW_OBSTACLE_PADDING, onIndex,
 }: RoutingStyle) {
   let index: RectangleIndex | undefined;
   const padding = obstaclePadding + strokeRadius;
+
+  function obstacleIndex() {
+    if (index) return index;
+    const start = onIndex ? performance.now() : 0;
+    index = indexRectangles(boxes);
+    if (onIndex) onIndex(performance.now() - start, boxes.length);
+    return index;
+  }
 
   function route(source: ArrowEndpoint, target: ArrowEndpoint | undefined, cursor: Point, constraints?: TreeRouteConstraints): ArrowGeometry | ArrowShaft | null {
     const from = source.rect;
     const to = target?.rect ?? { ...cursor, w: 0, h: 0 };
     const showHead = target !== undefined;
-    const obstacles = index ??= indexRectangles(boxes);
+    const obstacles = obstacleIndex();
     if (coveredByOther(obstacles, from, source.id, target?.id)
       || (target && coveredByOther(obstacles, to, source.id, target.id))) return null;
     const discovered = new Set<ArrowEndpoint>();
@@ -348,7 +357,7 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
   return {
     /** Reattach a previously valid route without choosing a different side of an obstacle. */
     retain(source: ArrowEndpoint, target: ArrowEndpoint, previous: ArrowGeometry, reattach = true): ArrowGeometry | null {
-      const obstacles = index ??= indexRectangles(boxes);
+      const obstacles = obstacleIndex();
       if (coveredByOther(obstacles, source.rect, source.id, target.id)
         || coveredByOther(obstacles, target.rect, source.id, target.id)) return null;
       const pieces = previous.pieces?.map(piece => ({ ...piece }));
