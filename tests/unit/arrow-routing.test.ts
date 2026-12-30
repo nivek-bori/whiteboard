@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { type ArrowEndpoint } from '../../src/shared/arrow-routing';
 import { emptyBoard, type Board } from '../../src/shared/board';
 import {
-  arrowhead, arrowSegments, arrowStrokeWidth, ARROW_OBSTACLE_PADDING, clipArrow, clipArrowShaft, segmentIntersectsRect,
+  arrowhead, arrowSegments, arrowStrokeWidth, ARROW_OBSTACLE_PADDING, clipArrow, segmentIntersectsRect,
   shaftSegments, type ArrowGeometry, type ArrowShaft, type Point, type Rect,
 } from '../../src/shared/geometry';
 import { marqueeSelection } from '../../src/renderer/editor/marquee';
@@ -64,33 +64,87 @@ function boardFor(boxes: readonly ArrowEndpoint[]): Board {
 }
 
 describe('connector routing', () => {
-  it('uses an inward-adjusted straight line for the staircase layout', () => {
+  it.each([[false, 500, 1], [true, 500, 1], [false, 185, 0.1], [true, 185, 0.1],
+    [false, 185, 1], [true, 185, 3], [false, 200, 0.3]] as const)(
+    'moves both attachments continuously through an orbit: reversed=%s, radius=%s, scale=%s', (reverse, radius, scale) => {
+      const fixed = endpoint('source', -100, -16, 200, 32);
+      const memory: ArrowRouteMemory = new Map();
+      let previous: Point[] | undefined;
+      for (let step = 0; step <= 3600; step += 1) {
+        const angle = (reverse ? -1 : 1) * step * Math.PI / 1800;
+        const moving = endpoint('target', radius * Math.cos(angle) - 80, radius * Math.sin(angle) - 16, 160, 32);
+        const [from, to] = reverse ? [moving, fixed] : [fixed, moving];
+        const boxes = [from, to];
+        const board = boardFor(boxes);
+        board.arrows.edge = { from: from.id, to: to.id };
+        const router = canvasArrowRouter(boxes, scale);
+        const fresh = router.bound(from, to)!;
+        const cached = getArrowRoutes(board, boxes, scale, router, memory).arrows[0]?.geometry;
+        expect(cached).toBeDefined();
+        expect(cached!.start).toEqual(fresh.start);
+        expect(cached!.end).toEqual(fresh.end);
+        assertEnds(fresh, from, to);
+        assertClear(fresh, boxes, -0.01);
+        const positions = [
+          { x: fresh.start.x - from.rect.x, y: fresh.start.y - from.rect.y },
+          { x: fresh.end.x - to.rect.x, y: fresh.end.y - to.rect.y },
+        ];
+        if (previous) for (let end = 0; end < 2; end += 1) {
+          expect(span(previous[end], positions[end]), `${step / 10} degrees, end ${end}`).toBeLessThan(1.3);
+        }
+        previous = positions;
+        const preview = canvasArrowRouter([fixed], scale).free(fixed, middle(moving.rect))!;
+        expect(preview.start).toEqual(reverse ? fresh.end : fresh.start);
+        expect(preview.end).toEqual(middle(moving.rect));
+        assertEnds(preview, fixed);
+      }
+    });
+
+  it('uses at most two soft endpoint bends with continuous inward attachments for the staircase layout', () => {
     const to = endpoint('target', 320, 145, 120, 32.3984375);
     const blockers = [nearCornerBlockers[0], endpoint('right', 176, 168, 96, 32.3984375)];
     const router = canvasArrowRouter([cornerSource, to, ...blockers], 1);
     for (const [from, target] of [[cornerSource, to], [to, cornerSource]]) {
       const geometry = router.bound(from, target)!;
-      expect(bends(geometry)).toBe(0);
-      expect([geometry.start.x, geometry.end.x].sort((a, b) => a - b)).toEqual([224, 320]);
-      expect(geometry.start.y).toBeCloseTo(middle(from.rect).y);
-      expect(geometry.end.y).toBeCloseTo(middle(target.rect).y);
+      expect(bends(geometry)).toBeLessThanOrEqual(2);
+      expect(routeLength(geometry)).toBeLessThan(210);
       assertEnds(geometry, from, target);
       assertClear(geometry, blockers, 7.25);
     }
   });
 
-  it('keeps a short inset straight route when the midpoint would greatly lengthen it', () => {
+  it.each([[600, 20], [20, 600], [96, 32.3984375]])('joins adjacent sides without a jump for %s by %s boxes', (w, h) => {
+    const from = endpoint('from', -w / 2, -h / 2, w, h);
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+      const corner = Math.atan2(sy * h, sx * w);
+      for (const scale of [0.1, 1, 5]) {
+        const positions = [-1e-7, 0, 1e-7].map(offset => {
+          const radius = 4 * Math.max(w, h);
+          const to = endpoint('to', radius * Math.cos(corner + offset) - w / 2,
+            radius * Math.sin(corner + offset) - h / 2, w, h);
+          const geometry = canvasArrowRouter([from, to], scale).bound(from, to)!;
+          assertEnds(geometry, from, to);
+          return [geometry.start, { x: geometry.end.x - to.rect.x, y: geometry.end.y - to.rect.y }];
+        });
+        for (let i = 1; i < positions.length; i += 1) for (let end = 0; end < 2; end += 1) {
+          expect(span(positions[i][end], positions[i - 1][end])).toBeLessThan(0.01);
+        }
+      }
+    }
+  });
+
+  it('keeps a short straight route at the continuous corner transition', () => {
     const from = endpoint('source', 0, 0, 200, 200);
     const to = endpoint('target', 201, 201, 200, 200);
     const geometry = canvasArrowRouter([from, to], 1).bound(from, to)!;
     expect(bends(geometry)).toBe(0);
     expect(routeLength(geometry)).toBeLessThanOrEqual(20);
-    expect(span(geometry.start, { x: 200, y: 200 })).toBeGreaterThanOrEqual(9.25 - 1e-6);
-    expect(span(geometry.end, { x: 201, y: 201 })).toBeGreaterThanOrEqual(9.25 - 1e-6);
+    expect(geometry.start).toEqual({ x: 200, y: 200 });
+    expect(geometry.end).toEqual({ x: 201, y: 201 });
     assertEnds(geometry, from, to);
   });
 
-  it('finds a straight line through two narrow gates with both attachments in the interior', () => {
+  it('keeps continuous attachments safe when narrow gates require a detour', () => {
     const from = endpoint('source', 0, 0, 400, 400);
     const to = endpoint('target', 1200, 400, 400, 400);
     const blockers = [
@@ -99,7 +153,7 @@ describe('connector routing', () => {
     ];
     const router = canvasArrowRouter([from, to, ...blockers], 1);
     const geometry = router.bound(from, to)!;
-    expect(bends(geometry)).toBe(0);
+    expect(bends(geometry)).toBeLessThanOrEqual(4);
     expect(geometry.start.y).toBeGreaterThan(200);
     expect(geometry.start.y).toBeLessThan(300);
     expect(geometry.end.y).toBeGreaterThan(500);
@@ -111,7 +165,7 @@ describe('connector routing', () => {
   it('uses a short safe detour for the lower target and reattaches to the current layout', () => {
     const boxes = [cornerSource, cornerTarget, ...nearCornerBlockers];
     const geometry = canvasArrowRouter(boxes, 1).bound(cornerSource, cornerTarget)!;
-    expect(geometry.end.y).toBeCloseTo(middle(cornerTarget.rect).y);
+    expect(routeLength(geometry)).toBeLessThan(300);
     expect(bends(geometry)).toBeGreaterThan(0);
     expect(bends(geometry)).toBeLessThanOrEqual(3);
     expect(span(geometry.pieces!.at(-2)!.end, geometry.end)).toBeGreaterThanOrEqual(10.5);
@@ -220,8 +274,8 @@ describe('connector routing', () => {
     for (const angle of [39.99, 40, 40.01, 90]) {
       const cursor = rotate({ x: 110, y: 110 / Math.tan(angle * Math.PI / 180) });
       const shaft = router.free(from, cursor);
-      if (angle > 40) expect(bends(shaft!)).toBe(0);
-      else if (shaft) expect(bends(shaft)).toBeGreaterThan(0);
+      expect(shaft).not.toBeNull();
+      if (angle === 90) expect(bends(shaft!)).toBe(0);
       if (shaft) {
         expect(shaft.end).toEqual(cursor);
         assertEnds(shaft, from);
@@ -252,34 +306,29 @@ describe('connector routing', () => {
     }
   });
 
-  it.each([[1, 200, 9.25], [0.1, 200, 50], [1, 8, 2]])('keeps corner attachments visually inset at scale %s', (scale, size, inset) => {
+  it.each([[1, 200], [0.1, 200], [1, 8]])('passes continuously through a corner at scale %s', (scale, size) => {
     const from = endpoint('from', 0, 0, size, size);
-    const to = endpoint('to', 400, 400, size, size);
-    for (const [a, b] of [[from, to], [to, from]]) {
-      const geometry = canvasArrowRouter([a, b], scale).bound(a, b)!;
-      assertEnds(geometry, a, b);
-      const cornerDistance = (point: Point, rect: Rect) => {
-        const x = Math.min(Math.abs(point.x - rect.x), Math.abs(point.x - rect.x - rect.w));
-        const y = Math.min(Math.abs(point.y - rect.y), Math.abs(point.y - rect.y - rect.h));
-        return Math.max(x, y);
-      };
-      expect(cornerDistance(geometry.start, a.rect)).toBeGreaterThanOrEqual(inset - 1e-6);
-      expect(cornerDistance(geometry.end, b.rect)).toBeGreaterThanOrEqual(inset - 1e-6);
+    const positions = [-0.00001, 0, 0.00001].map(offset => {
+      const to = endpoint('to', 400, 400 + offset, size, size);
+      const geometry = canvasArrowRouter([from, to], scale).bound(from, to)!;
+      assertEnds(geometry, from, to);
+      return [geometry.start, { x: geometry.end.x - to.rect.x, y: geometry.end.y - to.rect.y }];
+    });
+    for (let i = 1; i < positions.length; i += 1) for (let end = 0; end < 2; end += 1) {
+      expect(span(positions[i - 1][end], positions[i][end])).toBeLessThan(0.001);
     }
   });
 
-  it('preserves natural fan spacing away from corners in each direction and allows duplicate connectors', () => {
+  it('preserves fan ordering in each direction and allows duplicate connectors', () => {
     const hub = endpoint('hub', 0, 0, 200, 300);
     const leaves = [0, 90, 180, 270].map((y, i) => endpoint(`leaf-${i}`, 420, y));
     const boxes = [hub, ...leaves];
     const router = canvasArrowRouter(boxes, 1);
-    const original = leaves.map(leaf => clipArrowShaft(hub.rect, leaf.rect)!.start.y);
     const outgoing = leaves.map(leaf => router.bound(hub, leaf)!.start.y);
     const incoming = leaves.map(leaf => router.bound(leaf, hub)!.end.y);
     expect(incoming).toEqual(outgoing);
     for (let i = 1; i < leaves.length; i += 1) {
       expect(outgoing[i] - outgoing[i - 1]).toBeGreaterThan(0);
-      expect(outgoing[i] - outgoing[i - 1]).toBeCloseTo(original[i] - original[i - 1]);
     }
     const board = boardFor(boxes);
     board.arrows = { first: { from: hub.id, to: leaves[0].id }, second: { from: hub.id, to: leaves[0].id } };
@@ -287,14 +336,14 @@ describe('connector routing', () => {
     expect(routes.arrows.map(arrow => arrow.geometry)).toEqual([router.bound(hub, leaves[0]), router.bound(hub, leaves[0])]);
   });
 
-  it('finds an inward-adjusted straight alternative before adding bends', () => {
+  it('routes around a corner obstacle without moving the continuous attachments', () => {
     const from = endpoint('from', 0, 0, 200, 200);
     const to = endpoint('to', 400, 240, 200, 200);
     const blocker = endpoint('blocker', 210, 166, 4, 4);
     const router = canvasArrowRouter([from, to, blocker], 1);
     const routed = router.bound(from, to)!;
     expect(routed).toBeDefined();
-    expect(bends(routed)).toBe(0);
+    expect(bends(routed)).toBeLessThanOrEqual(2);
     assertEnds(routed, from, to);
     assertClear(routed, [blocker], 7.25);
   });

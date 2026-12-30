@@ -1,3 +1,5 @@
+> Endpoint selection and corner preferences are superseded by [Continuous arrow attachments](CONTINUOUS_ARROW_ATTACHMENTS.md), December 30, 2026. The angle and obstacle-safety constraints below remain applicable.
+
 # Unified arrow routing rules
 
 ## Authoritative behavior

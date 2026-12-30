@@ -201,6 +201,24 @@ function attachment(side: Side, lambda: number): Point {
     + lambda * (side.middle[side.tangent] - side.natural[side.tangent]) };
 }
 
+function continuousSides(rect: Rect, aim: Point): Side[] {
+  const c = center(rect);
+  const dx = aim.x - c.x, dy = aim.y - c.y;
+  const horizontal = Math.abs(dx) / Math.max(rect.w, EPSILON);
+  const vertical = Math.abs(dy) / Math.max(rect.h, EPSILON);
+  if (horizontal + vertical <= EPSILON) return [];
+  const axis = horizontal >= vertical ? 'x' : 'y';
+  const tangent = axis === 'x' ? 'y' : 'x';
+  const sign = Math.sign(axis === 'x' ? dx : dy);
+  const half = (axis === 'x' ? rect.w : rect.h) / 2;
+  const tangentHalf = (axis === 'x' ? rect.h : rect.w) / 2;
+  const offset = (aim[tangent] - c[tangent]) * half / Math.abs(aim[axis] - c[axis]);
+  const u = Math.max(-1, Math.min(1, offset / Math.max(tangentHalf, EPSILON)));
+  const position = u * (1 - 0.65 * (1 - u * u) ** 2) * tangentHalf;
+  const point = { ...c, [axis]: c[axis] + sign * half, [tangent]: c[tangent] + position };
+  return [{ axis, tangent, sign, middle: point, natural: point, insetLambda: 0 }];
+}
+
 function cornerDeficit(side: Side, point: Point): number {
   return side.insetLambda > 0 ? distance(side.middle, point) : 0;
 }
@@ -386,7 +404,7 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
   const terminal = Math.max(standardArm, minimumArm);
   const room = Math.max(24, strokeRadius + WAYPOINT_GAP, terminal + CORNER_ROOM);
 
-  function scene(source: ArrowEndpoint, target: ArrowEndpoint | undefined, cursor: Point) {
+  function scene(source: ArrowEndpoint, target: ArrowEndpoint | undefined, cursor: Point, continuous = true) {
     const from = source.rect;
     const to = target?.rect;
     const obstacles = index ??= indexRectangles(boxes);
@@ -398,11 +416,11 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
       return !obstacleOnSegment(obstacles, a, b, padding + error, source.id, target?.id, collect);
     }
     if (!target && (pointInRect(cursor, from) || !clear(cursor, cursor))) return null;
-    const initial = sides(from, cursor, cornerInset + strokeRadius);
-    const final = to ? sides(to, center(from), cornerInset + strokeRadius) : [];
-    function visible(a: Point, b: Point, first = false, last = false, error = 0): boolean {
-      return !(first ? entersEndpoint(a, b, from, error) : segmentIntersectsRect(a, b, from, strokeRadius + error))
-        && (!to || !(last ? entersEndpoint(a, b, to, error) : segmentIntersectsRect(a, b, to, strokeRadius + error)))
+    const initial = continuous ? continuousSides(from, cursor) : sides(from, cursor, cornerInset + strokeRadius);
+    const final = to ? (continuous ? continuousSides(to, center(from)) : sides(to, center(from), cornerInset + strokeRadius)) : [];
+    function visible(a: Point, b: Point, first = false, last = false, error = 0, fromError = error, toError = error): boolean {
+      return !(first ? entersEndpoint(a, b, from, fromError) : segmentIntersectsRect(a, b, from, strokeRadius + fromError))
+        && (!to || !(last ? entersEndpoint(a, b, to, toError) : segmentIntersectsRect(a, b, to, strokeRadius + toError)))
         && clear(a, b, error);
     }
     function metadata(shaft: ArrowShaft) {
@@ -427,30 +445,48 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
       if (!to) return null;
       const geometry = arrowhead(shaft, minimumArm, standardArm);
       if (!geometry) return null;
-      for (const arm of [geometry.left, geometry.right]) {
-        if (entersEndpoint(arm, shaft.end, to) || entersEndpoint(arm, shaft.end, from) || !clear(arm, shaft.end)) return null;
+      const fits = (candidate: ArrowGeometry) => [candidate.left, candidate.right].every(arm =>
+        !entersEndpoint(arm, shaft.end, to) && !entersEndpoint(arm, shaft.end, from) && clear(arm, shaft.end));
+      if (fits(geometry)) return geometry;
+      if (!continuous || [geometry.left, geometry.right].some(arm => !clear(arm, shaft.end))) return null;
+      let low = WAYPOINT_GAP, high = distance(geometry.left, shaft.end);
+      let best = arrowhead(shaft, 0, low);
+      if (!best || !fits(best)) return null;
+      for (let i = 0; i < 16; i += 1) {
+        const size = (low + high) / 2;
+        const candidate = arrowhead(shaft, 0, size)!;
+        if (fits(candidate)) { low = size; best = candidate; } else high = size;
       }
-      return geometry;
+      return best;
     }
     function validate(shaft: ArrowShaft): Candidate | undefined {
       const shape = metadata(shaft);
       if (!shape) return;
       const pieces = shaft.pieces ?? [{ end: shaft.end }];
+      const shortCurve = pieces.length <= 2 && pieces.every(piece => piece.control
+        && distance(piece.control, shaft.start) <= room * 2 && distance(piece.control, shaft.end) <= room * 2);
       let at = shaft.start;
       let length = 0;
       for (const [i, { control, end }] of pieces.entries()) {
+        const outside = (options: Side[]) => control && options.some(side => [at, control, end]
+          .every(point => side.sign * (point[side.axis] - side.middle[side.axis]) >= -EPSILON));
+        const outsideFrom = outside(initial), outsideTo = outside(final);
         const chords = control ? quadraticChords(at, control, end) : [[at, end, 0] as const];
         for (const [a, b, error] of chords) {
-          if (!visible(a, b, i === 0, i === pieces.length - 1, error)) return;
+          if (!visible(a, b, i === 0 || shortCurve, i === pieces.length - 1 || shortCurve,
+            error, outsideFrom ? 0 : error, outsideTo ? 0 : error)) return;
           length += distance(a, b);
         }
         at = end;
       }
-      if (to && pieces.length > 1 && distance(pieces.at(-2)!.end, shaft.end) + EPSILON < Math.min(terminal, length)) return;
+      if (to && pieces.length > 1 && !pieces.at(-1)!.control
+        && distance(pieces.at(-2)!.end, shaft.end) + EPSILON < Math.min(terminal, length)) return;
       const geometry = to ? head(shaft) : shaft;
       if (geometry) return { geometry, length, bends: roundedBends(shaft), ...shape };
     }
     function straight(): Candidate | undefined {
+      if (continuous) return initial.length && (!to || final.length)
+        ? validate({ start: initial[0].natural, end: to ? final[0].natural : cursor }) : undefined;
       const clipped = clipArrowShaft(from, to ?? { ...cursor, w: 0, h: 0 });
       const natural = clipped ? validate(clipped) : undefined;
       if (natural && natural.corner <= EPSILON && natural.movement <= EPSILON) return natural;
@@ -520,6 +556,32 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
       const shaft = roundRoute(line, CORNER_ROOM, (a, b, error) => visible(a, b, false, false, error), needed);
       return shaft ? validate(shaft) : undefined;
     }
+    function endpointBends(): Candidate | undefined {
+      if (!continuous || !initial.length || (to && !final.length)) return;
+      const start = initial[0].natural;
+      const end = to ? final[0].natural : cursor;
+      const reach = Math.min(room, distance(start, end) / 4);
+      function gateway(side: Side, rect: Rect): Point {
+        const c = center(rect);
+        const half = (side.tangent === 'x' ? rect.w : rect.h) / 2;
+        const offset = (side.natural[side.tangent] - c[side.tangent]) / Math.max(half, EPSILON);
+        const tangent = Math.sign(offset) * Math.pow(Math.abs(offset), 4);
+        return { ...side.natural,
+          [side.axis]: side.natural[side.axis] + side.sign * reach,
+          [side.tangent]: side.natural[side.tangent] + tangent * reach,
+        };
+      }
+      const result = rounded([start, gateway(initial[0], from), ...(to ? [gateway(final[0], to)] : []), end]);
+      if (result) return result;
+      if (to) {
+        const a = gateway(initial[0], from), b = gateway(final[0], to);
+        const joint = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        const curved = validate({ start, end, pieces: [{ control: a, end: joint }, { control: b, end }] });
+        if (curved) return curved;
+      }
+      if (!to) return validate({ start, end, pieces: [{ control: gateway(initial[0], from), end }] });
+    }
+
     function ports(point: Point, ending: boolean): Point[] {
       if (ending && !to) return visible(point, cursor, false, true) ? [cursor] : [];
       const options: { point: Point; corner: number; movement: number; length: number }[] = [];
@@ -568,10 +630,11 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
             if (coordinate > low && coordinate < high) points.push({ ...side.natural, [axis]: coordinate });
           }
         }
-        return points.flatMap(end => {
-          const point = { ...end, [side.axis]: end[side.axis] + side.sign * room };
+        return points.flatMap(end => (continuous ? [-1, 0, 1] : [0]).flatMap(tangent => {
+          const point = { ...end, [side.axis]: end[side.axis] + side.sign * room,
+            [side.tangent]: end[side.tangent] + tangent * room };
           return visible(end, point, !ending, ending) ? [point] : [];
-        });
+        }));
       });
     }
     function shorten(points: readonly Point[], candidate: Candidate): Candidate {
@@ -671,7 +734,7 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
       const { start, end, pieces } = best.geometry;
       return shorten([start, ...(pieces?.flatMap(piece => piece.control ? [piece.control] : []) ?? []), end], best);
     }
-    return { validate, straight, detour, shorten, attach };
+    return { validate, straight, endpointBends, detour, shorten, attach };
   }
 
   return {
@@ -689,9 +752,9 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
       const routing = scene(source, target, center(target.rect));
       if (!routing) return null;
       const bent = Boolean(previous.pieces?.length);
-      const unchanged = !reattach ? routing.validate(previous) : undefined;
+      const unchanged = !reattach ? scene(source, target, center(target.rect), false)?.validate(previous) : undefined;
       if (unchanged && !bent) return unchanged.geometry as ArrowGeometry;
-      const direct = routing.straight()?.geometry;
+      const direct = (routing.straight() ?? routing.endpointBends())?.geometry;
       if (direct && 'left' in direct) return direct;
       if (!bent) return null;
       const elbows = previous.pieces!.flatMap(piece => piece.control ? [piece.control] : []);
@@ -703,12 +766,16 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
     },
     bound(source: ArrowEndpoint, target: ArrowEndpoint): ArrowGeometry | null {
       const routing = scene(source, target, center(target.rect));
-      const geometry = routing && (routing.straight() ?? routing.detour())?.geometry;
-      return geometry && 'left' in geometry ? geometry : null;
+      const stable = routing && (routing.straight() ?? routing.endpointBends() ?? routing.detour())?.geometry;
+      const fallback = !stable && scene(source, target, center(target.rect), false);
+      const geometry = stable || (fallback && (fallback.straight() ?? fallback.detour())?.geometry);
+      return geometry && 'left' in geometry && 'right' in geometry ? geometry as ArrowGeometry : null;
     },
     free(source: ArrowEndpoint, cursor: Point): ArrowShaft | null {
       const routing = scene(source, undefined, cursor);
-      return routing && (routing.straight() ?? routing.detour())?.geometry || null;
+      const stable = routing && (routing.straight() ?? routing.endpointBends() ?? routing.detour())?.geometry;
+      const fallback = !stable && scene(source, undefined, cursor, false);
+      return stable || (fallback && (fallback.straight() ?? fallback.detour())?.geometry) || null;
     },
   };
 }

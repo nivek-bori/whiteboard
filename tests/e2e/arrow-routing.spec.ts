@@ -92,6 +92,70 @@ async function verifyEndpoints(path: Locator, source: Locator, target: Locator) 
   return { d, start, end: at, bends: commands.filter(command => command[0] === 'Q').length };
 }
 
+test('dragging a one-line box through a full orbit keeps both arrow endpoints continuous', async ({ desk }, info) => {
+  test.setTimeout(90000);
+  const { page } = desk;
+  const file = path.join(desk.dir, 'Continuous attachments.whiteboard');
+  await replaceFile(file, JSON.stringify({
+    schemaVersion: 1,
+    boxes: {
+      source: { x: 450, y: 334, text: 'One line', width: 200 },
+      target: { x: 730, y: 334, text: 'Moving', width: 160 },
+      upper: { x: 50, y: -50, text: '.', width: 20 },
+      lower: { x: 1050, y: 750, text: '.', width: 20 },
+    },
+    arrows: { forward: { from: 'source', to: 'target' }, reverse: { from: 'target', to: 'source' } },
+  }));
+  await desk.open(file);
+  const source = page.locator('[data-box-id="source"]');
+  const target = page.locator('[data-box-id="target"]');
+  await expect(desk.arrows).toHaveCount(2);
+  const fixed = (await source.boundingBox())!;
+  const scale = fixed.width / 200;
+  const center = { x: fixed.x + fixed.width / 2, y: fixed.y + fixed.height / 2 };
+  const read = () => page.evaluate(() => {
+    const boxes = ['source', 'target'].map(id => {
+      const el = document.querySelector<HTMLElement>('[data-box-id="' + id + '"]')!;
+      return { x: parseFloat(el.style.left), y: parseFloat(el.style.top) };
+    });
+    const positions = ['forward', 'reverse'].flatMap((id, index) => {
+      const d = document.querySelector('[data-arrow-id="' + id + '"]')!.getAttribute('d')!;
+      const commands = d.split(' M ')[0].match(/[MLQ][^MLQ]*/g)!;
+      const numbers = (s: string) => s.slice(1).trim().split(/\s+/).map(Number);
+      const first = numbers(commands[0]);
+      const last = numbers(commands.at(-1)!).slice(-2);
+      return [first, last].map((point, end) => ({
+        x: point[0] - boxes[(index + end) % 2].x,
+        y: point[1] - boxes[(index + end) % 2].y,
+      }));
+    });
+    return [...positions, boxes[1]];
+  });
+  const grab = await interior(target, 0.5, 0.5);
+  await page.mouse.move(grab.x, grab.y);
+  await page.mouse.down();
+  await page.keyboard.down('Meta');
+  await page.mouse.move(grab.x, grab.y + 12);
+  await page.mouse.move(grab.x, grab.y);
+  let previous = await read();
+  for (let step = 1; step <= 720; step += 1) {
+    const angle = step * Math.PI / 360;
+    await page.mouse.move(center.x + 260 * scale * Math.cos(angle), center.y + 260 * scale * Math.sin(angle));
+    const current = await read();
+    expect(current[4].x).toBeCloseTo(470 + 260 * Math.cos(angle), 0);
+    expect(current[4].y).toBeCloseTo(334 + 260 * Math.sin(angle), 0);
+    for (let end = 0; end < 4; end += 1) {
+      expect(Math.hypot(current[end].x - previous[end].x, current[end].y - previous[end].y), `${step / 2}°, endpoint ${end}`).toBeLessThan(14);
+    }
+    previous = current;
+    if ([18, 90, 360].includes(step)) await page.screenshot({ path: info.outputPath(`orbit-${step / 2}.png`) });
+  }
+  await page.mouse.up();
+  await page.keyboard.up('Meta');
+  await verifyEndpoints(page.locator('[data-arrow-id="forward"]'), source, target);
+  await verifyEndpoints(page.locator('[data-arrow-id="reverse"]'), target, source);
+});
+
 test('branching and converging arrows obey current-layout endpoint rules without moving items', async ({ desk }) => {
   const { page } = desk;
   const file = path.join(desk.dir, 'Endpoint rules.whiteboard');
@@ -117,7 +181,7 @@ test('branching and converging arrows obey current-layout endpoint rules without
   expect((await disk(file)).boxes).toEqual(boxes);
 });
 
-test('the reported staircase becomes straight with inward valid endpoints', async ({ desk }, info) => {
+test('the reported staircase keeps a straight middle with valid soft endpoint bends', async ({ desk }, info) => {
   const { page } = desk;
   const file = path.join(desk.dir, 'Straight first.whiteboard');
   const board = {
@@ -141,13 +205,13 @@ test('the reported staircase becomes straight with inward valid endpoints', asyn
   const target = page.locator('[data-box-id="target"]');
   await expect(arrow).toBeVisible();
   const first = await verifyEndpoints(arrow, source, target);
-  expect(first.bends).toBe(0);
+  expect(first.bends).toBeLessThanOrEqual(2);
   await page.screenshot({ path: info.outputPath('straight-first-routing.png') });
   board.boxes.target.x += 12;
   board.boxes.target.y += 4;
   await replaceFile(file, JSON.stringify(board));
   await expect(arrow).not.toHaveAttribute('d', first.d);
-  expect((await verifyEndpoints(arrow, source, target)).bends).toBe(0);
+  expect((await verifyEndpoints(arrow, source, target)).bends).toBeLessThanOrEqual(2);
 });
 
 test('obstructed routes keep valid endpoints and immediately simplify when the corridor clears', async ({ desk }, info) => {
@@ -179,7 +243,7 @@ test('obstructed routes keep valid endpoints and immediately simplify when the c
   board.boxes.target.y = 145;
   await replaceFile(file, JSON.stringify(board));
   await expect(arrow).not.toHaveAttribute('d', initial.d);
-  expect((await verifyEndpoints(arrow, box('source'), box('target'))).bends).toBe(0);
+  expect((await verifyEndpoints(arrow, box('source'), box('target'))).bends).toBeLessThanOrEqual(2);
 });
 
 test('tree router shares bends between pointer previews and canvas selection', async ({ desk }) => {
