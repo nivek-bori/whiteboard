@@ -21,3 +21,9 @@ The crossing painter invokes its exact test for every arrow pair and reads the c
 - A seeded equivalence probe compares against archived application source `671954f`: 320 scene/zoom combinations, straight and quadratic shafts, dense clusters, distant groups, reversed input and large coordinates. Every path string and owner iteration order is identical. Evidence: session scratch `crossing-equivalence.mts` and `crossing-equivalence.json`.
 - Independent review identified that the first streaming candidate retained all owners' gap intervals until serialization. The final per-owner bounds index removes that added dense-scene memory cost. Packaged checks and diagnostic measurements follow the final review.
 - Final independent review approved the bounds-index implementation with no material findings. Additional 0/1/8/9/17/300-arrow identical-bound probes confirmed exact candidate counts, complete traversal and finite nonnegative timing. Packaging remains a separate check.
+
+## Packaged acceptance
+
+- Application source `586de26be353562d066e04f8d39154f0e0c3ab8b` passed clean typecheck/build and all 11 packaged routing, Local Graph and managed-layout cases, including gap selection, zoom tiers, held edits, persistence and mode controls.
+- Signed variation: `/Users/kevinboriboonsomsin/Github/whiteboard/whiteboard_tree-graph-crossing.app`. ZIP integrity passed; SHA-256 `e614682b015c322344395d82a683b17c7441a28e7e4c48ff16cb806d0d60445f`.
+- The isolated developer activation remains required. Cold convergence and full performance acceptance are not established by these UI checks.
