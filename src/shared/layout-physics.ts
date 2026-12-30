@@ -1,4 +1,5 @@
 import { clipArrowShaft, segmentIntersectsRect, type Point, type Rect } from './geometry';
+import { ResponseFactor } from './layout-response';
 
 export interface LayoutBox extends Rect { id: string }
 export type LayoutSize = Pick<LayoutBox, 'w' | 'h'>;
@@ -22,6 +23,10 @@ const DRAG_STIFFNESS = 520;
 const DROP_STIFFNESS = 950;
 const SIDE_YIELD_PER_TICK = 20;
 const RELEASE_RESPONSE_RATE = 1.4;
+const TREE_EDGE_STIFFNESS = { x: 28, y: 115 } as const;
+const TREE_SPAN_STIFFNESS = 90;
+const ORDER_STIFFNESS = 118;
+const TREE_RESPONSE_FREQUENCY = 12;
 const compareIds = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
@@ -231,6 +236,16 @@ function nearPairs(bodies: readonly Body[], range: number, visit: (a: Body, b: B
       }
     }
   }
+}
+
+function treeExtremes(children: readonly Body[]): [Body, Body] {
+  let left = children[0];
+  let right = children[0];
+  for (const child of children) {
+    if (child.x - child.w / 2 < left.x - left.w / 2) left = child;
+    if (child.x + child.w / 2 > right.x + right.w / 2) right = child;
+  }
+  return [left, right];
 }
 
 function pairForce(a: Body, b: Body, x: number, y: number) {
@@ -673,7 +688,8 @@ export class LayoutPhysics {
       const dy = to.y - from.y;
       if (mode === 'tree') {
         const scale = treeScales?.get(this.groups.get(from)!) ?? 1;
-        pairForce(from, to, dx * 28 * scale, (dy - (from.h + to.h) / 2 - 58) * 115 * scale);
+        pairForce(from, to, dx * TREE_EDGE_STIFFNESS.x * scale,
+          (dy - (from.h + to.h) / 2 - 58) * TREE_EDGE_STIFFNESS.y * scale);
         continue;
       }
       const length = Math.hypot(dx, dy);
@@ -685,14 +701,9 @@ export class LayoutPhysics {
     }
     for (const [parent, children] of this.children) {
       if (!all && !this.editedComponent(parent)) continue;
-      let left = children[0];
-      let right = children[0];
-      for (const child of children) {
-        if (child.x - child.w / 2 < left.x - left.w / 2) left = child;
-        if (child.x + child.w / 2 > right.x + right.w / 2) right = child;
-      }
+      const [left, right] = treeExtremes(children);
       const scale = treeScales?.get(this.groups.get(parent)!) ?? 1;
-      const force = 90 * (parent.x - (left.x - left.w / 2 + right.x + right.w / 2) / 2) * scale;
+      const force = TREE_SPAN_STIFFNESS * (parent.x - (left.x - left.w / 2 + right.x + right.w / 2) / 2) * scale;
       parent.fx -= force;
       left.fx += force / 2;
       right.fx += force / 2;
@@ -704,7 +715,7 @@ export class LayoutPhysics {
       if (!all && (!this.editedComponent(a) || !this.editedComponent(b) || this.crossesHeldBranch(a, b))) continue;
       const separation = b.x - a.x;
       const gap = (a.w + b.w) / 2 + 22 - separation;
-      const x = gap > 0 ? -gap * 118 : 0;
+      const x = gap > 0 ? -gap * ORDER_STIFFNESS : 0;
       if (x) orderForces?.push({ ...pair, x });
       const primary = drag?.scope?.groups;
       let correction = x;
@@ -784,6 +795,152 @@ export class LayoutPhysics {
     }
   }
 
+  private readonly responseFactors = { x: new ResponseFactor(), y: new ResponseFactor() };
+
+  private treeResponse(treeScales: ReadonlyMap<Body, number> | undefined) {
+    const drag = this.drag;
+    if (!drag?.changed || drag.scope?.secondaryGroups.size) return;
+    const treeGroups = new Set(this.edges.filter(edge => edge.mode === 'tree').map(edge => this.groups.get(edge.from)!));
+    if (this.nodes.some(body => this.affectedByEdit(body)
+      && (!treeGroups.has(this.groups.get(body)!) || this.graphGroups.has(this.groups.get(body)!)))) return;
+    const free = this.nodes.filter(body => !body.pin && this.affectedByEdit(body)
+      && treeGroups.has(this.groups.get(body)!) && !this.graphGroups.has(this.groups.get(body)!));
+    if (!free.length || this.nodes.some(body => this.affectedByEdit(body) && treeGroups.has(this.groups.get(body)!)
+      && !this.graphGroups.has(this.groups.get(body)!) && !drag.carried.has(body))) return;
+    if (this.edges.some(({ from, to, mode }) => mode === 'tree' && this.editedComponent(from)
+      && !this.graphGroups.has(this.groups.get(from)!) && to.y - from.y <= (from.h + to.h) / 2 + 12 + EPS)) return;
+    if (this.orders.accepted.some(({ left, right }) => {
+      const a = this.byId.get(left)!;
+      const b = this.byId.get(right)!;
+      return this.editedComponent(a) && this.editedComponent(b) && b.x - a.x <= 1 + EPS;
+    })) return;
+    const indices = new Map(free.map((body, index) => [body, index]));
+    const terms: Record<'x' | 'y', { members: { index: number; value: number }[]; stiffness: number }[]> = { x: [], y: [] };
+    const add = (axis: 'x' | 'y', stiffness: number, members: [Body, number][]) => {
+      const entries = members.flatMap(([body, value]) => indices.has(body) ? [{ index: indices.get(body)!, value }] : []);
+      if (stiffness > 0 && entries.length) terms[axis].push({ members: entries, stiffness });
+    };
+    for (const body of free) {
+      const stiffness = drag.release ? drag.release.get(body)?.stiffness ?? 0 : !drag.carried.has(body) ? DRAG_STIFFNESS : 0;
+      add('x', stiffness, [[body, 1]]);
+      add('y', stiffness, [[body, 1]]);
+    }
+    for (const { from, to, mode } of this.edges) {
+      if (mode !== 'tree' || !this.editedComponent(from)) continue;
+      const scale = treeScales?.get(this.groups.get(from)!) ?? 1;
+      add('x', TREE_EDGE_STIFFNESS.x * scale, [[from, -1], [to, 1]]);
+      add('y', TREE_EDGE_STIFFNESS.y * scale, [[from, -1], [to, 1]]);
+    }
+    for (const [parent, children] of this.children) {
+      if (!this.editedComponent(parent)) continue;
+      const [left, right] = treeExtremes(children);
+      add('x', TREE_SPAN_STIFFNESS * (treeScales?.get(this.groups.get(parent)!) ?? 1), [[parent, 1], [left, -.5], [right, -.5]]);
+    }
+    for (const { left, right } of this.orders.accepted) {
+      const a = this.byId.get(left)!;
+      const b = this.byId.get(right)!;
+      if (!this.editedComponent(a) || !this.editedComponent(b) || this.crossesHeldBranch(a, b)) continue;
+      if (b.x - a.x < (a.w + b.w) / 2 + 22) add('x', ORDER_STIFFNESS, [[a, -1], [b, 1]]);
+    }
+    const result = new Map(free.map(body => [body, { x: 0, y: 0 }]));
+    for (const axis of ['x', 'y'] as const) {
+      const size = free.length;
+      const force = Float64Array.from(free, body => axis === 'x' ? body.fx : body.fy);
+      const representatives = Array.from({ length: size + 1 }, (_, index) => index);
+      const root = (index: number): number => {
+        while (representatives[index] !== index) index = representatives[index];
+        return index;
+      };
+      const contactEdges: { a: number; b: number; sign: number }[] = [];
+      let unsupportedContact = false;
+      nearPairs(this.nodes, PAD + EPS, (a, b) => {
+        const perpendicular = axis === 'x' ? 'y' : 'x';
+        const gap = Math.abs(b[axis] - a[axis]) - (axis === 'x' ? (a.w + b.w) / 2 : (a.h + b.h) / 2) - PAD;
+        const crossing = (perpendicular === 'x' ? (a.w + b.w) / 2 : (a.h + b.h) / 2) + PAD - Math.abs(b[perpendicular] - a[perpendicular]);
+        if (Math.abs(gap) > EPS || crossing <= EPS || !indices.has(a) && !indices.has(b)) return;
+        if (!indices.has(a) && !a.pin || !indices.has(b) && !b.pin) {
+          unsupportedContact = true;
+          return;
+        }
+        const indexA = indices.get(a) ?? size;
+        const indexB = indices.get(b) ?? size;
+        const rootA = root(indexA);
+        const rootB = root(indexB);
+        if (rootA === rootB) return;
+        representatives[rootA] = rootB;
+        contactEdges.push({ a: indexA, b: indexB, sign: Math.sign(b[axis] - a[axis]) });
+      });
+      if (unsupportedContact) return;
+      const blocks = new Map<number, number[]>();
+      for (let index = 0; index < size; index += 1) {
+        const key = root(index);
+        const block = blocks.get(key) ?? [];
+        block.push(index);
+        blocks.set(key, block);
+      }
+      const project = (values: Float64Array) => {
+        for (const [key, block] of blocks) {
+          const average = key === root(size) ? 0 : block.reduce((sum, index) => sum + values[index], 0) / block.length;
+          for (const index of block) values[index] = average;
+        }
+      };
+      const originalForce = force.slice();
+      project(force);
+      const multiply = (input: Float64Array, output: Float64Array, projected = true) => {
+        output.fill(0);
+        for (const term of terms[axis]) {
+          let sum = 0;
+          for (const member of term.members) sum += member.value * input[member.index];
+          for (const member of term.members) output[member.index] += member.value * sum * term.stiffness;
+        }
+        if (projected) project(output);
+      };
+      const coordinates = new Map<number, number>();
+      for (const key of blocks.keys()) if (key !== root(size)) coordinates.set(key, coordinates.size);
+      const blockIds = Array.from({ length: size }, (_, index) => coordinates.get(root(index)) ?? -1);
+      const solution = this.responseFactors[axis].solve(terms[axis], force, blockIds, coordinates.size);
+      if (!solution) {
+        return;
+      }
+      const product = new Float64Array(size);
+      const forceSquared = force.reduce((sum, value) => sum + value * value, 0);
+      multiply(solution, product);
+      const error = Math.sqrt(product.reduce((sum, value, index) => sum + (value - force[index]) ** 2, 0));
+      const relative = error / Math.max(1, Math.sqrt(forceSquared));
+      if (!Number.isFinite(relative) || relative > 1e-7) {
+        return;
+      }
+      if (contactEdges.length) {
+        multiply(solution, product, false);
+        const adjacency = Array.from({ length: size + 1 }, () => [] as { neighbor: number; sign: number }[]);
+        for (const edge of contactEdges) {
+          adjacency[edge.a].push({ neighbor: edge.b, sign: edge.sign });
+          adjacency[edge.b].push({ neighbor: edge.a, sign: -edge.sign });
+        }
+        const seen = new Set<number>();
+        let tension = false;
+        const visit = (index: number): number => {
+          seen.add(index);
+          let sum = index === size ? 0 : originalForce[index] - product[index];
+          for (const { neighbor, sign } of adjacency[index]) {
+            if (seen.has(neighbor)) continue;
+            const child = visit(neighbor);
+            if (-child / sign < -1e-5) tension = true;
+            sum += child;
+          }
+          return sum;
+        };
+        visit(size);
+        for (let index = 0; index < size; index += 1) if (!seen.has(index)) visit(index);
+        if (tension) {
+          return;
+        }
+      }
+      for (const [index, body] of free.entries()) result.get(body)![axis] = solution[index];
+    }
+    return result;
+  }
+
   private integrate(responseStep: number, treeScales: ReadonlyMap<Body, number> | undefined) {
     const drag = this.drag?.changed ? this.drag : undefined;
     const edit = this.activeScope;
@@ -823,13 +980,22 @@ export class LayoutPhysics {
       }
       pairForce(a, b, -force * xGap, -force * yGap);
     });
+    const response = this.treeResponse(treeScales);
     for (const body of this.nodes) {
       if (body.pin || !this.affectedByEdit(body)) continue;
       const stiffness = drag?.release ? drag.release.get(body)?.stiffness ?? 0 : drag && !drag.carried.has(body) ? DRAG_STIFFNESS : 0;
       const extraDamping = drag?.release ? drag.graphReturns?.get(this.groups.get(body)!) ?? 0 : 1;
       const damping = (drag?.release ? 15 : 21) + Math.sqrt(stiffness) * extraDamping;
-      body.vx = (body.vx + body.fx * responseStep) / (1 + damping * responseStep);
-      body.vy = (body.vy + body.fy * responseStep) / (1 + damping * responseStep);
+      const direction = response?.get(body);
+      if (direction) {
+        const frequency = TREE_RESPONSE_FREQUENCY;
+        const divisor = 1 + 2 * frequency * responseStep + frequency ** 2 * responseStep ** 2;
+        body.vx = (body.vx + frequency ** 2 * direction.x * responseStep) / divisor;
+        body.vy = (body.vy + frequency ** 2 * direction.y * responseStep) / divisor;
+      } else {
+        body.vx = (body.vx + body.fx * responseStep) / (1 + damping * responseStep);
+        body.vy = (body.vy + body.fy * responseStep) / (1 + damping * responseStep);
+      }
       move(body, 'x', body.x + body.vx * responseStep);
       move(body, 'y', body.y + body.vy * responseStep);
     }
