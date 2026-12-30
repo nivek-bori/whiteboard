@@ -344,22 +344,57 @@ function fragment(curves: Part[], wire: Measure[], from: number, to: number): st
   return start ? shaftPath({ start, end: pieces.at(-1)!.end, pieces }) : '';
 }
 
+type PaintBounds = { arrow: PaintArrow; bounds: Bounds };
+type PaintIndex = { bounds: Bounds; items: readonly PaintBounds[] }
+  | { bounds: Bounds; left: PaintIndex; right: PaintIndex };
+
+function indexPaintBounds(items: readonly PaintBounds[]): PaintIndex {
+  let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+  for (const { bounds } of items) {
+    left = Math.min(left, bounds.left);
+    right = Math.max(right, bounds.right);
+    top = Math.min(top, bounds.top);
+    bottom = Math.max(bottom, bounds.bottom);
+  }
+  const bounds = { left, right, top, bottom };
+  if (items.length <= 8) return { bounds, items };
+  const [lo, hi] = right - left > bottom - top ? ['left', 'right'] as const : ['top', 'bottom'] as const;
+  const sorted = [...items].sort((a, b) => a.bounds[lo] + a.bounds[hi] - b.bounds[lo] - b.bounds[hi]);
+  const middle = sorted.length >> 1;
+  return { bounds, left: indexPaintBounds(sorted.slice(0, middle)), right: indexPaintBounds(sorted.slice(middle)) };
+}
+
+function* overlappingArrows(index: PaintIndex, owner: PaintBounds): Generator<PaintArrow> {
+  if (!intersects(index.bounds, owner.bounds)) return;
+  if ('items' in index) {
+    for (const item of index.items) {
+      if (item.arrow.id > owner.arrow.id && intersects(item.bounds, owner.bounds)) yield item.arrow;
+    }
+  } else {
+    yield* overlappingArrows(index.left, owner);
+    yield* overlappingArrows(index.right, owner);
+  }
+}
+
 export function crossingPaintPaths(
   arrows: readonly PaintArrow[], scale: number, haloWidth: number,
   onWork?: (crossingMs: number, pairs: number, fragmentMs: number, paths: number) => void,
 ): Map<string, string> {
   const startTime = onWork ? performance.now() : 0;
-  let crossingMs = 0;
-  const ordered = [...arrows].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const ordered = [...arrows].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+    .map(arrow => ({ arrow, bounds: shape(arrow.geometry).bounds }));
+  const index = indexPaintBounds(ordered);
   const paths = new Map<string, string>();
-  for (const [i, owner] of ordered.entries()) {
+  let crossingMs = onWork ? performance.now() - startTime : 0;
+  let pairs = 0;
+  for (const item of ordered) {
+    const before = onWork ? performance.now() : 0;
+    const owner = item.arrow;
     let wire: Measure[] | undefined;
     const intervals: [number, number][] = [];
-    for (let j = i + 1; j < ordered.length; j += 1) {
-      const before = onWork ? performance.now() : 0;
-      const hits = crossings(owner.geometry, ordered[j].geometry, false);
-      if (onWork) crossingMs += performance.now() - before;
-      for (const { index, t, angle, safe, certain } of hits) {
+    for (const other of overlappingArrows(index, item)) {
+      pairs++;
+      for (const { index, t, angle, safe, certain } of crossings(owner.geometry, other.geometry, false)) {
         if (!safe || !certain) continue;
         wire ??= measure(owner.geometry);
         const segment = wire.find(({ part }) => part.index === index && t >= part.lo - 1e-10 && t <= part.hi + 1e-10);
@@ -374,6 +409,7 @@ export function crossingPaintPaths(
         if (from < center && center < to) intervals.push([from, to]);
       }
     }
+    if (onWork) crossingMs += performance.now() - before;
     if (!intervals.length || !wire) continue;
     const curves = shape(owner.geometry).parts;
     const fragments: string[] = [];
@@ -386,7 +422,7 @@ export function crossingPaintPaths(
     fragments.push(fragment(curves, wire, start, wire.at(-1)!.stop), `M ${left.x} ${left.y} L ${end.x} ${end.y} L ${right.x} ${right.y}`);
     paths.set(owner.id, fragments.join(' '));
   }
-  if (onWork) onWork(crossingMs, ordered.length * (ordered.length - 1) / 2,
+  if (onWork) onWork(crossingMs, pairs,
     Math.max(0, performance.now() - startTime - crossingMs), paths.size);
   return paths;
 }
