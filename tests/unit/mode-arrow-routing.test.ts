@@ -160,6 +160,32 @@ describe('managed mode dispatch', () => {
     return [endpoint('b1', start.x, start.y), endpoint('b2', end.x, end.y)];
   };
 
+  it('certifies isolated overview paint without replacing the continuous route', () => {
+    const from = endpoint('b1', -100, 0), to = endpoint('b2', 100, 0);
+    const boxes = [from, to];
+    const board = twoEdges(boxes, 'tree');
+    delete board.arrows.a;
+    delete board.trees!.a;
+    const scale = .05;
+    const router = canvasArrowRouter(boxes, scale);
+    const start = { x: -92, y: 0 }, end = { x: 92, y: 0 };
+    const geometry = arrowhead({ start, end, pieces: [
+      { control: { x: -40, y: 2 }, end: { x: 0, y: 0 } }, { end },
+    ] }, 3 / scale)!;
+    vi.spyOn(router, 'tree').mockReturnValue(geometry);
+    const overview = getArrowRoutes(board, boxes, scale, router, undefined, { ...settled, detail: 'minimal' }).arrows[0];
+    expect(overview.geometry).toBe(geometry);
+    expect(overview.overviewPath).not.toContain(' Q ');
+    expect(overview.overviewPath).toContain(' L ');
+    expect(arrowPath(overview.geometry)).toContain(' Q ');
+
+    const wall = endpoint('wall', 0, 0);
+    const obstructed = canvasArrowRouter([...boxes, wall], scale);
+    vi.spyOn(obstructed, 'tree').mockReturnValue(geometry);
+    expect(getArrowRoutes(board, [...boxes, wall], scale, obstructed, undefined,
+      { ...settled, detail: 'minimal' }).arrows[0].overviewPath).toBeUndefined();
+  });
+
   it('never invokes the Tree router for Graph edges or previews, clears Tree memory, and keeps projection separate', () => {
     const wall = endpoint('wall', 0, 0, 40, 60);
     const boxes = [source, target, wall, ...near(80)];

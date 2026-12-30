@@ -1,5 +1,6 @@
 import { emptyBoard, hasOwn, isEmptyBoard, type ActiveBoard, type Board, type Box } from '../../shared/board';
 import type { DocumentHead, EditorTransactionAck, EditorTransactionRequest, PositionMap, SaveTarget } from '../../shared/ipc';
+import { layoutMetrics, recordLayoutMetric } from './layout-metrics';
 import { boardAtPath, ownerBox, sameStructure } from '../../shared/subboard';
 
 export function scopeReducer(before: Board, after: Board): (current: Board) => Board {
@@ -132,19 +133,35 @@ export class DocumentMutations {
   }
 
   async send(request: EditorTransactionRequest): Promise<EditorTransactionAck> {
-    let ack: EditorTransactionAck;
-    try { ack = await window.boards.transact(request); }
-    catch { ack = await window.boards.transact(request); }
-    if (ack.status === 'rejected' && ack.retry === 'same-request') ack = await window.boards.transact(request);
-    if (ack.requestId !== request.requestId || (ack.status === 'accepted' &&
-      (ack.kind !== request.kind || ack.save.token !== request.token))) {
-      throw new Error('The board acknowledgement did not match its request');
+    const metrics = layoutMetrics();
+    const start = metrics ? performance.now() : 0;
+    try {
+      let ack: EditorTransactionAck;
+      try { ack = await window.boards.transact(request); }
+      catch { ack = await window.boards.transact(request); }
+      if (ack.status === 'rejected' && ack.retry === 'same-request') ack = await window.boards.transact(request);
+      if (ack.requestId !== request.requestId || (ack.status === 'accepted' &&
+        (ack.kind !== request.kind || ack.save.token !== request.token))) {
+        throw new Error('The board acknowledgement did not match its request');
+      }
+      if (ack.status === 'accepted' && (ack.head.revision > this.head.revision ||
+        ack.head.revision === this.head.revision && ack.head.generation >= this.head.generation)) {
+        this.head = ack.head;
+        this.save = ack.save;
+      }
+      return ack;
+    } finally {
+      if (metrics) recordLayoutMetric(metrics, 'acceptance', performance.now() - start);
     }
-    if (ack.status === 'accepted' && (ack.head.revision > this.head.revision ||
-      ack.head.revision === this.head.revision && ack.head.generation >= this.head.generation)) {
-      this.head = ack.head;
-      this.save = ack.save;
-    }
-    return ack;
+  }
+}
+
+export async function waitForLayoutDurability(target: SaveTarget) {
+  const metrics = layoutMetrics();
+  const start = metrics ? performance.now() : 0;
+  try {
+    return await window.boards.awaitDurability({ requestId: crypto.randomUUID(), target });
+  } finally {
+    if (metrics) recordLayoutMetric(metrics, 'durability', performance.now() - start);
   }
 }

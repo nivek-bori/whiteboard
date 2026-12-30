@@ -8,7 +8,7 @@ import { boardAtPath, ownerBox, sameBoard, sameStructure, setBoardAtPath } from 
 import { normalizeWorkspaceTools, type PaneViewState, type WorkspaceChatState, type WorkspaceLayout, type WorkspaceStart } from '../shared/workspace-session';
 import type { CanvasHandle } from './components/Canvas';
 import { LayoutRuntime, type LayoutBarrierReason, type LayoutPersistencePort } from './editor/layout-runtime';
-import { DocumentMutations, releaseGeometry, replaceScope, scopePose, scopeReducer, type ScopeIntent } from './editor/document-mutations';
+import { waitForLayoutDurability, DocumentMutations, releaseGeometry, replaceScope, scopePose, scopeReducer, type ScopeIntent } from './editor/document-mutations';
 import type { LayoutSize } from '../shared/layout-physics';
 
 export interface Snapshot {
@@ -460,7 +460,7 @@ export class Documents {
         this.syncManaged(doc, true);
         return ack;
       }),
-      durable: target => window.boards.awaitDurability({ requestId: crypto.randomUUID(), target }),
+      durable: waitForLayoutDurability,
     };
   }
 
@@ -593,7 +593,7 @@ export class Documents {
     await lane.serialize(() => this.resolveExternal(doc));
     if (lane.pending.length) throw new Error(managed.error ?? 'A board action is still pending');
     if (lane.save && durable) {
-      const ack = await window.boards.awaitDurability({ requestId: crypto.randomUUID(), target: lane.save });
+      const ack = await waitForLayoutDurability(lane.save);
       if (ack.status !== 'durable') throw new Error(ack.message);
     }
   }

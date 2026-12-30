@@ -1,3 +1,4 @@
+import { layoutMetrics, recordLayoutMetric } from './layout-metrics';
 import { BOARD_COORDINATE_LIMIT, hasOwn, validateActiveBoard, type ActiveBoard } from '../../shared/board';
 import type { ActionAck, DurabilityAck, LayoutBinding, PoseAck, PositionMap, SaveTarget, ScopePath, SealAck, TransactionRejection } from '../../shared/ipc';
 import { LAYOUT_STEP, LayoutPhysics, type LayoutOrder, type LayoutSize, type LayoutTopologyEdit } from '../../shared/layout-physics';
@@ -324,17 +325,24 @@ export class LayoutRuntime {
     if (!this.engine || this.disposed || this.engine.sleeping || this.settlement?.frozen || !Number.isFinite(elapsed)) return 0;
     this.accumulator = Math.min(MAX_STEPS * LAYOUT_STEP, this.accumulator + Math.max(0, elapsed));
     let steps = 0;
+    let tickMs = 0;
+    const metrics = layoutMetrics();
     const settlement = this.settlement;
     while (!this.engine.sleeping && this.accumulator + 1e-10 >= LAYOUT_STEP && steps < MAX_STEPS) {
       this.accumulator = Math.max(0, this.accumulator - LAYOUT_STEP);
+      const began = metrics ? performance.now() : 0;
       this.engine.tick();
+      if (metrics) tickMs += performance.now() - began;
       steps++;
       if (settlement && !settlement.binding && !settlement.request && !settlement.pending) {
         settlement.latest = this.framePositions();
         this.pump(settlement);
       }
     }
-    if (steps) this.publish();
+    if (steps) {
+      if (metrics) recordLayoutMetric(metrics, 'tick', tickMs, steps);
+      this.publish();
+    }
     if (settlement && this.settlement === settlement) {
       settlement.latest = this.frame.positions;
       if (this.engine.sleeping) this.freeze(settlement);
@@ -451,6 +459,8 @@ export class LayoutRuntime {
   }
 
   private publish(): void {
+    const metrics = layoutMetrics();
+    const began = metrics ? performance.now() : 0;
     const settled = !this.held && this.sleeping;
     const positions = this.framePositions();
     const orderPreview = this.engine.orderLists();
@@ -469,6 +479,7 @@ export class LayoutRuntime {
         && previous.orderPreview.every((list, i) => list.id === orderPreview[i].id && sameIds(list.members, orderPreview[i].members)))) return;
     this.frame = { epoch: this.epoch, settled, positions, sizes, fixedWidths: this.fixedWidths, orderPreview };
     for (const view of this.views.values()) view.publish(this.frame);
+    if (metrics) recordLayoutMetric(metrics, 'publication', performance.now() - began, this.views.size);
   }
 
   private schedule(): void {

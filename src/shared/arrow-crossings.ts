@@ -344,14 +344,22 @@ function fragment(curves: Part[], wire: Measure[], from: number, to: number): st
   return start ? shaftPath({ start, end: pieces.at(-1)!.end, pieces }) : '';
 }
 
-export function crossingPaintPaths(arrows: readonly PaintArrow[], scale: number, haloWidth: number): Map<string, string> {
+export function crossingPaintPaths(
+  arrows: readonly PaintArrow[], scale: number, haloWidth: number,
+  onWork?: (crossingMs: number, pairs: number, fragmentMs: number, paths: number) => void,
+): Map<string, string> {
+  const startTime = onWork ? performance.now() : 0;
+  let crossingMs = 0;
   const ordered = [...arrows].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   const paths = new Map<string, string>();
   for (const [i, owner] of ordered.entries()) {
     let wire: Measure[] | undefined;
     const intervals: [number, number][] = [];
     for (let j = i + 1; j < ordered.length; j += 1) {
-      for (const { index, t, angle, safe, certain } of crossings(owner.geometry, ordered[j].geometry, false)) {
+      const before = onWork ? performance.now() : 0;
+      const hits = crossings(owner.geometry, ordered[j].geometry, false);
+      if (onWork) crossingMs += performance.now() - before;
+      for (const { index, t, angle, safe, certain } of hits) {
         if (!safe || !certain) continue;
         wire ??= measure(owner.geometry);
         const segment = wire.find(({ part }) => part.index === index && t >= part.lo - 1e-10 && t <= part.hi + 1e-10);
@@ -378,5 +386,7 @@ export function crossingPaintPaths(arrows: readonly PaintArrow[], scale: number,
     fragments.push(fragment(curves, wire, start, wire.at(-1)!.stop), `M ${left.x} ${left.y} L ${end.x} ${end.y} L ${right.x} ${right.y}`);
     paths.set(owner.id, fragments.join(' '));
   }
+  if (onWork) onWork(crossingMs, ordered.length * (ordered.length - 1) / 2,
+    Math.max(0, performance.now() - startTime - crossingMs), paths.size);
   return paths;
 }
