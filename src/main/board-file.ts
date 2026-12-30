@@ -685,6 +685,7 @@ export class BoardFile {
       let accepted = this.accepted;
       let nextText = this.layoutText;
       let changed = false;
+      let finishesText = false;
       let actionBinding: LayoutBinding | undefined;
       if (request.kind === 'action') {
         try {
@@ -701,10 +702,8 @@ export class BoardFile {
         } catch (error) { return reject('invalid', errorMessage(error)); }
         nextText = request.textEdit ? { session: request.textEdit.id, path } : undefined;
       } else if (request.kind === 'textFinish') {
-        if (!nextText || nextText.session !== request.session || !sameStructure(nextText.path, path)) {
-          return reject('identity', 'This text edit session is no longer active.');
-        }
-        nextText = undefined;
+        finishesText = nextText?.session === request.session && sameStructure(nextText.path, path);
+        if (finishesText) nextText = undefined;
       } else if (request.kind === 'reloadResolution' && pending && !request.acceptExternal) {
         next = pending.board;
         accepted = pending.previous;
@@ -727,7 +726,7 @@ export class BoardFile {
         } else if (request.kind === 'layoutSeal') {
           history.sealLayout(request);
         } else if (request.kind === 'textFinish') {
-          store.sealScope(this.token, path);
+          if (finishesText) store.sealScope(this.token, path);
         } else if (request.acceptExternal) {
           changed = history.recordDocument(next, true).changed;
           store.sealScope(this.token);
