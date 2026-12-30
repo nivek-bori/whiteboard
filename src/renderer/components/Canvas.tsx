@@ -101,7 +101,8 @@ export type CanvasHandle = {
 };
 
 const emptyBoard: Board = { schemaVersion: 1, boxes: {}, arrows: {} };
-const handles = ['left', 'right'] as const;
+const horizontalHandles = ['left', 'right'] as const;
+const verticalHandles = ['top', 'bottom'] as const;
 const EDGE_REACH = 5;
 const INSPECTOR_DWELL_MS = 200;
 const SELECTION_FIT_MS = 200;
@@ -139,9 +140,14 @@ function boundsStyle({ x, y, w, h }: Rect) {
 }
 
 function handleCenter(rect: Rect, side: HandleSide, camera: Camera): Point {
-  const center = toScreen({ x: side === 'left' ? rect.x : rect.x + rect.w, y: rect.y + rect.h / 2 }, camera);
+  const center = toScreen({
+    x: side === 'left' ? rect.x : side === 'right' ? rect.x + rect.w : rect.x + rect.w / 2,
+    y: side === 'top' ? rect.y : side === 'bottom' ? rect.y + rect.h : rect.y + rect.h / 2,
+  }, camera);
   // At overview zoom both handles can otherwise cover the entire label.
-  if (rect.w * camera.scale < 24 || rect.h * camera.scale < 10) center.x += side === 'left' ? -6 : 6;
+  if (side === 'left' || side === 'right') {
+    if (rect.w * camera.scale < 24 || rect.h * camera.scale < 10) center.x += side === 'left' ? -6 : 6;
+  } else if (rect.w * camera.scale < 10 || rect.h * camera.scale < 24) center.y += side === 'top' ? -6 : 6;
   return center;
 }
 
@@ -198,7 +204,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   const clipboardVersion = useRef(0);
   const copyNumber = useRef(0);
   const loadCount = useRef(0);
-  const [edgeHover, setEdgeHover] = useState(false);
+  const [edgeHover, setEdgeHover] = useState<HandleSide | null>(null);
   const [renaming, setRenaming] = useState<{ id: string } | null>(null);
 
   const [board, setBoard] = useState(emptyBoard);
@@ -1442,15 +1448,24 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     const bottom = top + box.rect.h * currentCamera.scale;
     let result: { box: PositionedBox; side: HandleSide } | undefined;
     let nearest = Infinity;
-    for (const side of handles) {
+    const sides: readonly HandleSide[] = box.box.image ? [...horizontalHandles, ...verticalHandles] : horizontalHandles;
+    for (const side of sides) {
       const center = handleCenter(box.rect, side, currentCamera);
-      const reach = box.rect.w * currentCamera.scale / 4;
-      const pill = Math.abs(center.x - point.x);
-      const edgeX = toScreen({ x: side === 'left' ? box.rect.x : box.rect.x + box.rect.w, y: 0 }, currentCamera).x;
-      const outside = side === 'left' ? point.x < edgeX : point.x > edgeX;
-      const edge = Math.abs(edgeX - point.x);
-      const onPill = pill <= Math.min(6, reach) && Math.abs(center.y - point.y) <= 9;
-      const onEdge = edge <= Math.min(EDGE_REACH, reach) && point.y >= top && point.y <= bottom && !(outside && yieldOutsideToArrow);
+      const vertical = side === 'top' || side === 'bottom';
+      const reach = (vertical ? box.rect.h : box.rect.w) * currentCamera.scale / 4;
+      const edgeCoord = vertical ? center.y : center.x;
+      const pointCoord = vertical ? point.y : point.x;
+      const along = vertical ? point.x : point.y;
+      const low = vertical ? toScreen(box.rect, currentCamera).x : top;
+      const high = vertical ? low + box.rect.w * currentCamera.scale : bottom;
+      const startCoord = vertical ? top : toScreen({ x: side === 'left' ? box.rect.x : box.rect.x + box.rect.w, y: 0 }, currentCamera).x;
+      const endCoord = vertical ? bottom : startCoord;
+      const isStart = side === 'left' || side === 'top';
+      const outside = isStart ? pointCoord < startCoord : pointCoord > endCoord;
+      const edge = Math.abs(edgeCoord - pointCoord);
+      const pill = Math.abs(edgeCoord - pointCoord);
+      const onPill = pill <= Math.min(6, reach) && along >= (vertical ? center.x - 9 : center.y - 9) && along <= (vertical ? center.x + 9 : center.y + 9);
+      const onEdge = edge <= Math.min(EDGE_REACH, reach) && along >= low && along <= high && !(outside && yieldOutsideToArrow);
       const distance = onPill ? pill : onEdge ? edge : Infinity;
       if (distance < nearest) {
         nearest = distance;
@@ -1573,7 +1588,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
         return { ...dragged, rect };
       }
       case 'resize':
-        return alignResize(dragged, dx / cameraAtStart.scale, event.metaKey);
+        return alignResize(dragged, (dragged.side === 'top' || dragged.side === 'bottom' ? dy : dx) / cameraAtStart.scale, event.metaKey);
       case 'text':
         return { ...dragged, current: worldCursor };
       case 'arrow': {
@@ -1600,8 +1615,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     if (event.isPrimary) {
       const point = clientToLocal(event.clientX, event.clientY);
       const hovering = overViewport && !gestureRef.current && !draftRef.current && toolRef.current === 'select' && !spaceRef.current
-        && !!handleAt(point) && !!handleAt(point, !!arrowAt(toWorld(point, cameraRef.current)));
-      setEdgeHover(hovering);
+        && handleAt(point, !!arrowAt(toWorld(point, cameraRef.current)));
+      setEdgeHover(hovering ? hovering.side : null);
     }
     const next = advanceGesture(event, true);
     if (next && next !== gestureRef.current) changeGesture(next);
@@ -1949,9 +1964,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
 
   const activeCursor = gesture?.kind === 'pan' ? 'grabbing'
     : space ? 'grab'
-      : gesture?.kind === 'resize' ? 'ew-resize'
+      : gesture?.kind === 'resize' ? gesture.side === 'top' || gesture.side === 'bottom' ? 'ns-resize' : 'ew-resize'
         : gesture?.kind === 'move' && gesture.dragging ? 'move'
-          : edgeHover ? 'ew-resize'
+          : edgeHover ? edgeHover === 'top' || edgeHover === 'bottom' ? 'ns-resize' : 'ew-resize'
             : tool === 'text' ? 'text' : tool === 'arrow' ? 'crosshair' : 'default';
   const strokeWidth = arrowStrokeWidth(camera.scale);
   const paneActive = isActive();
@@ -2127,10 +2142,12 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
             position={toScreen({ x: renamedBox.rect.x, y: renamedBox.rect.y + renamedBox.rect.h }, camera)}
             width={renamedBox.rect.w * camera.scale} onDone={value => finishRename(renamedBox.id, value)} />
         )}
-        {selectedBox && !draft && handles.map((side) => {
+        {selectedBox && !draft && (selectedBox.box.image ? [...horizontalHandles, ...verticalHandles] : horizontalHandles).map((side) => {
           const point = handleCenter(selectedBox.rect, side, camera);
           return <div key={side} className="wb-resize-handle" data-resize-handle={side}
-            style={{ left: point.x, top: point.y, height: Math.min(16, Math.max(7, selectedBox.rect.h*camera.scale)) }} aria-hidden="true" />;
+            style={{ left: point.x, top: point.y,
+              width: side === 'top' || side === 'bottom' ? Math.min(16, Math.max(7, selectedBox.rect.w * camera.scale)) : 7,
+              height: side === 'left' || side === 'right' ? Math.min(16, Math.max(7, selectedBox.rect.h * camera.scale)) : 7 }} aria-hidden="true" />;
         })}
       </div>
       {inspector}

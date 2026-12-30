@@ -30,3 +30,21 @@ test('clamps a tall image so its height stays within the limit while resizing', 
   const text = { kind: 'resize' as const, id: 't', original: { x: 0, y: 0, text: 'T' }, rect: { x: 0, y: 0, w: 16, h: 30 }, side: 'right' as const };
   expect(resizeBox(text, 100_000).width).toBe(16_384);
 });
+
+
+test('image edges preserve the requested pivot while growing and shrinking', () => {
+  const original = { x: 100, y: 200, text: 'Image', width: 300, image: { id: 'a'.repeat(64), w: 300, h: 200 } };
+  for (const side of ['top', 'bottom', 'left', 'right'] as const) {
+    for (const delta of [-60, 60, -100000, 100000]) {
+      const resized = resizeBox({ kind: 'resize', id: 'p', original, rect: { x: 100, y: 200, w: 300, h: 200 }, side }, delta);
+      const height = resized.width! * 2 / 3;
+      if (side === 'top' || side === 'bottom') {
+        expect(resized.x + resized.width! / 2).toBeCloseTo(250);
+        expect(side === 'top' ? resized.y + height : resized.y).toBeCloseTo(side === 'top' ? 400 : 200);
+      } else {
+        expect(resized.y).toBe(200);
+        expect(side === 'left' ? resized.x + resized.width! : resized.x).toBeCloseTo(side === 'left' ? 400 : 100);
+      }
+    }
+  }
+});

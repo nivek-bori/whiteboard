@@ -179,6 +179,9 @@
   cursor: ew-resize;
 }
 
+.wb-resize-handle[data-resize-handle="top"],
+.wb-resize-handle[data-resize-handle="bottom"] { cursor: ns-resize; }
+
 .wb-tool-tray,
 .wb-zoom-control,
 .wb-text-warning {

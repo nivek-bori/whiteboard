@@ -226,7 +226,7 @@ test('pasted pictures display at once, convert in the background and save as JPE
   }
 });
 
-test('resizing keeps the ratio and the label renames with one undo step', async ({ desk }) => {
+test('resizing keeps the ratio and the label renames with one undo step', async ({ desk }, testInfo) => {
   const picture = await pngFile(desk.dir, 'wide', 300, 200);
   await stubClipboard(desk.app, { png: picture });
   await paste(desk, 120, 120);
@@ -246,6 +246,38 @@ test('resizing keeps the ratio and the label renames with one undo step', async 
   await expect.poll(async () => Math.round((await box.boundingBox())!.width)).toBeGreaterThan(400);
   const resized = (await box.boundingBox())!;
   expect(resized.height / resized.width).toBeCloseTo(200 / 300, 2);
+
+  await box.click();
+  const bottom = desk.page.locator('[data-resize-handle="bottom"]');
+  const bottomGrip = (await bottom.boundingBox())!;
+  const beforeBottom = (await box.boundingBox())!;
+  await desk.page.mouse.move(beforeBottom.x + beforeBottom.width / 4, beforeBottom.y + beforeBottom.height - 1);
+  await expect(desk.page.getByTestId('canvas')).toHaveCSS('cursor', 'ns-resize');
+  await desk.page.mouse.move(bottomGrip.x + bottomGrip.width / 2, bottomGrip.y + bottomGrip.height / 2);
+  await desk.page.mouse.down();
+  await desk.page.mouse.move(bottomGrip.x + bottomGrip.width / 2, bottomGrip.y + 80, { steps: 6 });
+  await desk.page.mouse.up();
+  const bottomResized = (await box.boundingBox())!;
+  expect(bottomResized.height).toBeGreaterThan(beforeBottom.height + 60);
+  expect(bottomResized.y).toBeCloseTo(beforeBottom.y, 0);
+  expect(bottomResized.x + bottomResized.width / 2).toBeCloseTo(beforeBottom.x + beforeBottom.width / 2, 0);
+  expect(bottomResized.height / bottomResized.width).toBeCloseTo(200 / 300, 2);
+
+  const top = desk.page.locator('[data-resize-handle="top"]');
+  const topGrip = (await top.boundingBox())!;
+  const beforeTop = (await box.boundingBox())!;
+  await desk.page.mouse.move(beforeTop.x + beforeTop.width / 4, beforeTop.y + 1);
+  await expect(desk.page.getByTestId('canvas')).toHaveCSS('cursor', 'ns-resize');
+  await desk.page.mouse.move(topGrip.x + topGrip.width / 2, topGrip.y + topGrip.height / 2);
+  await desk.page.mouse.down();
+  await desk.page.mouse.move(topGrip.x + topGrip.width / 2, topGrip.y - 70, { steps: 6 });
+  await desk.page.mouse.up();
+  const topResized = (await box.boundingBox())!;
+  expect(topResized.height).toBeGreaterThan(beforeTop.height + 50);
+  expect(topResized.y + topResized.height).toBeCloseTo(beforeTop.y + beforeTop.height, 0);
+  expect(topResized.height / topResized.width).toBeCloseTo(200 / 300, 2);
+  expect(topResized.x + topResized.width / 2).toBeCloseTo(beforeTop.x + beforeTop.width / 2, 0);
+  await desk.page.screenshot({ path: testInfo.outputPath('image-resize-pivots.png') });
 
   await box.dblclick();
   const field = desk.page.getByRole('textbox', { name: 'Image name' });
@@ -270,7 +302,7 @@ test('resizing keeps the ratio and the label renames with one undo step', async 
 
   await nativeKey(desk, 'Z');
   await expect(image).toHaveAttribute('alt', 'Image');
-  await expect.poll(async () => Math.round((await box.boundingBox())!.width)).toBe(Math.round(resized.width));
+  await expect.poll(async () => Math.round((await box.boundingBox())!.width)).toBe(Math.round(topResized.width));
 });
 
 test('a drag started before the conversion finishes completes', async ({ desk }) => {

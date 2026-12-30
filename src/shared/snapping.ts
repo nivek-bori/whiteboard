@@ -124,10 +124,10 @@ export function snapMove(index: SnapIndex | null, movingRect: Rect, threshold: n
   return { dx, dy, guides };
 }
 
-export function snapEdge(index: SnapIndex | null, x: number, threshold: number, limits?: SnapRange):
+export function snapEdge(index: SnapIndex | null, x: number, threshold: number, limits?: SnapRange, axis: Axis = 'x'):
 { dx: number; guide?: SnapGuide } {
-  const hit = index ? nearest(index.x.coordinates, x, threshold, limits) : -1;
+  const hit = index ? nearest(index[axis].coordinates, x, threshold, limits) : -1;
   if (!index || hit === -1) return { dx: 0 };
-  const snapped = guide(index, 'x', hit);
+  const snapped = guide(index, axis, hit);
   return { dx: snapped.at - x, guide: snapped };
 }
