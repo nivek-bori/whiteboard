@@ -32,6 +32,41 @@ function twoEdges(boxes: readonly ArrowEndpoint[], mode: 'tree' | 'graph'): Acti
 }
 
 describe('crossing geometry', () => {
+  it.each(['horizontal', 'vertical'] as const)('skips disjoint %s shafts before narrow-phase crossing work', axis => {
+    const arrows = Array.from({ length: 300 }, (_, i) => ({ id: 'a' + i, geometry: arrowhead({
+      start: axis === 'horizontal' ? { x: i * 100, y: 0 } : { x: 0, y: i * 100 },
+      end: axis === 'horizontal' ? { x: i * 100 + 60, y: 0 } : { x: 0, y: i * 100 + 60 },
+    })! }));
+    const work = vi.fn();
+    expect(crossingPaintPaths(arrows, 1, 6.5, work).size).toBe(0);
+    expect(work).toHaveBeenCalledOnce();
+    expect(work.mock.calls[0][1]).toBe(0);
+  });
+
+  it('retains curved crossings and exact gap paths when distant shafts change the index axis and input order', () => {
+    const end = { x: 100, y: 100 };
+    const local = [
+      { id: 'm', geometry: arrowhead({ start: { x: -100, y: 100 }, end,
+        pieces: [{ control: { x: 0, y: -240 }, end }] })! },
+      { id: 'n', geometry: line(0) },
+    ];
+    for (const axis of ['x', 'y'] as const) {
+      const far = Array.from({ length: 300 }, (_, i) => {
+        const start = { x: 1000, y: 1000, [axis]: 1000 + i * 100 };
+        return { id: (i % 2 ? 'a' : 'z') + i, geometry: arrowhead({ start,
+          end: { x: start.x + 25, y: start.y + 25 } })! };
+      });
+      for (const scale of [1, .5, .2, .05]) {
+        const expected = crossingPaintPaths(local, scale, 6.5);
+        expect(expected.size).toBe(1);
+        const work = vi.fn();
+        const actual = crossingPaintPaths([...far, ...local].reverse(), scale, 6.5, work);
+        expect([...actual]).toEqual([...expected]);
+        expect(work.mock.calls[0][1]).toBe(1);
+      }
+    }
+  });
+
   it.each([29, 30, 31, 90])('uses the angle floor on a straight %d° crossing', angle => {
     expect(hasShallowCrossing(line(0), line(angle))).toBe(angle < 30);
     const paint = crossingPaintPaths([{ id: 'a', geometry: line(0) }, { id: 'b', geometry: line(angle) }], 1, 6.5);

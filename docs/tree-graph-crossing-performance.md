@@ -1,0 +1,23 @@
+# Crossing paint broad phase
+
+## Evidence and scope
+
+Packaged instrumentation at application revision `671954f` successfully collected 40/300-node sparse Tree and Graph traces, with no renderer errors or metric-ring overflow. The diagnostic run used a locked Mac and concurrent research, so it is not a timing acceptance result. Both Graph fixtures stopped publishing before the final observation; the Tree chains were still active and cannot be described as idle.
+
+The crossing painter invokes its exact test for every arrow pair and reads the clock twice per pair when profiling. At 300 arrows that is 44,850 pair calls per update even when the cached conservative bounds are disjoint. Geometry itself already rejects disjoint bounds. Move that rejection ahead of pair testing with a balanced bounds index, following the existing rectangle-index pattern in the router. Query one owner at a time against the same conservative bounds, serialize its gaps and discard its intervals. Keep exact intersection, angle, gap, head and picking calculations unchanged. The index retains linear state; no quadratic candidate-pair array or all-owner interval collection is built. Dense true intersections still require their actual geometric work and output.
+
+## Acceptance
+
+- Preserve exact painted paths and deterministic owner order against the previous implementation for crossing clusters, quadratic curves, joint crossings, threshold angles, permutations and all four zoom scales.
+- Disjoint horizontal and vertical sparse scenes skip all narrow-phase pair calls; adding distant arrows does not change local gaps.
+- Dense overlapping bounds still undergo exact tests; no cap or omitted edge is introduced.
+- Record actual candidate pairs rather than all possible pairs. Time broad-phase plus intersection/interval construction as crossing work and path serialization as fragment work, without per-pair clock reads.
+- Run affected crossing/routing/detail unit tests and typecheck; compare generated scenes with the frozen previous implementation. Package the reviewed revision, exercise the existing managed crossing UI case and repeat diagnostic profiles. Independent review precedes accepting this integration milestone.
+- Cold solver convergence and controlled performance acceptance remain separate.
+
+## Verification before packaging
+
+- All 40 affected crossing/routing/detail tests, typecheck and diff checks pass. Disjoint 300-shaft horizontal and vertical fixtures each make zero narrow-phase pair calls; distant arrows leave a curved double-crossing's paths unchanged across all four zoom scales.
+- A seeded equivalence probe compares against archived application source `671954f`: 320 scene/zoom combinations, straight and quadratic shafts, dense clusters, distant groups, reversed input and large coordinates. Every path string and owner iteration order is identical. Evidence: session scratch `crossing-equivalence.mts` and `crossing-equivalence.json`.
+- Independent review identified that the first streaming candidate retained all owners' gap intervals until serialization. The final per-owner bounds index removes that added dense-scene memory cost. Packaged checks and diagnostic measurements follow the final review.
+- Final independent review approved the bounds-index implementation with no material findings. Additional 0/1/8/9/17/300-arrow identical-bound probes confirmed exact candidate counts, complete traversal and finite nonnegative timing. Packaging remains a separate check.
