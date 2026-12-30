@@ -71,6 +71,67 @@ async function workspace(initial = board, split = true) {
   } };
 }
 
+for (const count of [40, 300]) test(`a ${count}-node measured Tree follows its root, saves and reopens asleep`, async ({}, info) => {
+  const ids = Array.from({ length: count }, (_, i) => 'n' + String(i).padStart(3, '0'));
+  const scene: ActiveBoard = { schemaVersion: 2,
+    boxes: Object.fromEntries(ids.map((id, i) => [id, { x: 100, y: 80 + i * 90, width: 48, text: id }])),
+    arrows: Object.fromEntries(ids.slice(1).map((to, i) => ['e' + i, { from: ids[i], to }])),
+    trees: { group: { layout: 'tree', x: 0, y: 0, members: ids,
+      order: { roots: [ids[0]], children: Object.fromEntries(ids.slice(1).map((to, i) => [ids[i], [to]])) } } },
+  };
+  const fixture = await workspace(scene, false);
+  let desk: Desktop | undefined;
+  let passed = false;
+  try {
+    desk = await fixture.launch();
+    const root = desk.page.locator('[data-box-id="n000"]');
+    await expect(root).toBeVisible();
+    const height = await root.evaluate(el => el.getBoundingClientRect().height /
+      new DOMMatrix(getComputedStyle(document.querySelector('.wb-world')!).transform).a);
+    expect(height).toBeGreaterThan(0);
+    await close(desk.app);
+    desk = undefined;
+    ids.forEach((id, i) => { scene.boxes[id].y = 80 + i * (height + 58); });
+    await writeFile(fixture.file, JSON.stringify(scene));
+    desk = await fixture.launch();
+    const { page } = desk;
+    await expect(page.locator('[data-box-id="n000"]')).toBeVisible();
+    await page.evaluate(() => { (window as any).__whiteboardMeasureLayout = true; });
+    const start = await interior(page.locator('[data-box-id="n000"]'));
+    await page.keyboard.down('Meta');
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 24, start.y + 12, { steps: 12 });
+    await page.mouse.up();
+    await page.keyboard.up('Meta');
+    await expect.poll(async () => {
+      const saved = await disk(fixture.file);
+      return Math.max(...ids.map(id => Math.hypot(saved.boxes[id].x - scene.boxes[id].x - 24,
+        saved.boxes[id].y - scene.boxes[id].y - 12)));
+    }).toBeLessThan(.1);
+    await page.evaluate(async () => { await new Promise(resolve => setTimeout(resolve, 600)); });
+    const beforeIdle = await page.evaluate(() => (window as any).__whiteboardLayoutMetrics?.written ?? 0);
+    await page.evaluate(async () => { await new Promise(resolve => setTimeout(resolve, 250)); });
+    const afterIdle = await page.evaluate(() => (window as any).__whiteboardLayoutMetrics?.written ?? 0);
+    expect(afterIdle).toBe(beforeIdle);
+    const settled = await disk(fixture.file);
+    expect(settled.arrows).toEqual(scene.arrows);
+    expect(settled.trees).toEqual(scene.trees);
+    await close(desk.app);
+    desk = await fixture.launch();
+    await expect(desk.page.locator('[data-box-id="n000"]')).toBeVisible();
+    expect((await desk.page.evaluate(() => window.boards.start())).board).toEqual(settled);
+    expect(await disk(fixture.file)).toEqual(settled);
+    await close(desk.app);
+    desk = undefined;
+    passed = true;
+  } finally {
+    if (desk) await close(desk.app, true).catch(() => {});
+    if (passed) await rm(fixture.dir, { recursive: true, force: true });
+    else await info.attach('retained-fixture-directory', { body: fixture.dir, contentType: 'text/plain' });
+  }
+});
+
 test('duplicate panes share held drag and resize bounds, cancel together, and Save commits once while held', async ({}, info) => {
   const fixture = await workspace();
   let desk: Desktop | undefined;
