@@ -263,6 +263,169 @@ it('clears a cold contact chain through reciprocal sweeps without relocating a s
   expect(maxPenetration).toBe(0);
 });
 
+it.each(['Tree', 'Graph'] as const)('settles after dragging in the cold 40-node %s', mode => {
+  const { boxes, edges, orders } = mode === 'Tree' ? branchedTree(40) : { ...workload(40, 120, 'graph'), orders: [] };
+  const physics = new LayoutPhysics(boxes, edges, orders);
+  const held = boxes[13];
+  physics.beginDrag(new Set([held.id]));
+  for (let tick = 0; tick < 24; tick += 1) {
+    const sample = (tick + 1) * 23 / 24;
+    physics.pin(held.id, { x: held.x + sample * 4, y: held.y - sample * 2 });
+    physics.tick();
+  }
+  physics.release();
+  settle(physics, 120);
+  expect(physics.sleeping).toBe(true);
+  expect(physics.diagnostics).toMatchObject({ fallbackPlacements: 0, movableOverlaps: 0 });
+});
+
+it.each([['tree', 299], ['graph', 450]] as const)('keeps exact pins and clears actual rectangle overlap in the cold 300-node %s', (mode, edgeCount) => {
+  const { boxes, edges } = workload(300, edgeCount, mode);
+  const physics = new LayoutPhysics(boxes, edges);
+  const held = boxes[100];
+  physics.beginDrag(new Set([held.id]));
+  let peakActualPenetration = 0;
+  for (let tick = 0; tick < 48; tick += 1) {
+    if (tick < 24) {
+      const sample = (tick + 1) * 23 / 24;
+      const point = { x: held.x + sample * 4, y: held.y - sample * 2 };
+      physics.pin(held.id, point);
+      physics.tick();
+      expect(byId(physics, held.id)).toEqual({ ...held, ...point });
+    } else {
+      if (tick === 24) physics.release();
+      physics.tick();
+    }
+    const pose = physics.boxes();
+    for (let i = 0; i < pose.length; i += 1) {
+      const a = pose[i];
+      for (let j = i + 1; j < pose.length; j += 1) {
+        const b = pose[j];
+        const x = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+        const y = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+        peakActualPenetration = Math.max(peakActualPenetration, Math.min(x, y));
+      }
+    }
+  }
+  expect(peakActualPenetration).toBe(0);
+});
+
+it('keeps a Tree release trajectory identical when the same drag also releases a distant Graph node', () => {
+  const initial = [box('p', 100, 100, 80, 48), box('a', 100, 206, 80, 48),
+    box('g', 10000, 100), box('h', 10066 + Math.hypot(20, 20), 100)];
+  const edges = [{ from: 'p', to: 'a', mode: 'tree' as const }, { from: 'g', to: 'h', mode: 'graph' as const }];
+  const tree = new LayoutPhysics(initial, edges);
+  const mixed = new LayoutPhysics(initial, edges);
+  tree.beginDrag(new Set(['a']));
+  mixed.beginDrag(new Set(['a', 'g']));
+  for (let sample = 1; sample <= 24; sample += 1) {
+    const dx = 2200 * sample / 24;
+    for (const physics of [tree, mixed]) physics.pin('a', { x: initial[1].x + dx, y: initial[1].y });
+    mixed.pin('g', { x: initial[2].x + dx, y: initial[2].y });
+    tree.tick();
+    mixed.tick();
+  }
+  for (const physics of [tree, mixed]) physics.release();
+  for (let i = 0; i < 12; i += 1) {
+    tree.tick();
+    mixed.tick();
+    expect(byId(mixed, 'a')).toEqual(byId(tree, 'a'));
+    expect(byId(mixed, 'p')).toEqual(byId(tree, 'p'));
+  }
+});
+
+it.each([3, 8])('keeps a %i-box contact chain unchanged when a distant group also overlaps', count => {
+  const chain = Array.from({ length: count }, (_, i) => box(`a${i}`, i * 13, 0, 30, 30));
+  const remote = (spacing: number) => Array.from({ length: 30 }, (_, i) => box(
+    `z${i}`, 10000 + i % 6 * spacing, 10000 + Math.floor(i / 6) * spacing, 30, 30,
+  ));
+  const create = (spacing: number) => {
+    const boxes = [...chain, ...remote(spacing)];
+    const edit = new LayoutPhysics([], []).captureTopologyEdit(boxes.map(({ id }) => id));
+    return new LayoutPhysics(boxes, [], [], edit);
+  };
+  const sparse = create(100);
+  const dense = create(13);
+  for (let tick = 0; tick < 3; tick += 1) {
+    sparse.tick();
+    dense.tick();
+    expect(dense.boxes().slice(0, count)).toEqual(sparse.boxes().slice(0, count));
+  }
+});
+
+it.each(['tree', 'graph'] as const)('keeps a distant strained %s exact through local drags and reopen', mode => {
+  const initial = [box('a', 100, 206, 80, 48), box('p', 100, 100, 80, 48),
+    box('u', 10000.1, 1000.3, 80, 48), box('v', 11000.2, 1000.4, 80, 48)];
+  const edges = [{ from: 'p', to: 'a', mode: 'tree' as const }, { from: 'u', to: 'v', mode }];
+  const orders = [{ id: 'roots', members: ['p', 'u'] }];
+  let physics = new LayoutPhysics(initial, edges, orders);
+  const distant = () => expect(physics.boxes().slice(2)).toEqual(initial.slice(2));
+  for (const [index, dx] of [12, -18, 24].entries()) {
+    if (index === 2) physics = new LayoutPhysics(physics.boxes(), edges, physics.orderLists());
+    expect(physics.tick()).toBe(false);
+    distant();
+    const start = byId(physics, 'a');
+    physics.beginDrag(new Set(['a']));
+    for (let sample = 1; sample <= 24; sample += 1) {
+      const point = { x: start.x + dx * sample / 24, y: start.y };
+      physics.pin(start.id, point);
+      physics.tick();
+      expect(byId(physics, start.id)).toEqual({ ...start, ...point });
+      distant();
+    }
+    physics.release();
+    for (let tick = 0; tick < 720 && physics.tick(); tick += 1) distant();
+    expect(physics.sleeping).toBe(true);
+  }
+});
+
+it.each([
+  ['tree', -20], ['tree', -28], ['graph', -20], ['graph', -28],
+] as const)('activates a strained %s through local clearance at x=%i without unwinding it', (mode, x) => {
+  const pin = box('pin', -50, 0);
+  const a = box('a', 0, 0);
+  const b = box('b', 760, 0);
+  const remote = [box('u', 4000, 0), box('v', 4900, 0)];
+  const physics = new LayoutPhysics([pin, a, b, ...remote], [
+    { from: 'a', to: 'b', mode }, { from: 'u', to: 'v', mode },
+  ]);
+  physics.beginDrag(new Set([pin.id]));
+  physics.pin(pin.id, { x, y: 0 });
+  settle(physics);
+  expect(physics.sleeping).toBe(true);
+  expect(byId(physics, pin.id)).toEqual({ ...pin, x });
+  expect(byId(physics, a.id).x).toBeGreaterThan(0);
+  expect(byId(physics, b.id).x).toBeGreaterThan(b.x);
+  expect(byId(physics, b.id).x).toBeLessThan(b.x + 6);
+  expect(physics.boxes().slice(-2)).toEqual(remote);
+});
+
+it('activates a distant-endpoint shaft only on intersection and discovers a second obstacle', () => {
+  const first = box('first', 250, -45);
+  const second = box('second', 140, 15);
+  const a = box('a', 0, 0);
+  const b = box('b', 500, 0);
+  const remote = [box('u', 4000, 0), box('v', 4900, 0), box('z', 4450, 0)];
+  const physics = new LayoutPhysics([a, b, first, second, ...remote], [
+    { from: 'a', to: 'b', mode: 'graph' }, { from: 'u', to: 'v', mode: 'graph' },
+  ]);
+  physics.beginDrag(new Set([first.id]));
+  physics.pin(first.id, { x: first.x, y: -35 });
+  physics.tick();
+  expect(byId(physics, a.id)).toEqual(a);
+  expect(byId(physics, b.id)).toEqual(b);
+
+  physics.pin(first.id, { x: first.x, y: -0.5 });
+  physics.tick();
+  expect(physics.diagnostics.straightContacts).toBeGreaterThan(0);
+  expect(byId(physics, a.id).y).toBeGreaterThan(a.y);
+  expect(byId(physics, b.id).y).toBeGreaterThan(b.y);
+  settle(physics);
+  expect(byId(physics, second.id).y).toBeGreaterThan(second.y);
+  expect(byId(physics, first.id)).toEqual({ ...first, y: -0.5 });
+  expect(physics.boxes().slice(-3)).toEqual(remote);
+});
+
 describe('layout runtime adapter', () => {
   it('relaxes a new link with a fixed old baseline while leaving a strained distant component exact', () => {
     const separate = [box('u', 1000.1, 600.3), box('v', 1400.2, 600.4)];

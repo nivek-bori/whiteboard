@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { LayoutPhysics, layoutOrderPairs, reorderLayoutLists, type LayoutOrder } from '../../src/shared/layout-physics';
-import { sharedChild, workload } from '../fixtures/layout/physics';
+import { ordinaryDrags, ordinaryScenes, sharedChild, workload } from '../fixtures/layout/physics';
 import { dragScenes, runDragScene } from '../fixtures/layout/local-yielding';
 
 const origins = () => new Map(sharedChild.boxes.map(box => [box.id, box.x + box.w / 2]));
@@ -122,6 +122,9 @@ it.each(dragScenes())('keeps the $name replay deterministic, clear and idle afte
   expect(scene).toEqual(original);
   expect(result.maxPinnedDeviation).toBe(0);
   expect(result.stats.residualTicks).toBe(0);
+  for (const path of result.stats.paths) {
+    if (path.kind === 'neighbor' || path.kind === 'unrelated') expect(path.maxStep).toBeLessThan(27);
+  }
   expect(result.stats.idleTickRan).toBe(false);
   const final = result.frames.at(-1)!;
   expect(final.sleeping).toBe(true);
@@ -135,6 +138,29 @@ it.each(dragScenes())('keeps the $name replay deterministic, clear and idle afte
         expect(Math.min(x, y)).toBeLessThanOrEqual(0.00002);
       }
     }
+  }
+});
+
+it.each(ordinaryScenes())('settles ordinary $name releases within 72 ticks', ({ boxes, edges, orders, held }) => {
+  const warm = new LayoutPhysics(boxes, edges, orders);
+  warm.wake();
+  for (let tick = 0; tick < 720 && warm.tick(); tick += 1) {}
+  expect(warm.sleeping).toBe(true);
+  const settled = warm.boxes();
+  const start = settled.find(box => box.id === held)!;
+  for (const [dx, dy] of ordinaryDrags) {
+    const physics = new LayoutPhysics(settled, edges, orders);
+    physics.beginDrag(new Set([held]));
+    for (let sample = 1; sample <= 24; sample += 1) {
+      physics.pin(held, { x: start.x + dx * sample / 24, y: start.y + dy * sample / 24 });
+      physics.tick();
+    }
+    physics.release();
+    for (let tick = 0; tick < 72 && physics.tick(); tick += 1) {}
+    expect(physics.sleeping).toBe(true);
+    expect(physics.diagnostics).toMatchObject({
+      fallbackPlacements: 0, movableOverlaps: 0, orderConflicts: 0, hierarchyConflicts: 0,
+    });
   }
 });
 
