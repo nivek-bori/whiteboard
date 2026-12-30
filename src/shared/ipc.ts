@@ -41,6 +41,8 @@ export interface DocumentState {
 }
 
 export interface WindowState extends DocumentState {
+  replacedPane?: string;
+  replacedState?: WindowState;
   sequence: number;
   canUndo: boolean;
   historyFrame?: number;
@@ -64,6 +66,7 @@ export interface NativeEdit {
 }
 
 export interface EditorUpdate {
+  paneId?: string;
   token: string;
   revision: number;
   generation: number;
@@ -102,7 +105,7 @@ export interface BoardBridge {
   action(action: FileAction, token: string): Promise<void | boolean>;
   rename(paneId: string, token: string, name: string): Promise<boolean>;
   setTitleEditing(editing: boolean): void;
-  update(update: EditorUpdate): void;
+  update(update: EditorUpdate): WindowState | null;
   acknowledgeReload(response: ReloadResponse): void;
   editorResult(result: EditorResult): void;
   nativeEdit(action: 'undo' | 'redo', holdId?: string): void;

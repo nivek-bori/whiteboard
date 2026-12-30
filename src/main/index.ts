@@ -13,6 +13,7 @@ import { initChatInstructions } from './chat-instructions';
 import { createModelPreferences } from './model-choice';
 import { readWorkspaces, saveWorkspaces } from './workspace-session';
 import { createWorkspaceWindow } from './workspace-window';
+import { WindowEditors } from './window-editors';
 
 const profile = app.commandLine.getSwitchValue('user-data-dir');
 if (profile) app.setPath('userData', resolve(profile));
@@ -22,6 +23,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'whiteboard-image', privileges: 
 
 const windows = new Map<BrowserWindow, ReturnType<typeof createWorkspaceWindow>>();
 const pendingOpens: string[] = [];
+const editors = new WindowEditors();
 let activeWindow: BrowserWindow | null = null;
 let initialized = false;
 let quitting = false;
@@ -43,8 +45,9 @@ function trusted(event: IpcMainEvent | IpcMainInvokeEvent) {
 
 async function findOpenFile(path: string, except?: BoardFile) {
   for (const workspace of windows.values()) {
+    if (workspace.isClosing()) continue;
     const source = await workspace.documents.findPath(path, except);
-    if (source) return { window: workspace.window, focus: () => workspace.focusFile(source) };
+    if (source) return { source, window: workspace.window, focus: () => workspace.focusFile(source) };
   }
 }
 
@@ -58,6 +61,18 @@ function createWindow(session?: WorkspaceSession, coldLaunch = false, notices: s
     newWindow: () => { if (!quitRequested) void queueFileAction(async () => { await createWindow().ready(); }); },
     openWindow,
     saveClosedWorkspace,
+    windowClosing: () => {
+      activeWindow = [...windows.keys()].filter(window => !windows.get(window)?.isClosing()).at(-1) ?? null;
+      if (activeWindow) windows.get(activeWindow)?.installMenu();
+      else installEmptyMenu();
+    },
+    editors,
+    publishDocument: source => { for (const workspace of windows.values()) workspace.publish(source); },
+    hasOtherViews: (source, window, includingClosing = false) => [...windows.values()].some(workspace =>
+      workspace.window !== window && (includingClosing || !workspace.isClosing()) && workspace.documents.document(source.token) === source),
+    finishDocument: async source => (await Promise.all([...windows.values()]
+      .filter(workspace => !workspace.isClosing() && workspace.documents.document(source.token) === source)
+      .map(workspace => workspace.finishDocument(source)))).every(Boolean),
   });
   const { window } = workspace;
   windows.set(window, workspace);
@@ -143,7 +158,7 @@ app.whenReady().then(async () => {
     models.select(choice);
   });
   initBoardClipboard({ trusted });
-  initBoardImages({ trusted, windows: () => [...windows.keys()], documents: () => [...windows.values()].flatMap(workspace => workspace.documents.all()) });
+  initBoardImages({ trusted, windows: () => [...windows.keys()], documents: () => [...new Set([...windows.values()].flatMap(workspace => workspace.documents.all()))] });
   initChatInstructions({ userData, trusted });
   const argv = process.argv.slice(app.isPackaged ? 1 : 2);
   for (const arg of argv) {

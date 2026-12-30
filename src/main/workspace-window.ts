@@ -20,6 +20,8 @@ import { boardAtPath, setBoardAtPath } from '../shared/subboard';
 import { imageIds } from '../shared/board-image';
 import { persistImages } from './image-store';
 import { clampWorkspaceBounds, readWorkspace, reopenWorkspace } from './workspace-session';
+import type { WindowEditors } from './window-editors';
+import { parseBoard } from '../shared/board';
 
 declare const MAIN_WINDOW_WEBPACK_ENTRY: string;
 declare const MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY: string;
@@ -36,7 +38,12 @@ interface WorkspaceWindowOptions {
   newWindow(): void;
   openWindow(path: string): Promise<boolean>;
   saveClosedWorkspace(session: WorkspaceSession): void;
-  findOpenFile(path: string, except?: BoardFile): Promise<{ window: BrowserWindow; focus(): void } | undefined>;
+  windowClosing(): void;
+  findOpenFile(path: string, except?: BoardFile): Promise<{ source: BoardFile; window: BrowserWindow; focus(): void } | undefined>;
+  editors: WindowEditors;
+  publishDocument(source: BoardFile): void;
+  hasOtherViews(source: BoardFile, window: BrowserWindow | null, includingClosing?: boolean): boolean;
+  finishDocument(source: BoardFile): Promise<boolean>;
   queueFileAction<T>(operation: () => Promise<T>): Promise<T>;
 }
 
@@ -101,7 +108,7 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
   }
 
   function bindDocument(paneId: string, source: BoardFile, replace = false): WindowState {
-    if (!documents.document(source.token)) {
+    if (!source.history) {
       const history = new HistorySession(join(app.getPath('userData'), 'history'),
         source.currentPath, source.snapshot().board, source.recoveredHistory);
       source.history = history;
@@ -119,7 +126,8 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
     chat.reset(source.token);
     cataloguedPaths.delete(source.token);
     releaseEditorRequests(source.token);
-    try { source.close(); }
+    if (window) options.editors.detach(source, window.id);
+    try { if (!options.hasOtherViews(source, window, true)) source.close(); }
     catch (error) { dialog.showErrorBox('Couldn’t close board history', errorMessage(error)); }
   }
 
@@ -162,6 +170,9 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
   }
 
   async function requestEditor(source: BoardFile, command: EditorCommand | 'finish' | 'allow-use-disk') {
+    if (command === 'finish' || (typeof command !== 'string' && command.action === 'finish')) {
+      return options.finishDocument(source);
+    }
     return (await requestRenderer(source, command))?.allowed === true;
   }
 
@@ -256,6 +267,9 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
   async function prepareLeave(source: BoardFile, recoverUntitled = false): Promise<LeaveDecision | false> {
     const target = window;
     if (!target || target.isDestroyed()) return false;
+    if (!options.quitRequested() && options.hasOtherViews(source, target)) {
+      return (await requestRenderer(source, 'finish'))?.allowed === true && 'clean';
+    }
     const finish: EditorCommand = { action: 'finish' };
     if (!await requestEditor(source, finish)) return false;
     await source.observe();
@@ -307,18 +321,16 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
     const { id, source } = pane;
     try {
       const absolute = await openablePath(path, catalog);
-      const existing = await documents.findPath(absolute);
+      const existing = (await options.findOpenFile(absolute))?.source;
       if (existing === source) {
         await source.observe();
         return true;
       }
 
-      const other = await options.findOpenFile(absolute);
-      if (other && other.window !== window) { other.focus(); return true; }
       if (!existing) await readBoardFile(absolute);
       return await leavePane(pane, async () => {
         const destination = await openablePath(path, catalog);
-        const next = await documents.findPath(destination) ?? new BoardFile(await readBoardFile(destination), publish);
+        const next = (await options.findOpenFile(destination))?.source ?? new BoardFile(await readBoardFile(destination), options.publishDocument);
         if (next !== source) bindDocument(id, next, true);
         return true;
       });
@@ -331,12 +343,7 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
   async function attachPath(path: string, paneId: string): Promise<WindowState> {
     if (!rendererReady || documents.pane(paneId) || documents.size === 0) throw new Error('This pane is unavailable.');
     const absolute = await openablePath(path, true);
-    const other = await options.findOpenFile(absolute);
-    if (other && other.window !== window) {
-      other.focus();
-      throw new Error('This whiteboard is already open in another window.');
-    }
-    const source = await documents.findPath(absolute) ?? new BoardFile(await readBoardFile(absolute), publish);
+    const source = (await options.findOpenFile(absolute))?.source ?? new BoardFile(await readBoardFile(absolute), options.publishDocument);
     return bindDocument(paneId, source);
   }
 
@@ -378,7 +385,7 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
       case 'new':
         if (!pane || pane.source !== source) return;
         await leavePane(pane, async () => {
-          bindDocument(pane.id, new BoardFile(null, publish), true);
+          bindDocument(pane.id, new BoardFile(null, options.publishDocument), true);
           return true;
         });
         break;
@@ -416,7 +423,9 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
 
   async function leavePane({ id, source }: LivePane, onLeave: () => Promise<boolean>): Promise<boolean> {
     if (documents.pane(id) !== source) return false;
-    if (!documents.isLastView(source)) return await requestEditor(source, 'finish') && onLeave();
+    if (!documents.isLastView(source) || options.hasOtherViews(source, window)) {
+      return (await requestRenderer(source, 'finish'))?.allowed === true && onLeave();
+    }
     return leaveDocuments([source], onLeave);
   }
 
@@ -448,6 +457,9 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
       // A successful window close releases its bindings asynchronously. Keep
       // autosave paused until then so a discarded edit cannot reach disk.
       if (left && closingWorkspace) resumePreparedClose = () => { for (const resume of resumeAutosave) resume(); };
+      if (left && closingWorkspace && !options.quitRequested()) {
+        sources.forEach((source, index) => { if (options.hasOtherViews(source, target)) resumeAutosave[index](); });
+      }
       if (!left || !closingWorkspace) {
         for (const resume of resumeAutosave) resume();
         if (target && !target.isDestroyed()) target.webContents.send(ipc.workspaceCaptureCancelled);
@@ -514,6 +526,7 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
       if (session) options.saveClosedWorkspace(session);
       retain?.();
       closingWindow = true;
+      options.windowClosing();
       chat.reset();
       target.close();
       return true;
@@ -599,17 +612,14 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
   }
 
   async function restoreWorkspace(target: BrowserWindow, saved: ReturnType<typeof readWorkspace>) {
-    const reopened = saved.session && await reopenWorkspace(structuredClone(saved.session), async path => {
-      const absolute = await openablePath(path, false);
-      if (await options.findOpenFile(absolute)) throw new Error('This whiteboard is already open in another window.');
-      return absolute;
-    }, publish);
+    const reopened = saved.session && await reopenWorkspace(structuredClone(saved.session), path => openablePath(path, false),
+      options.publishDocument, async path => (await options.findOpenFile(path))?.source);
     if (target !== window || target.isDestroyed()) throw new Error('Whiteboard renderer unavailable.');
     const notices = [...saved.notices, ...(reopened?.notices ?? [])];
     const layout: WorkspaceStart['layout'] = reopened?.layout ?? {
       root: firstPane, active: initialPaneId, panes: [{ id: initialPaneId, document: initialPaneId, kind: 'board' as const }],
     };
-    const sources = reopened?.layout ? reopened.sources : new Map([[initialPaneId, new BoardFile(null, publish)]]);
+    const sources = reopened?.layout ? reopened.sources : new Map([[initialPaneId, new BoardFile(null, options.publishDocument)]]);
     for (const pane of layout.panes) {
       const source = sources.get(pane.document)!;
       pane.document = source.token;
@@ -701,6 +711,7 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
       rendererReady = false;
       editingTitle = false;
       releaseEditorRequests();
+      for (const source of documents.all()) options.editors.detach(source, target.id);
       if (workspaceWasReady && !closingWindow && !options.isQuitting()) chat.reset();
     };
     target.webContents.on('did-navigate', rendererGone);
@@ -710,6 +721,12 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
       workspaceShell.refreshPreferences();
       installMenu();
       for (const source of documents.all()) void source.observe();
+    });
+    target.on('blur', () => {
+      if (closingWindow || options.quitRequested()) return;
+      for (const source of documents.all()) {
+        if (options.hasOtherViews(source, target)) void requestRenderer(source, 'finish');
+      }
     });
     target.on('close', (event) => {
       if (closingWindow || options.isQuitting()) return;
@@ -822,7 +839,7 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
       // A replacement can temporarily bind one extra pane before its old leaf closes.
       const placed = new Set(layout.panes.map(pane => pane.id));
       for (const id of bindings.keys()) if (!placed.has(id)) documents.close(id);
-      for (const source of documents.all()) source.detachEditor();
+      for (const source of documents.all()) options.editors.detach(source, target.id);
     }
     const result = workspaceView(layout, startupNotices.splice(0));
     currentLayout = result.layout;
@@ -909,12 +926,29 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
     }) === true;
   });
   ipcMain.on(ipc.update, (event, message: EditorUpdate) => {
-    if (!trusted(event) || !message || !Number.isSafeInteger(message.revision) || message.revision < 0) return;
-    const source = documents.document(message.token);
+    let response: WindowState | null = null;
+    let source: BoardFile | undefined;
     try {
-      source?.applyEditorUpdate(message);
+      if (!trusted(event) || !message || !Number.isSafeInteger(message.revision) || message.revision < 0) return;
+      source = documents.document(message.token);
+      if (!source) return;
+      if (!options.editors.update(source, target.id, message)) {
+        const id = (isPaneId(message.paneId) && documents.pane(message.paneId) === source ? message.paneId : undefined)
+          ?? [...documents.entries()].find(([id, entry]) => entry === source && id === documents.replacementPaneId)?.[0]
+          ?? [...documents.entries()].find(([, entry]) => entry === source)?.[0];
+        if (!id) return;
+        const copy = new BoardFile(null, options.publishDocument, parseBoard(JSON.stringify(message.board)));
+        options.editors.detach(source, target.id);
+        bindDocument(id, copy, true);
+        copy.reportSaveError('This board changed in another window. Your edit is preserved in this untitled copy.');
+        response = { ...state(copy), replacedPane: id, replacedState: state(source) };
+        return;
+      }
+      response = state(source);
     } catch (error) {
       source?.reportSaveError(error);
+    } finally {
+      event.returnValue = response;
     }
   });
   ipcMain.on(ipc.reload, (event, response: ReloadResponse) => {
@@ -923,7 +957,7 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
         !Number.isSafeInteger(response.generation) || response.generation < 0) return;
     const source = documents.document(response.token);
     try {
-      source?.acknowledgeReload(response);
+      if (source) options.editors.acknowledgeReload(source, response);
     } catch (error) {
       source?.reportSaveError(error);
     }
@@ -1001,6 +1035,9 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
     window: target,
     documents,
     installMenu,
+    publish,
+    finishDocument: (source: BoardFile) => !rendererReady ? Promise.resolve(!workspaceWasReady)
+      : requestRenderer(source, 'finish').then(result => result?.allowed === true),
     isClosing: () => closingWindow || target.isDestroyed(),
     async ready() { await (startup ??= restoreWorkspace(target, savedWorkspace)); },
     focusFile(source: BoardFile) {

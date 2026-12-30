@@ -287,6 +287,7 @@ export default function App() {
     let mounted=true;
     const offState=window.boards.onState(next=>hub.receive(next));
     const offReplace=window.boards.onPaneReplace(({paneId,state})=>{
+      if (hub.bindings.get(paneId)?.token === state.token) { hub.receive(state); return; }
       hub.bind(paneId,state);
       hub.focus(paneId,true);
       setPlacement(null);setModelPicker(false);setNaming(false);

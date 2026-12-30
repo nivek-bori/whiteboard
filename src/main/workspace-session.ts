@@ -106,6 +106,7 @@ export async function reopenWorkspace(
   session: WorkspaceSession,
   openablePath: (path: string) => Promise<string>,
   publish: (source: BoardFile) => void,
+  findOpen?: (path: string) => Promise<BoardFile | undefined>,
 ) {
   const { layout } = session;
   const sources = new Map<string, BoardFile>();
@@ -121,7 +122,7 @@ export async function reopenWorkspace(
     }
     try {
       const path = await openablePath(document.path);
-      let source: BoardFile | undefined;
+      let source = await findOpen?.(path);
       for (const candidate of named) {
         if (await isSameFile(candidate.currentPath!, path)) { source = candidate; break; }
       }

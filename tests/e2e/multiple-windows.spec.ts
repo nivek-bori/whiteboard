@@ -230,3 +230,103 @@ test('Open still creates a window after every window has closed', async ({ desk 
   const opened = await ready(desk.app, await next, desk.dir);
   await expect(opened.box('Opened with no windows')).toBeVisible();
 });
+
+async function switchTo(desk: Desktop, name: string) {
+  await focus(desk);
+  await desk.page.getByRole('button', { name: 'Switch Whiteboard', exact: true }).click();
+  const search = desk.page.getByRole('combobox', { name: 'Search whiteboards' });
+  await search.fill(name);
+  await expect(desk.page.getByRole('option')).toHaveCount(1);
+  await search.press('Enter');
+  await expect(desk.page.getByRole('dialog', { name: 'Whiteboards', exact: true })).toHaveCount(0);
+}
+
+async function sharedWindows(desk: Desktop) {
+  await desk.create('Shared initial', 200, 160);
+  const path = await desk.save('Shared.whiteboard');
+  const next = desk.app.waitForEvent('window');
+  await desk.menu('New Window');
+  const second = await ready(desk.app, await next, desk.dir);
+  await switchTo(second, 'Shared.whiteboard');
+  await expect(second.box('Shared initial')).toBeVisible();
+  await expect(desk.box('Shared initial')).toBeVisible();
+  const tokens = await Promise.all([desk, second].map(desk => desk.page.evaluate(async () => (await window.boards.start()).token)));
+  expect(tokens[0]).toBe(tokens[1]);
+  expect(desk.app.windows()).toHaveLength(2);
+  return { second, path };
+}
+
+test('the switcher shares a board in the current window with live edits, undo and independent layouts', async ({ desk }, info) => {
+  const { second, path } = await sharedWindows(desk);
+  await split(second, 'Shared');
+  await second.page.locator('[data-pane-id="main"]').locator('[data-box-id]').dblclick();
+  await second.draft.fill('Edited from second');
+  await second.page.keyboard.press('Meta+Enter');
+  await expect(desk.box('Edited from second')).toBeVisible();
+  await expect(second.box('Edited from second')).toHaveCount(2);
+  await expect(desk.page.locator('[data-pane-id]')).toHaveCount(1);
+  await expect.poll(async () => (await disk(path)).boxes[Object.keys((await disk(path)).boxes)[0]].text).toBe('Edited from second');
+  await focus(desk);
+  await desk.box('Edited from second').dblclick();
+  await desk.draft.fill('Edited from first');
+  await desk.page.keyboard.press('Meta+Enter');
+  await expect(second.box('Edited from first')).toHaveCount(2);
+  await desk.page.evaluate(async () => { const { token } = await window.boards.start(); await window.boardHistory.step(token, 'undo'); });
+  await expect(desk.box('Edited from second')).toBeVisible();
+  await expect(second.box('Edited from second')).toHaveCount(2);
+  await mkdir(info.outputDir, { recursive: true });
+  await second.page.screenshot({ path: info.outputPath('shared-board-second-window.png') });
+  await close(second);
+  await desk.box('Edited from second').dblclick();
+  await desk.draft.fill('Still saves after closing the other window');
+  await desk.page.keyboard.press('Meta+Enter');
+  await expect.poll(async () => Object.values((await disk(path)).boxes)[0].text).toBe('Still saves after closing the other window');
+  expect((await desk.page.evaluate(() => window.boards.start())).saveError).toBeNull();
+});
+
+test('two windows restore views of the same document and keep one live history', async ({ desk }) => {
+  const { second } = await sharedWindows(desk);
+  await split(second, 'Shared');
+  const closed = desk.app.waitForEvent('close');
+  await desk.app.evaluate(({ app }) => { app.quit(); });
+  await closed;
+  const relaunched = await electron.launch({ executablePath: binary, args: ['--user-data-dir=' + join(desk.dir, 'profile')] });
+  try {
+    await expect.poll(() => relaunched.windows().length).toBe(2);
+    const restored = await Promise.all(relaunched.windows().map(page => ready(relaunched, page, desk.dir)));
+    const states = await Promise.all(restored.map(desk => desk.page.evaluate(() => window.boards.start())));
+    expect(states[0].token).toBe(states[1].token);
+    expect(await Promise.all(restored.map(desk => desk.page.locator('[data-pane-id]').count()))).toEqual(expect.arrayContaining([1, 2]));
+    await restored[0].page.locator('[data-box-id]').first().dblclick();
+    await restored[0].draft.fill('Shared after relaunch');
+    await restored[0].page.keyboard.press('Meta+Enter');
+    await expect(restored[1].box('Shared after relaunch').first()).toBeVisible();
+    expect((await restored[1].page.evaluate(() => window.boards.start())).saveError).toBeNull();
+  } finally {
+    await relaunched.evaluate(({ app }) => { app.exit(); }).catch(() => {});
+  }
+});
+
+test('stale simultaneous edits are preserved in a copy without overwriting the other window', async ({ desk }) => {
+  const { second, path } = await sharedWindows(desk);
+  const original = await desk.page.evaluate(() => window.boards.start());
+  const id = Object.keys(original.board.boxes)[0];
+  const message = { token: original.token, revision: original.revision, generation: original.generation + 1,
+    activityVersion: original.activityVersion, active: false, board: original.board };
+  message.board.boxes[id].text = 'Winning edit';
+  const accepted = await desk.page.evaluate(message => window.boards.update(message), message);
+  expect(accepted?.token).toBe(original.token);
+  expect(accepted?.generation).toBe(message.generation);
+  message.board.boxes[id].text = 'Preserved competing edit';
+  const preserved = await second.page.evaluate(message => window.boards.update(message), message);
+  expect(preserved?.token).not.toBe(original.token);
+  expect(preserved?.filename).toBeNull();
+  await expect(desk.box('Winning edit')).toBeVisible();
+  await expect(second.box('Preserved competing edit')).toBeVisible();
+  expect((await second.page.evaluate(() => window.boards.start())).filename).toBeNull();
+  await expect.poll(async () => (await disk(path)).boxes[id].text).toBe('Winning edit');
+  await focus(second);
+  const copy = await second.save('Preserved copy.whiteboard');
+  expect((await disk(copy)).boxes[id].text).toBe('Preserved competing edit');
+  expect((await disk(path)).boxes[id].text).toBe('Winning edit');
+});
