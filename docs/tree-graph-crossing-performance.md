@@ -27,3 +27,18 @@ The crossing painter invokes its exact test for every arrow pair and reads the c
 - Application source `586de26be353562d066e04f8d39154f0e0c3ab8b` passed clean typecheck/build and all 11 packaged routing, Local Graph and managed-layout cases, including gap selection, zoom tiers, held edits, persistence and mode controls.
 - Signed variation: `/Users/kevinboriboonsomsin/Github/whiteboard/whiteboard_tree-graph-crossing.app`. ZIP integrity passed; SHA-256 `e614682b015c322344395d82a683b17c7441a28e7e4c48ff16cb806d0d60445f`.
 - The isolated developer activation remains required. Cold convergence and full performance acceptance are not established by these UI checks.
+
+## Packaged diagnostic comparison
+
+Both binaries completed the four instrumentation checks with no renderer errors, no ring overflow, 1280 by 800 CSS pixels and DPR 2. Actual Electron tracing files and samples are retained in session scratch `packaged-profile/` and `packaged-profile-indexed/`; the latter's `comparison.json` records the calculation. These are single diagnostic runs during other solver research on a locked Mac, not controlled benchmark acceptance. Frame callbacks occurred near 60 Hz but do not measure CPU frame work.
+
+| Sparse fixture | Candidate calls per update, old maximum → new maximum | Total preparation p95, old → new |
+| --- | --- | --- |
+| 40-node Tree chain | 741 → 0 | 1.3 → 0.9 ms |
+| 40-node Graph ring | 780 → 0 | 0.8 → 0.4 ms |
+| 300-node Tree chain | 44,551 → 0 | 11.3 → 4.6 ms |
+| 300-node Graph ring | 44,850 → 0 | 9.7 → 1.7 ms |
+
+The timing aggregation includes held/release samples only and cannot establish an uninstrumented speedup ratio: the former profiler read the clock per pair, while the new one reads it per owner. Work-count reduction and exact-path equivalence establish the intended change without relying on that timing comparison. No true intersections occur in these sparse fixtures; dense crossing behavior is covered by equivalence and boundary checks, not a dense performance claim.
+
+Both Graph runs had zero layout work in the final half-second observation. Both Tree chains continued ticking, publishing and checkpointing beyond that observation, so the phase labelled `idle-after` in raw samples is not evidence of Tree sleep. The ongoing solver work must address that behavior and cold constraints before full acceptance.
