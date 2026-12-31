@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { maxChatInstructionsLength } from '../../shared/chat-instructions';
+import { chatProviderNames, type ChatProvider } from '../../shared/chat-provider';
 import {
   defaultShortcuts, formatWorkspaceShortcut, matchesSettingsQuery, settingsShortcut, shortcutFromKey, shortcutGroups,
   shortcutNames, validateShortcut, type ShortcutAction,
@@ -32,7 +33,7 @@ interface SettingEntry {
 
 const categories: { id: Category; label: string }[] = [
   { id: 'shortcuts', label: 'Keyboard shortcuts' },
-  { id: 'codex', label: 'Codex connection' },
+  { id: 'codex', label: 'Chat connection' },
 ];
 
 interface WorkspaceSettingsProps {
@@ -46,8 +47,8 @@ interface Capture {
 }
 
 const connectionEntry: SettingEntry = {
-  label: 'Codex connection',
-  keywords: ['Check connection', 'Retry connection', 'Choose Codex'],
+  label: 'Chat connection',
+  keywords: ['Provider', 'Codex connection', 'Blob connection', 'Check connection', 'Retry connection', 'Choose Codex'],
 };
 const instructionsLabel = 'Additional instructions for the AI';
 const instructionsEntry: SettingEntry = { label: instructionsLabel, keywords: ['System prompt', 'Chat'] };
@@ -150,6 +151,13 @@ export function WorkspaceSettings({ onDismiss, connection }: WorkspaceSettingsPr
   const [query, setQuery] = useState('');
   const { shortcuts, unavailable } = useWorkspaceShortcuts();
   const instructions = useChatInstructions();
+  const { provider } = connection;
+  const [providerError, setProviderError] = useState(false);
+  async function chooseProvider(next: ChatProvider) {
+    setProviderError(false);
+    try { await window.chatProvider.set(next); }
+    catch { setProviderError(true); }
+  }
   const statusId = useId();
   const ids = useId();
   const searching = query.trim() !== '';
@@ -362,14 +370,22 @@ export function WorkspaceSettings({ onDismiss, connection }: WorkspaceSettingsPr
       <>
         {show(connectionEntry) && (
           <div className="wb-settings-connection">
+            <label className="wb-settings-provider">
+              Provider
+              <select value={provider ?? ''} disabled={!provider || !available || checking || sending}
+                onChange={(event) => void chooseProvider(event.currentTarget.value as ChatProvider)}>
+                {Object.entries(chatProviderNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </select>
+            </label>
+            {providerError && <p role="alert">Couldn’t change the chat provider. Try again.</p>}
             <p className="wb-settings-connection-status" data-ready={ready && !checking} role="status">
               {connectionStatus}
             </p>
             <div className="wb-settings-connection-actions">
               <button type="button" disabled={!available || checking || sending}
                 onClick={() => void check()}>{checkLabel}</button>
-              <button type="button" disabled={!available || checking || sending}
-                onClick={() => void check('chooseBinary')}>Choose Codex…</button>
+              {provider !== 'blob' && <button type="button" disabled={!available || checking || sending}
+                onClick={() => void check('chooseBinary')}>Choose Codex…</button>}
             </div>
             {sending && <p className="wb-settings-waiting">Wait for the current reply or stop it in Chat.</p>}
           </div>

@@ -166,7 +166,7 @@ test('Settings is tabbed with a search field; zoom keys preserve draft, center, 
   await expect(zoom).not.toHaveCSS('box-shadow','none');
   await expect(zoom).toHaveCSS('border-top-width','0px');
   await expect(zoom).toHaveCSS('backdrop-filter','blur(10px)');
-  await expect(zoom).toHaveCSS('border-radius','11px');
+  await expect(zoom).toHaveCSS('border-radius','8px');
   await desk.box('Zoom anchor').dblclick();
   await desk.draft.fill('Keep this draft');
   await nativeKey(desk,'=',true);await expect(zoom).toHaveAccessibleName('Zoom 125%');
@@ -175,15 +175,15 @@ test('Settings is tabbed with a search field; zoom keys preserve draft, center, 
   await page.getByRole('button',{name:'Settings',exact:true}).first().click();
   const settings=page.getByRole('dialog',{name:'Settings'});
   await expect(settings.getByRole('searchbox',{name:'Search settings'})).toBeVisible();
-  await expect(settings.getByRole('tab')).toHaveText(['Keyboard shortcuts','Codex connection']);
+  await expect(settings.getByRole('tab')).toHaveText(['Keyboard shortcuts','Chat connection']);
   await expect(settings.getByRole('tab',{name:'Keyboard shortcuts'})).toHaveAttribute('aria-selected','true');
   await expect(settings.getByRole('heading',{name:'Keyboard shortcuts',exact:true})).toBeVisible();
   await expect(settings.getByRole('button',{name:/back to app/i})).toHaveCount(0);
-  await selectSettingsCategory(settings,'Codex connection');
-  await expect(settings.getByRole('heading',{name:'Codex connection',exact:true})).toBeVisible();
+  await selectSettingsCategory(settings,'Chat connection');
+  await expect(settings.getByRole('heading',{name:'Chat connection',exact:true})).toBeVisible();
   await expect(settings.getByRole('button',{name:/reset|default/i})).toHaveCount(0);
   await mkdir(info.outputDir,{recursive:true});
-  for(const category of ['Keyboard shortcuts','Codex connection'] as const) {
+  for(const category of ['Keyboard shortcuts','Chat connection'] as const) {
     await selectSettingsCategory(settings,category);
     for(const mode of ['dark'] as const) {
       await nativeAppearance(desk.app);
@@ -214,7 +214,7 @@ test('Settings categories retain grouped shortcuts without tree controls',async(
   const tablist=settings.getByRole('tablist',{name:'Settings categories'});
   await expect(tablist).toHaveAttribute('aria-orientation','vertical');
   const shortcuts=tablist.getByRole('tab',{name:'Keyboard shortcuts',exact:true});
-  const codex=tablist.getByRole('tab',{name:'Codex connection',exact:true});
+  const codex=tablist.getByRole('tab',{name:'Chat connection',exact:true});
   await expect(tablist.getByRole('tab')).toHaveCount(2);
   await expect(shortcuts).toHaveAttribute('tabindex','0');
   await expect(codex).toHaveAttribute('tabindex','-1');
@@ -223,13 +223,13 @@ test('Settings categories retain grouped shortcuts without tree controls',async(
   expect(await rowNames('Workspace')).toEqual(['New','Toggle Sidebar','Switch Whiteboard','Version History','Name Version']);
   expect(await rowNames('View')).toEqual(['Zoom In','Zoom Out','Local Graph','Zen Mode']);
   expect(await rowNames('Edit')).toEqual(['Copy','Cut','Paste','Duplicate']);
-  expect(await rowNames('AI')).toEqual(['Open Chat','Choose Model']);
+  expect(await rowNames('AI')).toEqual(['Open Chat','Add to Chat Context','Choose Model']);
   await expect(settings.getByRole('slider')).toHaveCount(0);
   await shortcuts.focus();
   await page.keyboard.press('ArrowDown');
   await expect(codex).toHaveAttribute('aria-selected','true');
   await expect(codex).toBeFocused();
-  await expect(settings.getByRole('tabpanel',{name:'Codex connection'}).getByRole('button',{name:/Check connection|Retry connection/})).toBeVisible();
+  await expect(settings.getByRole('tabpanel',{name:'Chat connection'}).getByRole('button',{name:/Check connection|Retry connection/})).toBeVisible();
   await page.keyboard.press('ArrowDown');
   await expect(shortcuts).toHaveAttribute('aria-selected','true');
   await page.keyboard.press('End');
@@ -260,7 +260,9 @@ test('Settings stays usable at the minimum window size',async({desk})=>{
   }
   expect(await settings.evaluate(dialog=>dialog.scrollWidth<=dialog.clientWidth)).toBe(true);
   expect(await panel.evaluate(element=>element.scrollWidth<=element.clientWidth)).toBe(true);
-  await selectSettingsCategory(settings,'Codex connection');
+  await selectSettingsCategory(settings,'Chat connection');
+  await expect(settings.getByRole('combobox', {name:'Provider'})).toBeInViewport();
+  expect(await panel.evaluate(element=>element.scrollWidth<=element.clientWidth)).toBe(true);
   const instructions=settings.getByRole('textbox',{name:'Additional instructions for the AI'});
   await instructions.scrollIntoViewIfNeeded();
   await expect(instructions).toBeInViewport();
@@ -293,7 +295,7 @@ test('Settings search lists matches under their category headings and Escape cle
   await expect(results.getByRole('status')).toHaveText('No settings match “TREE”.');
 
   await search.fill('additional instructions');
-  await expect(results.getByRole('heading',{level:2})).toHaveText(['Codex connection']);
+  await expect(results.getByRole('heading',{level:2})).toHaveText(['Chat connection']);
   await expect(results.getByRole('textbox',{name:'Additional instructions for the AI'})).toBeVisible();
 
   await search.fill('no such setting');
@@ -316,9 +318,9 @@ test('Settings search lists matches under their category headings and Escape cle
   await expect(search).toHaveValue('');
   await expect(settings).toBeVisible();
   await search.fill('zen');
-  await settings.getByRole('tab',{name:'Codex connection'}).click();
+  await settings.getByRole('tab',{name:'Chat connection'}).click();
   await expect(search).toHaveValue('');
-  await expect(settings.getByRole('tabpanel',{name:'Codex connection'})).toBeVisible();
+  await expect(settings.getByRole('tabpanel',{name:'Chat connection'})).toBeVisible();
 });
 
 test('Additional AI instructions save after a pause and on blur, persist, and report a rejected save',async({desk})=>{
@@ -327,7 +329,7 @@ test('Additional AI instructions save after a pause and on blur, persist, and re
   const saved=async()=>{
     try { return JSON.parse(await readFile(file,'utf8')).text as string; } catch { return null; }
   };
-  const settings=await openSettings(desk,'Codex connection');
+  const settings=await openSettings(desk,'Chat connection');
   const field=settings.getByRole('textbox',{name:'Additional instructions for the AI'});
   const group=settings.getByRole('group',{name:'Additional instructions for the AI'});
   await expect(settings.getByText('Added to the system prompt for every chat request.',{exact:true})).toBeVisible();
@@ -348,7 +350,7 @@ test('Additional AI instructions save after a pause and on blur, persist, and re
   await expect(settings).toHaveCount(0);
   await expect.poll(saved).toBe('Typed right before closing.');
 
-  const reopened=await openSettings(desk,'Codex connection');
+  const reopened=await openSettings(desk,'Chat connection');
   await expect(reopened.getByRole('textbox',{name:'Additional instructions for the AI'})).toHaveValue('Typed right before closing.');
   await reopened.getByRole('textbox',{name:'Additional instructions for the AI'}).evaluate(element=>element.removeAttribute('maxlength'));
   await reopened.getByRole('textbox',{name:'Additional instructions for the AI'}).fill('x'.repeat(4001));
@@ -359,10 +361,10 @@ test('Additional AI instructions save after a pause and on blur, persist, and re
   await expect.poll(saved).toBe('Recovered.');
   await expect(reopened.getByRole('alert')).toHaveCount(0);
   await selectSettingsCategory(reopened,'Keyboard shortcuts');
-  await selectSettingsCategory(reopened,'Codex connection');
+  await selectSettingsCategory(reopened,'Chat connection');
   await expect(reopened.getByRole('textbox',{name:'Additional instructions for the AI'})).toHaveValue('Recovered.');
   await withRelaunchedProfile(desk,async other=>{
-    const after=await openSettings(other,'Codex connection');
+    const after=await openSettings(other,'Chat connection');
     await expect(after.getByRole('textbox',{name:'Additional instructions for the AI'})).toHaveValue('Recovered.');
   });
 });

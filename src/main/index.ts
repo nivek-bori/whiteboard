@@ -4,13 +4,15 @@ import { realpath } from 'node:fs/promises';
 import { basename, extname, resolve } from 'node:path';
 import { initialPaneId } from '../shared/ipc';
 import { firstPane } from '../shared/pane-layout';
-import { modelIpc } from '../shared/model-choice';
+import { modelIpc, type ModelChoice } from '../shared/model-choice';
 import type { WorkspaceSession } from '../shared/workspace-session';
 import { BoardFile, errorMessage, readBoardFile } from './board-file';
 import { initBoardClipboard } from './board-clipboard';
 import { initBoardImages } from './board-images';
 import { initChatInstructions } from './chat-instructions';
 import { createModelPreferences } from './model-choice';
+import { createBlobModelPreferences } from './blob-chat-provider';
+import { currentChatProvider, initChatProvider } from './chat-provider';
 import { readWorkspaces, saveWorkspaces } from './workspace-session';
 import { createWorkspaceWindow } from './workspace-window';
 import { WindowEditors } from './window-editors';
@@ -30,7 +32,7 @@ let quitting = false;
 let quitRequested = false;
 let fileQueue = Promise.resolve();
 let retainedWorkspaces: WorkspaceSession[] = [];
-let models: ReturnType<typeof createModelPreferences>;
+let models: { current(): ModelChoice };
 
 function queueFileAction<T>(operation: () => Promise<T>): Promise<T> {
   const result = fileQueue.then(operation);
@@ -148,14 +150,18 @@ app.on('open-file', (event, path) => {
 app.whenReady().then(async () => {
   nativeTheme.themeSource = 'dark';
   const userData = app.getPath('userData');
-  models = createModelPreferences(userData);
+  initChatProvider({ userData, trusted });
+  const codexModels = createModelPreferences(userData);
+  const blobModels = createBlobModelPreferences(userData);
+  const providerModels = () => currentChatProvider() === 'blob' ? blobModels : codexModels;
+  models = { current: () => providerModels().current() };
   ipcMain.handle(modelIpc.list, event => {
     if (!trusted(event)) throw new Error('Whiteboard renderer unavailable.');
-    return models.list();
+    return providerModels().list();
   });
   ipcMain.handle(modelIpc.select, (event, choice: unknown) => {
     if (!trusted(event)) throw new Error('Whiteboard renderer unavailable.');
-    models.select(choice);
+    providerModels().select(choice);
   });
   initBoardClipboard({ trusted });
   initBoardImages({ trusted, windows: () => [...windows.keys()], documents: () => [...new Set([...windows.values()].flatMap(workspace => workspace.documents.all()))] });

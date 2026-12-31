@@ -2,6 +2,7 @@ import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef
 import type { ClipboardEvent, FormEvent, KeyboardEvent, Ref } from 'react';
 import { chatContextCharacter, chatContextSegments, chatContextTitle, checkedChatMentions, readableChatText,
   type ChatComposerValue, type ChatContextInsertion } from '../../shared/chat-context';
+import { chatProviderNames } from '../../shared/chat-provider';
 import { chatScopeKey, maxCodexContextObjects, maxCodexMessageLength, type CodexDraft, type CodexReply,
   type CodexWebActivity, type CodexWebItem } from '../../shared/codex-chat';
 import type { WorkspaceChatExchange, WorkspaceChatResolution, WorkspaceChatState } from '../../shared/workspace-session';
@@ -83,7 +84,7 @@ export function CodexSidebar({
   }));
   const [branches, setBranches] = useState<WorkspaceChatExchange[][]>(initialChat?.branches ?? [[]]);
   const [branch, setBranch] = useState(initialChat?.branch ?? 0);
-  const [incoming, setIncoming] = useState<Omit<WorkspaceChatExchange, 'answer'> | null>(null);
+  const [incoming, setIncoming] = useState<Omit<WorkspaceChatExchange, 'answer'> & { answer?: string } | null>(null);
   const [webFailure, setWebFailure] = useState<{ branch: number; exchange: WorkspaceChatExchange } | null>(null);
   const [expandedQuestions, setExpandedQuestions] = useState<ReadonlySet<number>>(() => new Set());
   const [multiline, setMultiline] = useState(false);
@@ -385,6 +386,7 @@ export function CodexSidebar({
     const questionTurn = { id, question, prompt };
     const webItems = new Map<string, CodexWebItem>();
     const webLimits: Pick<CodexWebActivity, 'truncated'> = {};
+    let partial = '';
     let unsubscribe: (() => void) | undefined;
     setIncoming(questionTurn);
 
@@ -399,14 +401,18 @@ export function CodexSidebar({
           const action = item.action === 'other' && prior ? prior.action : item.action;
           const detail = item.detail ?? (prior?.action === action ? prior.detail : undefined);
           webItems.set(item.id, { ...item, action, ...(detail && { detail }) });
+        } else if ('answer' in progress) {
+          partial = progress.answer;
         } else {
           webLimits.truncated = true;
         }
-        setIncoming({ ...questionTurn, webActivity: { items: [...webItems.values()], ...webLimits } });
+        setIncoming({ ...questionTurn, answer: partial,
+          ...((webItems.size || webLimits.truncated) && { webActivity: { items: [...webItems.values()], ...webLimits } }) });
       });
       webSubscription.current = unsubscribe;
       reply = await connection.send(token, question, {
         requestId,
+        branch,
         boardPath,
         history: history.map(({ question, answer }) => ({ question, answer })),
         ...(context.length ? { context, authoredText } : {}),
@@ -521,7 +527,7 @@ export function CodexSidebar({
   const connectionFailed = !checking && status !== null && !ready;
   const placeholder = draft ? 'Describe a revision or ask a question' : exchanges.length ? 'Ask a follow-up…' : 'Ask about this board…';
   const statusText = !available ? 'The whiteboard assigned to this chat is unavailable.' : notice?.text ?? (waiting ? ''
-    : connectionFailed ? 'Error: no Codex connection'
+    : connectionFailed ? `Error: no ${chatProviderNames[status.provider ?? 'codex']} connection`
     : checking ? 'Checking connection…'
       : decision === 'applyDraft' ? 'Applying draft…'
         : decision === 'discardDraft' ? 'Discarding draft…'
@@ -568,7 +574,13 @@ export function CodexSidebar({
               <Question text={incoming.question} prompt={incoming.prompt} expanded={expandedQuestions.has(incoming.id)}
                 onExpand={(expanded) => setQuestionExpanded(incoming.id, expanded)} />
               <WebActivity activity={incoming.webActivity} />
-              <div className="codex-sidebar-working">Working<span className="codex-sidebar-working-dots" aria-hidden="true" /></div>
+              {incoming.answer?.trim() && (
+                <div className="codex-sidebar-message" role="group" aria-label="Assistant">
+                  <strong>Assistant</strong>
+                  <p>{incoming.answer}</p>
+                </div>
+              )}
+              <div className="codex-sidebar-working">{incoming.answer === '' && status?.provider === 'blob' ? 'Reading board' : 'Working'}<span className="codex-sidebar-working-dots" aria-hidden="true" /></div>
             </li>}
           </ol>
         </div>

@@ -361,7 +361,7 @@ export function pasteImages(board: Board, items: readonly { image: BoardImage; t
     const id = allocateId('b_', used);
     const width = initialImageWidth(image);
     next = addBox(next, id, {
-      x: clampCoordinate(x), y: clampCoordinate(at.y), text, width, aiProtected: true,
+      x: clampCoordinate(x), y: clampCoordinate(at.y), text, width,
       image: { id: image.id, w: image.w, h: image.h },
     });
     ids.push(id);

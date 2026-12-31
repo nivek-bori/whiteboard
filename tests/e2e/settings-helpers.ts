@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { Locator } from 'playwright';
 import { type Desktop, expect } from './desktop';
 
-export type SettingsCategory = 'Keyboard shortcuts' | 'Codex connection';
+export type SettingsCategory = 'Keyboard shortcuts' | 'Chat connection';
 
 export async function nativeKey(desk: Desktop, keyCode: string, shift = false) {
   await desk.app.evaluate(({BrowserWindow}, {keyCode, shift}) => {
@@ -38,7 +38,7 @@ export async function openSettings(desk: Desktop, category?: SettingsCategory) {
 }
 
 export async function configureFixtureCodex(desk: Desktop) {
-  const settings = await openSettings(desk, 'Codex connection');
+  const settings = await openSettings(desk, 'Chat connection');
   const fake = path.resolve('tests/fixtures/codex-chat-fake.cjs');
   await desk.app.evaluate(({dialog}, file) => {
     dialog.showOpenDialog = async () => ({canceled:false,filePaths:[file]});

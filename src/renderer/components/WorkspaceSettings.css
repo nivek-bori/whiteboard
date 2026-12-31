@@ -154,7 +154,7 @@
   cursor: default;
 }
 
-.wb-settings :is(button, summary, input[type='search'], textarea):focus-visible {
+.wb-settings :is(button, summary, select, input[type='search'], textarea):focus-visible {
   outline: 2px solid var(--wb-selection);
   outline-offset: 2px;
 }
@@ -215,6 +215,34 @@
   display: grid;
   gap: 10px;
   padding: 10px;
+}
+
+.wb-settings-provider {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wb-settings-provider select {
+  min-height: 29px;
+  padding: 4px 9px;
+  border: 1px solid var(--wb-panel-border);
+  border-radius: 6px;
+  color: var(--wb-ink);
+  background: var(--wb-button-surface);
+  font: inherit;
+  font-size: 12px;
+}
+
+.wb-settings-provider select:disabled {
+  color: var(--wb-disabled-ink);
+  opacity: var(--wb-disabled-opacity);
+}
+
+.wb-settings-connection > p[role='alert'] {
+  margin: 0;
+  color: var(--wb-warning-ink);
 }
 
 .wb-settings-connection-status {

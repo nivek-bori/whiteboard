@@ -17,7 +17,7 @@ function expectComposerText(input: Locator, text: string) {
 }
 
 async function chooseFixture(desk: Desktop, binary: string) {
-  const settings = await openSettings(desk, 'Codex connection');
+  const settings = await openSettings(desk, 'Chat connection');
   await desk.app.evaluate(({ dialog }, file) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
   }, binary);
@@ -196,14 +196,14 @@ test('a lost connection reports one error and a successful retry clears it', asy
   await expectComposerText(input, message);
   await expect(send).toBeDisabled();
 
-  await openSettings(desk, 'Codex connection');
+  await openSettings(desk, 'Chat connection');
   await settings.getByRole('button', { name: 'Retry connection' }).click();
   await expect(settings.getByText(/selected Codex CLI is missing/)).toBeVisible();
   await settings.getByRole('button', { name: 'Done' }).click();
   await expect(error).toHaveCount(1);
 
   await rename(movedBinary, binary);
-  await openSettings(desk, 'Codex connection');
+  await openSettings(desk, 'Chat connection');
   await settings.getByRole('button', { name: 'Retry connection' }).click();
   await expect(settings.getByText('Connected to the local Codex CLI', { exact: true })).toBeVisible();
   await settings.getByRole('button', { name: 'Done' }).click();

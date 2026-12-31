@@ -1,0 +1,9 @@
+{
+  "command": ["node", "{folder}/agent.mjs"],
+  "wire": "chat",
+  "env": {
+    "MODEL_URL": "{relay.url}/slots/v1/chat/completions",
+    "MODEL_KEY": "{relay.key}"
+  },
+  "platform": "none"
+}

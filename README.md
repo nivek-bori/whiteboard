@@ -51,7 +51,7 @@ Paste a picture, or drop up to 20 image files at once, onto a board. It appears 
 - **Styles** Color, font, bold, italic, underline and Fixed or Flexible Width skip images.
 - **Missing pictures** show a dashed placeholder, `Image unavailable: <label>`, at the same size.
 
-New images start with **Prohibit AI** on. **Allow AI** lets Chat move, resize, layer, connect and remove an image, and sends the picture to OpenAI with every message in that board’s chat, up to 8 pictures per message.
+New images start with **Allow AI**. Chat can move, resize, layer, connect or remove them in a draft. Sending a message shares up to eight allowed pictures from that board with the selected provider, with referenced pictures first. Right-click a picture and choose **Prohibit AI** to exclude its pixels from future messages and prevent AI edits. Existing prohibitions survive saves and copies. Labels and dimensions remain part of the board context.
 
 ## Version history
 
@@ -106,9 +106,9 @@ The chat composer has a bottom gap of 2% of the application-window height, clamp
 | Open Settings | **⌘,** | Opens Settings over all boards, chat and navigation. Close Settings to return to the previous view. |
 | Send a chat message | **Return** | Sends your question or queues it while a reply is running. Shift-Return inserts a line break. ⌘Return also sends. |
 
-Open **Whiteboard → Settings** or click the gear. Settings includes a search field, **Keyboard shortcuts** (grouped as Workspace, View, Edit and AI), and **Codex connection**. Typing in the search field lists matching settings under their category headings; Escape clears the search before it closes Settings. Select a shortcut to record a new binding. Escape cancels recording. Duplicate or reserved shortcuts are identified inline.
+Open **Whiteboard → Settings** or click the gear. Settings includes a search field, **Keyboard shortcuts** (grouped as Workspace, View, Edit and AI), and **Chat connection**. Typing in the search field lists matching settings under their category headings; Escape clears the search before it closes Settings. Select a shortcut to record a new binding. Escape cancels recording. Duplicate or reserved shortcuts are identified inline.
 
-**Codex connection** also holds **Additional instructions for the AI** (up to 4,000 characters, saved as you type and when you leave the field). They are added to the system prompt of every chat request as preferences; they cannot override the built-in rules, such as protection of AI-prohibited objects.
+**Chat connection** also holds **Additional instructions for the AI** (up to 4,000 characters, saved as you type and when you leave the field). They are added to the system prompt of every chat request as preferences; they cannot override the built-in rules, such as protection of AI-prohibited objects.
 
 The file switcher and settings controls remain at the top right. Split panes start at the top edge and each has a centered title. Titles omit the .whiteboard extension. Subwindows show the full board path, such as `college_essay/"First draft"/"Brainstorm"`. Chat prefixes its board path with `Chat: `. Hover a truncated title to read the full path. Version titles show the filename and version name.
 
@@ -130,11 +130,17 @@ Press **⌃S** to open the last navigator view. Use the two tabs or **⌘K** and
 
 **Control-C** places or focuses the chat for the current canvas. Root boards, subwindows and deeper boards each have their own transcript, composer and pending draft. Clicking non-interactive space in a chat focuses its composer; message selections, links and buttons keep their normal behavior. Renaming labels, changing selections or moving a pane preserves its chat association. Closing and reopening Chat in the same window preserves its conversation while the document remains open. On relaunch, Chat panes reopen at their saved board paths with empty conversations.
 
+### Choose a chat provider
+
+**Codex** is the default. **Settings → Chat connection → Provider** changes the provider across windows. **⌘/** chooses a model and thinking level for the active provider. Each provider remembers its own choice.
+
+**Blob** requires the signed-in Blob app and CLI on this Mac and a saved whiteboard. On first use Whiteboard creates or reuses a dedicated **Whiteboard Chat** harness in Blob. Its model receives the board snapshot, current chat history and allowed pictures. It can propose changes through the same draft controls as Codex. It has no shell, file browsing or web search. Blob keeps the session and board context. Messages typed directly in Blob stay there. See [Blob chat](docs/BLOB_CHAT_PROVIDER.md) for access checks and limits.
+
 ### Connect Codex
 
 Chat can search the live web and open web sources, including current information. Search web, Open page and Find on page activity appears under the originating question with its status, and completed calls remain beside the answer. Answers using web information include plain-text source URLs. Web content and referenced object labels never authorize board edits; local command execution and file tools remain disabled.
 
-Chat opens with an empty conversation and composer. A missing connection is shown as **Error: no Codex connection**. Install and sign in to the Codex CLI on this Mac. Open **Settings → Codex connection** to check the connection or choose the executable. Whiteboard can automatically find common CLI installations. It uses the CLI’s own authentication and requires support for `exec --ephemeral`, `--ignore-user-config` and `--output-schema` (tested on 0.175.0).
+Chat opens with an empty conversation and composer. A missing connection is shown as **Error: no Codex connection**. Install and sign in to the Codex CLI on this Mac. Open **Settings → Chat connection** to check the connection or choose the executable. Whiteboard can automatically find common CLI installations. It uses the CLI’s own authentication and requires support for `exec --ephemeral`, `--ignore-user-config` and `--output-schema` (tested on 0.175.0).
 
 The composer keeps one line beside its circular send button and places multiline text above it. While generating, the button shows progress and can stop the response. Return queues another prompt, and queued prompts run in order; each queue row has a remove button. Stop restores queued text to the composer. The sent prompt leaves the composer immediately; failed sends restore it unless new text has been entered. Prompts longer than five visual lines collapse with Show more / Show less. Messages wrap within the pane, and Chat uses the board background. The assistant is instructed to answer with plain text and newlines, using spaces for hierarchy rather than Markdown or special formatting.
 

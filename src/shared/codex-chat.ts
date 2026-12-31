@@ -1,4 +1,5 @@
 import { SUBBOARD_MAX_DEPTH, type Board } from './board';
+import type { ChatProvider } from './chat-provider';
 
 export function chatScopeKey(token: string, boardPath: readonly string[] = []) {
   return JSON.stringify([token, boardPath]);
@@ -42,7 +43,7 @@ export interface CodexWebActivity {
   truncated?: true;
 }
 
-export type CodexWebUpdate = { item: CodexWebProgressItem } | { truncated: true };
+export type CodexWebUpdate = { item: CodexWebProgressItem } | { truncated: true } | { answer: string };
 export type CodexWebProgress = { token: string; requestId: string } & CodexWebUpdate;
 
 export function codexWebDetail(value: unknown): string | undefined {
@@ -60,6 +61,7 @@ export interface CodexConnection {
   state: 'ready' | 'missing' | 'signed-out' | 'unavailable';
   detail: string;
   custom: boolean;
+  provider?: ChatProvider;
 }
 
 export interface CodexDraft {
@@ -82,6 +84,8 @@ export interface CodexExchange {
 }
 
 export interface CodexSendOptions {
+  provider?: ChatProvider;
+  branch?: number;
   history?: CodexExchange[];
   context?: string[];
   boardPath?: string[];

@@ -173,7 +173,7 @@ test('pasted pictures display at once, convert in the background and save as JPE
     .toEqual(['data:image/jpeg', 'data:image/jpeg', 'data:image/webp']);
   const saved = await disk(file);
   expect(Object.values(saved.boxes).map(box => box.image && [box.image.w, box.image.h, box.width, box.aiProtected]))
-    .toEqual(expect.arrayContaining([[3000, 5000, 288, true], [1600, 1200, 480, true], [800, 600, 480, true]]));
+    .toEqual(expect.arrayContaining([[3000, 5000, 288, undefined], [1600, 1200, 480, undefined], [800, 600, 480, undefined]]));
   expect(await readFile(file, 'utf8')).not.toContain('data:image/png');
 
   await nativeKey(desk, 'Z');
@@ -337,22 +337,29 @@ test('undo, redo and save keep the picture for a fresh profile', async ({ desk }
   await expect(images(desk.page)).toHaveCount(0);
   await nativeKey(desk, 'Z', true);
   await expect(images(desk.page)).toHaveCount(1);
+  const bounds = (await images(desk.page).boundingBox())!;
+  await menu(desk, bounds.x + 20, bounds.y + 20, 'Prohibit AI');
   const file = await desk.save('Portable.whiteboard');
+  expect(Object.values((await disk(file)).boxes)[0].aiProtected).toBe(true);
   await expect.poll(async () => Object.keys(await fileImages(file)).length).toBe(1);
 
   const fresh = await launch(path.join(desk.dir, 'fresh-profile'));
   try {
+    const next = fresh.app.waitForEvent('window');
     await openIn(fresh.app, file);
-    const shown = fresh.page.locator('img.wb-image');
+    const opened = await next;
+    const shown = opened.locator('img.wb-image');
     await expect(shown).toHaveCount(1);
     await expect.poll(() => shown.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
-    await expect(fresh.page.getByText('Image unavailable')).toHaveCount(0);
+    await expect(opened.getByText('Image unavailable')).toHaveCount(0);
+    await shown.click({ button: 'right' });
+    await expect(opened.getByRole('menuitem', { name: 'Allow AI', exact: true })).toBeVisible();
   } finally {
     await fresh.app.evaluate(({ app }) => app.exit(0)).catch(() => {});
   }
 });
 
-test('dropping two files adds both in one step, a URL drop explains itself, and new images offer Allow AI', async ({ desk }) => {
+test('dropping two files adds both in one step, a URL drop explains itself, and new images offer Prohibit AI', async ({ desk }) => {
   const first = await readFile(await pngFile(desk.dir, 'first', 200, 100));
   const second = await readFile(await rotatedJpeg(desk.dir, 'second', 120, 90));
   await drop(desk.page, 100, 100, [
@@ -367,13 +374,13 @@ test('dropping two files adds both in one step, a URL drop explains itself, and 
   expect(Math.round(secondBox.x - (firstBox.x + firstBox.width))).toBe(24);
   expect(Math.round(secondBox.y)).toBe(Math.round(firstBox.y));
 
-  await menu(desk, firstBox.x + 20, firstBox.y + 20, 'Allow AI');
+  await menu(desk, firstBox.x + 20, firstBox.y + 20, 'Prohibit AI');
   await desk.page.mouse.click(firstBox.x + 20, firstBox.y + 20, { button: 'right' });
-  await expect(desk.page.getByRole('menuitem', { name: 'Prohibit AI', exact: true })).toBeVisible();
+  await expect(desk.page.getByRole('menuitem', { name: 'Allow AI', exact: true })).toBeVisible();
   await desk.page.keyboard.press('Escape');
   await nativeKey(desk, 'Z');
-  await desk.page.mouse.click(secondBox.x + 20, secondBox.y + 20, { button: 'right' });
-  await expect(desk.page.getByRole('menuitem', { name: 'Allow AI', exact: true })).toBeVisible();
+  await desk.page.mouse.click(firstBox.x + 20, firstBox.y + 20, { button: 'right' });
+  await expect(desk.page.getByRole('menuitem', { name: 'Prohibit AI', exact: true })).toBeVisible();
   await desk.page.keyboard.press('Escape');
 
   await nativeKey(desk, 'Z');

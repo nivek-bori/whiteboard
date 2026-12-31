@@ -6,6 +6,7 @@ import './preload-workspace-shell';
 import './preload-board-library';
 import './preload-codex-chat';
 import './preload-chat-instructions';
+import './preload-chat-provider';
 import { contextBridge, ipcRenderer } from 'electron';
 import type { IpcRendererEvent } from 'electron';
 import { ipc } from './shared/ipc';

@@ -32,7 +32,7 @@ test('Accept preserves a protected arrow at the open subwhiteboard’s zoom', as
   const binary = path.join(desk.dir, 'codex-chat-subboard-protection.cjs');
   await copyFile(path.resolve('tests/fixtures/codex-chat-subboard-protection-fake.cjs'), binary);
   await chmod(binary, 0o700);
-  const settings = await openSettings(desk, 'Codex connection');
+  const settings = await openSettings(desk, 'Chat connection');
   await desk.app.evaluate(({ dialog }, filePath) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] });
   }, binary);

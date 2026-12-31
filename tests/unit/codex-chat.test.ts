@@ -98,6 +98,14 @@ describe('Codex chat', () => {
     expect(applyEdit).not.toHaveBeenCalled();
   });
 
+  it.each([null, '/original.whiteboard'])('keeps Codex replies after saving the same document from %s', async path => {
+    document = { ...document, path };
+    await call(codexChatIpc.connect, 'first');
+    const sending = call(codexChatIpc.send, 'first', 'Summarize');
+    document = { ...document, path: '/renamed.whiteboard' };
+    expect(await sending).toMatchObject({ kind: 'answer' });
+  });
+
   it('uses only the supplied branch history and isolates pending drafts by branch', async () => {
     await call(codexChatIpc.connect, 'first');
     const history = [{ question: 'Root question', answer: 'Root answer' }];

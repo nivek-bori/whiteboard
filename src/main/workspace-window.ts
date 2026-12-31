@@ -1,6 +1,7 @@
 import { HistorySession } from './history-session';
 import { historyIpc, type HistoryStep } from '../shared/board-history';
-import { createModelPreferences } from './model-choice';
+import type { ModelChoice } from '../shared/model-choice';
+import { currentChatProvider } from './chat-provider';
 import { app, BrowserWindow, dialog, Menu, powerMonitor, screen } from 'electron';
 import type { IpcMainEvent, IpcMainInvokeEvent, MenuItemConstructorOptions } from 'electron';
 import { constants } from 'node:fs';
@@ -30,7 +31,7 @@ interface WorkspaceWindowOptions {
   saved: ReturnType<typeof readWorkspace>;
   coldLaunch: boolean;
   backgroundTest: boolean;
-  models: ReturnType<typeof createModelPreferences>;
+  models: { current(): ModelChoice };
   activeWindow(): BrowserWindow | null;
   activate(window: BrowserWindow): void;
   isQuitting(): boolean;
@@ -993,7 +994,8 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
     },
   });
   chat = initCodexChat({
-    modelChoice: models.current,
+    provider: currentChatProvider,
+    modelChoice: () => models.current(),
     ...host,
     trusted: event => !closingWindow && !options.isQuitting() && trusted(event),
     document: (token?: string) => {

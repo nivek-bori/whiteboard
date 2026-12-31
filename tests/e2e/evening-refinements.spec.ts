@@ -45,7 +45,7 @@ async function configureScopedCodex(desk: Desktop) {
   const binary = path.join(desk.dir, 'codex-scoped.cjs');
   await copyFile(path.resolve('tests/fixtures/codex-chat-scoped-fake.cjs'), binary);
   await chmod(binary, 0o700);
-  const settings = await openSettings(desk, 'Codex connection');
+  const settings = await openSettings(desk, 'Chat connection');
   await desk.app.evaluate(({ dialog }, filePath) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] });
   }, binary);
