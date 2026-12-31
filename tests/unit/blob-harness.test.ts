@@ -129,6 +129,17 @@ describe('Blob harness', () => {
     expect(result).toBe(json);
   });
 
+  it('preserves Unicode line and paragraph separators in questions and replies', async () => {
+    const answer = 'One\u2028Two\u2029Three';
+    respond = response => {
+      argumentsIn(response, JSON.stringify({ answer, editRequest: null, operations: [] }));
+      response.end('data: [DONE]\n\n');
+    };
+    expect((await ask(request(), answer)).result).toEqual({ stopReason: 'end_turn' });
+    expect(said()).toEqual([answer]);
+    expect(JSON.parse(result!).answer).toBe(answer);
+  });
+
   it('never acts on another function the model asks for', async () => {
     respond = response => {
       event(response, { tool_calls: [{ index: 0, function: { name: 'shell', arguments: '{"command":"touch escaped"}' } }] });

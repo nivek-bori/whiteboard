@@ -311,6 +311,10 @@ async function openSession(
   return { session, created: true };
 }
 
+function jsonLine(value: Fields) {
+  return JSON.stringify(value).replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029') + '\n';
+}
+
 function converse(
   installation: BlobInstallation, { session, created }: { session: Session; created: boolean }, request: BlobRequest,
   signal: AbortSignal, onAnswer?: (answer: string) => void,
@@ -326,7 +330,7 @@ function converse(
     let stage: 'initialize' | 'resume' | 'prompt' = 'initialize';
     let retry: NodeJS.Timeout | undefined;
     let answer = '';
-    const write = (message: Fields) => { stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`); };
+    const write = (message: Fields) => { stdin.write(jsonLine({ jsonrpc: '2.0', ...message })); };
     const finish = (value: typeof outcome) => {
       if (outcome) return;
       outcome = value;
@@ -360,9 +364,9 @@ function converse(
             if (!request.stillCurrent()) return finish({ error: 'This whiteboard changed. Send the message again.' });
             authenticated = true;
             onAnswer?.('');
-            socket.write(JSON.stringify({
+            socket.write(jsonLine({
               prompt: request.prompt, schema: codexReplySchema, pictures: request.pictures.map(picture => picture.toString('base64')),
-            }) + '\n');
+            }));
             return;
           }
           const { chunk, reply } = fields(JSON.parse(line));
@@ -465,6 +469,7 @@ export async function runBlobTurn(
       if (signal.aborted) return { kind: 'stopped' };
       const turn = await converse(installation, opened, request, signal, onAnswer);
       if (turn !== 'missing') return turn;
+      if (opened.created) break;
     }
     return { kind: 'error', detail: 'The Blob chat for this whiteboard is unavailable. Send the message again to retry.' };
   } catch (error) {

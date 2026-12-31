@@ -18,7 +18,11 @@ const running = new Map();
 const requestLine = /(?:^|\n)whiteboard-request ([0-9a-f-]{36}) (\S+)\s*$/;
 const followUp = 'The user typed this in Blob, outside Whiteboard. Reply in plain text, not JSON. Board changes can only be proposed from Whiteboard.';
 
-const send = message => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+function jsonLine(value) {
+  return JSON.stringify(value).replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029') + '\n';
+}
+
+const send = message => process.stdout.write(jsonLine({ jsonrpc: '2.0', ...message }));
 const update = (sessionId, value) => send({ method: 'session/update', params: { sessionId, update: value } });
 const text = value => ({ type: 'text', text: value });
 
@@ -129,7 +133,7 @@ function paragraphs(sessionId, socket) {
   const say = value => {
     if (!value) return;
     update(sessionId, { sessionUpdate: 'agent_message_chunk', content: text(value) });
-    socket?.write(JSON.stringify({ chunk: value }) + '\n');
+    socket?.write(jsonLine({ chunk: value }));
   };
   return (answer, done) => {
     const end = done ? answer.length : answer.lastIndexOf('\n') + 1;
@@ -172,7 +176,7 @@ async function prompt({ sessionId, prompt: blocks, _meta }) {
     const result = reply.json || (reply.text.trimStart().startsWith('{') ? reply.text
       : JSON.stringify({ answer: reply.text, editRequest: null, operations: [] }));
     stream(finalAnswer(result), true);
-    request.socket.write(JSON.stringify({ reply: result }) + '\n');
+    request.socket.write(jsonLine({ reply: result }));
     if ((await request.reader.next()).value !== 'received') return { stopReason: 'cancelled' };
     sessions.set(sessionId, [{ role: 'user', content: request.prompt }, { role: 'assistant', content: result }]);
     return { stopReason: 'end_turn' };
@@ -199,7 +203,16 @@ const methods = {
   'session/cancel': ({ sessionId }) => { running.get(sessionId)?.abort(); },
 };
 
-for await (const line of createInterface({ input: process.stdin })) {
+async function* messages() {
+  let rest = '';
+  for await (const chunk of process.stdin.setEncoding('utf8')) {
+    const lines = (rest + chunk).split('\n');
+    rest = lines.pop();
+    yield* lines;
+  }
+}
+
+for await (const line of messages()) {
   if (!line.trim()) continue;
   const { id, method, params } = JSON.parse(line);
   (async () => {

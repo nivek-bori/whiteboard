@@ -52,7 +52,8 @@ describe('Blob chat', () => {
 
   it('pins the computer, board folder and tool-free runner, streams only this turn, and resumes by board and branch', async () => {
     const progress: string[] = [];
-    expect(await send({}, text => progress.push(text))).toMatchObject({ kind: 'proposal', proposal: { answer: 'First.\nSecond.' } });
+    const promptText = 'First\u2028Second\u2029Third';
+    expect(await send({ question: promptText, prompt: promptText }, text => progress.push(text))).toMatchObject({ kind: 'proposal', proposal: { answer: 'First.\nSecond.' } });
     expect(progress).toEqual(['', 'First.\n', 'First.\nSecond.']);
     const launch = calls('startProcess')[0].input;
     expect(launch).toMatchObject({ session: { overrides: {
@@ -61,7 +62,7 @@ describe('Blob chat', () => {
     } }, access: { things: [] } });
     expect(calls('acp')[0].args).toEqual(['--computer', 'this-mac']);
     const prompt = calls('session/prompt')[0];
-    expect(prompt).toMatchObject({ isSocket: true, folderMode: 0o700, prompt: 'Only this board' });
+    expect(prompt).toMatchObject({ isSocket: true, folderMode: 0o700, prompt: promptText });
     expect(existsSync(prompt.file)).toBe(false);
     cli = (await probeBlob()).installation!;
     for (const partial of [{}, { boardPath: ['inner'] }, { branch: 1 }, {}]) expect((await send(partial)).kind).toBe('proposal');
