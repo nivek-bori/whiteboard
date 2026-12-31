@@ -42,9 +42,9 @@ export function moveListMarkerCaret(root: HTMLElement, direction: 'left' | 'righ
 export function snapListPrefixSelection(root: HTMLElement, selection: Selection) {
   const { text, range } = readRichText(root);
   if (!range) return;
-  const snapped = normalizeListPrefixRange(text, range);
-  if (!snapped) return;
   const nativeRange = selection.getRangeAt(0);
   const backward = !selection.isCollapsed && selection.anchorNode === nativeRange.endContainer && selection.anchorOffset === nativeRange.endOffset;
+  const snapped = normalizeListPrefixRange(text, range, backward);
+  if (!snapped) return;
   selectRichRange(root, snapped, undefined, backward);
 }

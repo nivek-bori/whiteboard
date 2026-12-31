@@ -103,31 +103,42 @@ export function listItems(text: string): ListItem[] {
   return readLines(text).flatMap(line => line.item ? [line.item] : []);
 }
 
+export function listLines(source: Contents) {
+  return readLines(source.text).map(line => {
+    const marker = line.item ? line.item.contentStart - line.start : 0;
+    const prefix = line.item || line.owner >= 0 ? marker + /^[ \t]*/.exec(line.text.slice(marker))![0].length : 0;
+    return { ...fragment(source, line.start, line.end), prefix };
+  });
+}
+
+function previousLineEnd(text: string, lineStart: number) {
+  return lineStart - (text.slice(lineStart - 2, lineStart) === '\r\n' ? 2 : 1);
+}
+
 export function listMarkerSelection(text: string, anchor: number, focus: number, direction: 'left' | 'right', extend: boolean) {
   if (!extend && anchor !== focus) return;
   for (const { start, contentStart } of listItems(text)) {
     const target = direction === 'left'
-      ? focus > start && focus <= contentStart ? start : undefined
-      : focus >= start && focus < contentStart ? contentStart : undefined;
-    if (target !== undefined) {
-      const from = !extend ? target : anchor > start && anchor < contentStart
-        ? direction === 'left' ? contentStart : start
-        : anchor;
-      return { anchor: from, focus: target };
-    }
+      ? focus >= start && focus <= contentStart ? start ? previousLineEnd(text, start) : contentStart : undefined
+      : focus < contentStart && (focus >= start || start > 0 && focus === previousLineEnd(text, start)) ? contentStart : undefined;
+    if (target !== undefined) return { anchor: extend ? anchor : target, focus: target };
   }
 }
 
-export function normalizeListPrefixRange(text: string, range: TextRange): TextRange | undefined {
+export function normalizeListPrefixRange(text: string, range: TextRange, backward = false): TextRange | undefined {
   let { start, end } = range;
   const collapsed = start === end;
+  if (!collapsed && !backward && start === 0 && end === text.length) return;
   for (const item of listItems(text)) {
-    if (collapsed && start > item.start && start < item.contentStart) {
-      const boundary = start - item.start < item.contentStart - start ? item.start : item.contentStart;
-      return { start: boundary, end: boundary };
+    const inPrefix = (offset: number) => offset >= item.start && offset < item.contentStart;
+    if (collapsed) {
+      if (inPrefix(start)) start = end = item.contentStart;
+      continue;
     }
-    if (start > item.start && start < item.contentStart) start = item.start;
-    if (end > item.start && end < item.contentStart) end = item.contentStart;
+    if (inPrefix(end)) {
+      end = item.start > 0 && range.start < previousLineEnd(text, item.start) ? previousLineEnd(text, item.start) : item.contentStart;
+    }
+    if (inPrefix(start)) start = item.contentStart;
   }
   if (start !== range.start || end !== range.end) return { start, end };
 }

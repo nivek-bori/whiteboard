@@ -118,6 +118,15 @@
   overflow-wrap: anywhere;
 }
 
+.wb-text::before {
+  content: var(--wb-hang-content, none);
+  float: left;
+  width: var(--wb-hang-width);
+  height: var(--wb-hang-height);
+  shape-outside: var(--wb-hang-shape);
+  pointer-events: none;
+}
+
 .wb-snap-guide { stroke: var(--wb-bright-red); stroke-width: 1px; pointer-events: none; }
 
 .wb-measure {

@@ -19,7 +19,7 @@ import { convertMarkdown, insertMarkdown, type FormattedText } from '../../share
 import { substituteEmDashes } from '../../shared/text-substitution';
 import { preservesText, typewriterAllowsInput } from '../../shared/typewriter';
 import { getTextWidthState, type SpellingContext, type TextWidthState } from '../../shared/workspace-shell';
-import { editList, listItems, normalizeListMarkers, type ListAction } from '../../shared/list-editing';
+import { editList, listItems, normalizeListMarkers, normalizeListPrefixRange, type ListAction } from '../../shared/list-editing';
 import type { PaneViewState } from '../../shared/workspace-session';
 import { applyListInput, moveListMarkerCaret, snapListPrefixSelection } from '../editor/list-input';
 import type { BoardStyle } from '../../shared/board-style';
@@ -803,7 +803,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     const rich = richEditor.current;
     if (rich) {
       const { text, range } = readRichText(rich);
-      if (range) selectRichRange(rich, extendSelectionByParagraph(text, range, direction));
+      if (!range) return;
+      let next = extendSelectionByParagraph(text, range, direction);
+      const item = direction === 'up' && listItems(text).find(item => item.contentStart === range.start && item.start === next.start);
+      if (item) next = extendSelectionByParagraph(text, { start: item.start, end: range.end }, direction);
+      selectRichRange(rich, normalizeListPrefixRange(text, next, true) ?? next);
       return;
     }
   }
@@ -1710,12 +1714,13 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
           (key === 'backspace' || key === 'delete' || command && key === 'z')) {
         event.preventDefault(); blockedTyping(); return;
       }
+      if (!command && !event.isComposing && !composingRef.current && richEditor.current &&
+          (key === 'arrowleft' || key === 'arrowright' && !event.altKey) &&
+          moveListMarkerCaret(richEditor.current, key === 'arrowleft' ? 'left' : 'right', event.shiftKey)) {
+        event.preventDefault();
+        return;
+      }
       if (!command && !event.altKey && !event.isComposing && !composingRef.current) {
-        if ((key === 'arrowleft' || key === 'arrowright') && richEditor.current &&
-            moveListMarkerCaret(richEditor.current, key === 'arrowleft' ? 'left' : 'right', event.shiftKey)) {
-          event.preventDefault();
-          return;
-        }
         const action = key === 'enter' ? event.shiftKey ? 'soft-enter' : 'enter'
           : key === 'tab' ? event.shiftKey ? 'outdent' : 'indent'
           : key === 'backspace' && !event.shiftKey ? 'backspace' : undefined;
@@ -2087,7 +2092,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
           {marquee && <ScreenOutline rect={marquee} camera={camera} className="wb-outline wb-marquee" marquee />}
         </svg>
         <div className="wb-world" style={{ transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.scale})` }}>
-          {layout.map(({ id, box, rect }) => {
+          {layout.map(({ id, box, rect, hang }) => {
             if (mask?.boxes.has(id) && id !== draftId) return null;
             const className = 'wb-text wb-label' + (box.width !== undefined ? ' wb-text-fixed' : '');
             return id === draftId && draft ? (
@@ -2095,7 +2100,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
                 aria-label="Edit text" aria-multiline="true" aria-invalid={draftTooLong || undefined}
                 aria-describedby={draftTooLong ? 'wb-text-error' : undefined}
                 className={className + ' wb-editor'} data-canvas-editor data-box-id={draft.isNew ? undefined : id}
-                data-board-color={box.color} data-board-font={box.font} style={{ ...boundsStyle(rect), minWidth: Math.min(16, rect.w) }}
+                data-board-color={box.color} data-board-font={box.font} style={{ ...boundsStyle(rect), ...hang, minWidth: Math.min(16, rect.w) }}
                 data-selection={selectedIds.has(id) ? 'true' : undefined}
                 onCompositionStart={() => {
                   pendingEditorMenu.current = null;
@@ -2125,7 +2130,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
                 onCut={cutEditor}
                 onDrop={event => event.preventDefault()} />
             ) : (
-              <div key={id} className={className + (hasSubboard(box) ? ' wb-subwindow-owner' : '')} data-box-id={id} data-spelling-root={box.image ? undefined : true} style={{ ...boundsStyle(rect), minWidth: Math.min(16, rect.w) }}
+              <div key={id} className={className + (hasSubboard(box) ? ' wb-subwindow-owner' : '')} data-box-id={id} data-spelling-root={box.image ? undefined : true} style={{ ...boundsStyle(rect), ...hang, minWidth: Math.min(16, rect.w) }}
                 data-board-color={box.color} data-board-font={box.font}
                 data-selection={selectedIds.has(id) ? 'true' : undefined}>
                 <RichLabel box={box} onToggleTodo={offset => toggleTodo(id, offset)} />
