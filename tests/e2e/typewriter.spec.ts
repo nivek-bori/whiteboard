@@ -3,6 +3,7 @@ import path from 'node:path';
 import { disk, expect, interior, test, type Desktop } from './desktop';
 import { editorText, readEditorSelection, setEditorRange } from './text-editor-helpers';
 import { withRelaunchedProfile } from './appearance-helper';
+import { commandClick } from './tool-helpers';
 
 async function menu(desk: Desktop, id: string) {
   await desk.app.evaluate(({ Menu, BrowserWindow }, id) => {
@@ -132,10 +133,11 @@ test('typewriter leaves object deletion and board history available and persists
 test('typewriter and the width menu apply to object-owned subwindow text', async ({ desk }) => {
   const file = await start(desk);
   await desk.tool('Meta+Enter');
-  await desk.page.locator('[data-box-id="a"]').click({ modifiers: ['Meta'] });
+  await commandClick(desk.page.locator('[data-box-id="a"]'));
   await expect(desk.page.getByRole('dialog', { name: 'Place Subwindow' })).toBeVisible();
   const point = await interior(desk.page.locator('[data-pane-id="main"]'), .88, .5);
   await desk.page.mouse.click(point.x, point.y);
+  await desk.page.keyboard.up('Meta');
   const sub = desk.page.locator('[data-kind="subwindow"]');
   await expect(sub).toBeVisible();
   const location = await interior(sub.getByTestId('canvas'), .35, .4);

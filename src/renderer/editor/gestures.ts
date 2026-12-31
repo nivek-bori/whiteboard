@@ -32,7 +32,7 @@ export type Gesture = {
 } & (
   | ResizeGesture
   | { kind: 'move'; id: string; ids: readonly string[]; baseLayout: PositionedBox[]; shiftSelection?: readonly string[];
-      axis?: 'x' | 'y'; current?: Board }
+      axis?: 'x' | 'y'; current?: Board; subwindow?: boolean }
   | { kind: 'toggle'; id: string; shiftSelection: readonly string[] }
   | { kind: 'marquee'; originalSelection: readonly string[]; additive: boolean; rect?: Rect }
   | { kind: 'pan'; button: 0 | 1 }

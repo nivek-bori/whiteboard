@@ -308,7 +308,8 @@ test('placing a tool refuses to replace its source pane and can replace another 
   const main=page.locator('[data-pane-id=main]');
   const overlay=page.locator('.pane-placement');
   await nativeControlKey(d, 'c');
-  await expect(overlay.getByRole('status')).toHaveText('Center to replace · Sides to split ¼ or ½ · Top/bottom to split ½ · Esc to cancel');
+  await expect(overlay).toBeVisible();
+  await expect(overlay.getByRole('status')).toHaveCount(0);
   const hint=dropHint(page);
   const middle=await interior(main,.5,.5);
   await page.mouse.move(middle.x,middle.y);

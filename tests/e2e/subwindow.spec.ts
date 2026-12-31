@@ -4,6 +4,7 @@ import type { Locator } from 'playwright';
 import { disk, expect, interior, test, type Desktop } from './desktop';
 import { nativeControlKey, nativeKey } from './settings-helpers';
 import { dropHint, holdDrag } from './pane-drop-helpers';
+import { commandClick } from './tool-helpers';
 
 const fixture = {
   schemaVersion: 1,
@@ -24,7 +25,7 @@ async function openBoard(desk: Desktop) {
 }
 
 async function place(desk: Desktop, target = main(desk), split = false) {
-  await owner(desk).click({ modifiers: ['Meta'] });
+  await commandClick(owner(desk));
   await finishPlacement(desk, target, split);
 }
 
@@ -36,6 +37,7 @@ async function finishPlacement(desk: Desktop, target: Locator, split = false) {
   await desk.page.mouse.move(point.x, point.y);
   await expect(desk.page.locator('.pane-drop-half')).toHaveAttribute('data-drop-side', splitting ? 'right' : 'replace');
   await desk.page.mouse.click(point.x, point.y);
+  await desk.page.keyboard.up('Meta');
   await expect(subwindow(desk)).toHaveCount(count + 1);
 }
 
@@ -72,7 +74,7 @@ test('a subwindow keeps its board through parent selection, opens a child and us
   await expect(owner(desk)).toHaveClass(/wb-subwindow-owner/);
   await expect(main(desk).locator('[data-box-id]')).toHaveCount(2);
 
-  await innerBoxes(desk).click({ modifiers: ['Meta'] });
+  await commandClick(innerBoxes(desk));
   const parentSubwindow = subwindow(desk).filter({ has: desk.page.locator('.pane-caption').getByText('Owned/"Owner"', { exact: true }) });
   await finishPlacement(desk, parentSubwindow, true);
   await expect(subwindow(desk)).toHaveCount(2);
@@ -88,9 +90,10 @@ test('a subwindow keeps its board through parent selection, opens a child and us
   await subwindow(desk).filter({ has: desk.page.locator('.pane-caption').getByText('Owned/"Owner"', { exact: true }) })
     .locator('[data-box-id]').dblclick();
   await desk.draft.fill('Finished before switching');
-  await main(desk).locator('[data-box-id="other"]').click({ modifiers: ['Meta'] });
+  await commandClick(main(desk).locator('[data-box-id="other"]'));
   await expect(page.getByRole('dialog', { name: 'Place Subwindow' })).toBeVisible();
   await page.keyboard.press('Escape');
+  await page.keyboard.up('Meta');
   await expect(subwindow(desk)).toHaveCount(2);
   await expect(subwindow(desk).filter({ has: desk.page.locator('.pane-caption').getByText('Owned/"Owner"', { exact: true }) }))
     .toContainText('Finished before switching');

@@ -5,6 +5,7 @@ import { _electron as electron, type ElectronApplication, type Locator } from 'p
 import { serializeBoard } from '../../src/shared/board';
 import { binary, Desktop, disk, drag, expect, interior, test } from './desktop';
 import { nativeKey } from './settings-helpers';
+import { commandClick } from './tool-helpers';
 
 test('deleted owners leave editable independent child panes and history after relaunch', async ({}, info) => {
   test.setTimeout(90_000);
@@ -53,10 +54,11 @@ test('deleted owners leave editable independent child panes and history after re
     const root = desk.page.locator('[data-pane-id="main"]');
     await root.getByRole('button', { name: /^Zoom \d/ }).click();
     await root.getByRole('button', { name: 'Fit', exact: true }).click();
-    await root.locator('[data-box-id="owner"]').click({ modifiers: ['Meta'] });
+    await commandClick(root.locator('[data-box-id="owner"]'));
     await expect(desk.page.getByRole('dialog', { name: 'Place Subwindow' })).toBeVisible();
     const point = await interior(root, .87, .5);
     await desk.page.mouse.click(point.x, point.y);
+    await desk.page.keyboard.up('Meta');
     const note = child(desk).locator('[data-box-id="note"]');
     await expect(note).toHaveText('Child original');
     await edit(desk, note, 'Child edited independently');
@@ -77,10 +79,11 @@ test('deleted owners leave editable independent child panes and history after re
     await expect(root.locator('[data-box-id="owner"]')).toHaveCount(0);
     await nativeKey(desk, 'z', true);
     await expect(note).toHaveText('Still editable after parent deletion');
-    await note.click({ modifiers: ['Meta'] });
+    await commandClick(note);
     await expect(desk.page.getByRole('dialog', { name: 'Place Subwindow' })).toBeVisible();
     const nestedPoint = await interior(child(desk), .86, .5);
     await desk.page.mouse.click(nestedPoint.x, nestedPoint.y);
+    await desk.page.keyboard.up('Meta');
     const grandchild = desk.page.locator('[data-kind="subwindow"]').last();
     await expect(grandchild.locator('[data-box-id="leaf"]')).toHaveText('Grandchild original');
     await note.click();
@@ -162,10 +165,11 @@ test('an empty child retains its title and accepts edits after its access object
   await desk.open(file);
   const root = desk.page.locator('[data-pane-id="main"]');
   const owner = root.locator('[data-box-id="owner"]');
-  await owner.click({ modifiers: ['Meta'] });
+  await commandClick(owner);
   await expect(desk.page.getByRole('dialog', { name: 'Place Subwindow' })).toBeVisible();
   const point = await interior(root, .87, .5);
   await desk.page.mouse.click(point.x, point.y);
+  await desk.page.keyboard.up('Meta');
   const child = desk.page.locator('[data-kind="subwindow"]');
   await expect(child.getByTestId('canvas')).toBeVisible();
   await owner.click();

@@ -1,8 +1,14 @@
+import type { Locator } from 'playwright';
 import { expect, type Desktop } from './desktop';
 import { nativeControlKey, nativeKey } from './settings-helpers';
 
 export const chatPane = (desk: Desktop) => desk.page.locator('[data-kind="chat"][data-pane-id]');
 export const chatContent = (desk: Desktop) => desk.page.getByRole('complementary', { name: 'Chat' });
+
+export async function commandClick(target: Locator) {
+  await target.page().keyboard.down('Meta');
+  await target.click();
+}
 
 export async function placeCurrentToolOnMainRight(desk: Desktop) {
   const { page } = desk;
@@ -16,6 +22,7 @@ export async function placeCurrentToolOnMainRight(desk: Desktop) {
   await page.mouse.move(x, y);
   await expect(page.locator('.pane-drop-half[data-drop-side="right"][data-legal="true"]')).toBeVisible();
   await page.mouse.click(x, y);
+  await page.keyboard.up('Meta');
 }
 
 export async function openChat(desk: Desktop) {

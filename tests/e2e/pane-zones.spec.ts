@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, interior, test } from './desktop';
 import { dropHint, holdDrag } from './pane-drop-helpers';
+import { commandClick } from './tool-helpers';
 
 test('a subwindow previews a left half on placement and a top half on caption move', async ({ desk }) => {
   const { page } = desk;
@@ -20,7 +21,7 @@ test('a subwindow previews a left half on placement and a top half on caption mo
   const owner = board.locator('[data-box-id=owner]');
   await expect(owner).toBeVisible();
   const width = (await board.boundingBox())!.width;
-  await owner.click({ modifiers: ['Meta'] });
+  await commandClick(owner);
   await expect(page.getByRole('dialog', { name: 'Place Subwindow' })).toBeVisible();
 
   const point = await interior(board, .22, .5);
@@ -31,6 +32,7 @@ test('a subwindow previews a left half on placement and a top half on caption mo
   const placed = (await hint.boundingBox())!;
   expect(Math.abs(placed.width - (width - 1) / 2)).toBeLessThanOrEqual(1);
   await page.mouse.click(point.x, point.y);
+  await page.keyboard.up('Meta');
   const subwindow = page.locator('[data-pane-id][data-kind=subwindow]');
   const note = subwindow.locator('[data-box-id=note]');
   await expect(note).toHaveText('Nested note');

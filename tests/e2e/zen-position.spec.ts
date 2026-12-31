@@ -4,7 +4,7 @@ import type { Desktop } from './desktop';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { nativeKey } from './settings-helpers';
-import { placeCurrentToolOnMainRight } from './tool-helpers';
+import { placeCurrentToolOnMainRight, commandClick } from './tool-helpers';
 
 async function settleLayout(page: Page) {
   await page.evaluate(async () => {
@@ -66,7 +66,7 @@ test('Zen preserves fitted canvas and version preview object screen positions', 
   await settleLayout(page);
   await samePosition(box, initial);
 
-  await box.click({ modifiers: ['Meta'] });
+  await commandClick(box);
   await expect(page.getByRole('dialog', { name: 'Place Subwindow' })).toBeVisible();
   await placeCurrentToolOnMainRight(desk);
   const childPane = page.locator('[data-kind="subwindow"]');
