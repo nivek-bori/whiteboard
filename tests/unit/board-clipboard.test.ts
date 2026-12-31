@@ -520,7 +520,7 @@ it('copies measured positions beyond the coordinate range as a single translated
 describe('pasting images', () => {
   const id = (digit: string) => digit.repeat(64);
 
-  it('adds protected image boxes left to right in one step with their initial size', () => {
+  it('adds AI-allowed image boxes left to right in one step with their initial size', () => {
     const before: Board = { schemaVersion: 1, boxes: { t: { x: 0, y: 0, text: 'Existing', z: 3 } }, arrows: {} };
     const result = pasteImages(before, [
       { image: { id: id('a'), w: 8064, h: 6048 }, text: 'Photo' },
@@ -532,7 +532,7 @@ describe('pasting images', () => {
     const boxes = result.ids.map(box => result.board.boxes[box]);
     expect(boxes.map(box => box.width)).toEqual([480, 160, 100, 16]);
     expect(boxes.map(box => box.x)).toEqual([10, 514, 698, 822]);
-    expect(boxes.every(box => box.y === 20 && box.aiProtected === true)).toBe(true);
+    expect(boxes.every(box => box.y === 20 && box.aiProtected === undefined)).toBe(true);
     expect(boxes.map(box => box.z)).toEqual([4, 5, 6, 7]);
     expect(boxes[0]).toMatchObject({ text: 'Photo', image: { id: id('a'), w: 8064, h: 6048 } });
     expect(before.boxes).toEqual({ t: { x: 0, y: 0, text: 'Existing', z: 3 } });
@@ -546,5 +546,8 @@ describe('pasting images', () => {
     expect(pasted.board.boxes[pasted.ids[0]]).toMatchObject({ image: { id: id('e'), w: 4, h: 3 } });
     expect(pasted.board.boxes[pasted.ids[0]].aiProtected).toBeUndefined();
     expect(plainCopyText(pasted.board, pasted.ids, new Map())).toBe('Photo');
+    fragment.boxes.p.aiProtected = true;
+    const prohibited = pasteFragment(emptyBoard(), fragment, { x: 5, y: 5 });
+    expect(prohibited.board.boxes[prohibited.ids[0]].aiProtected).toBe(true);
   });
 });

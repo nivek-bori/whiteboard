@@ -1,5 +1,7 @@
 # Image support plan
 
+This document records the original design. The current [image behavior](../README.md) supersedes its AI default. New pictures allow AI, and **Prohibit AI** keeps their pixels out of future requests to either provider.
+
 ## Goal
 
 Paste or drop a picture onto a board, then move, resize, connect, copy, rename, undo, and save it like any other object. The `.whiteboard` file stays self-contained.

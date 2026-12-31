@@ -51,7 +51,7 @@ Paste a picture, or drop up to 20 image files at once, onto a board. It appears 
 - **Styles** Color, font, bold, italic, underline and Fixed or Flexible Width skip images.
 - **Missing pictures** show a dashed placeholder, `Image unavailable: <label>`, at the same size.
 
-New images start with **Prohibit AI** on. **Allow AI** lets Chat move, resize, layer, connect and remove an image, and sends the picture to OpenAI with every message in that board’s chat, up to 8 pictures per message.
+New images start with **Allow AI**. Chat can move, resize, layer, connect or remove them in a draft. Sending a message shares up to eight allowed pictures from that board with the selected provider, with referenced pictures first. Right-click a picture and choose **Prohibit AI** to exclude its pixels from future messages and prevent AI edits. Existing prohibitions survive saves and copies. Labels and dimensions remain part of the board context.
 
 ## Version history
 
