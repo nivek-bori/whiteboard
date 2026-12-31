@@ -418,7 +418,7 @@ export class LayoutRuntime {
     const boxes = Object.entries(board.boxes).map(([id, box]) => ({
       id, x: box.x, y: box.y, ...(this.sizes.get(id) ?? { w: box.width ?? 20, h: 20 }),
     }));
-    const modes = new Map<string, 'tree' | 'graph'>();
+    const modes = new Map<string, 'tree' | 'graph' | 'none'>();
     const order: LayoutOrder[] = [];
     for (const [id, tree] of Object.entries(board.trees ?? {})) {
       for (const member of tree.members) modes.set(member, tree.layout);

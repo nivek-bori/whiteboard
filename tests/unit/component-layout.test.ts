@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ActiveBoard } from '../../src/shared/board';
-import { componentSelection, connectionMode, switchComponentSelection } from '../../src/renderer/editor/component-layout';
+import { componentSelection, connectionMode, nextComponentMode, switchComponentSelection } from '../../src/renderer/editor/component-layout';
+import { parseBoard, serializeBoard } from '../../src/shared/board';
 
 function note(id: string, x = 0, y = 0) {
   return { x, y, text: id };
@@ -19,6 +20,19 @@ const groups: ActiveBoard = {
 };
 
 describe('editable component selection', () => {
+  it('cycles through manual mode without losing poses or connections and round-trips the mode', () => {
+    expect([undefined, 'graph', 'tree', 'none'].map(mode => nextComponentMode(mode as 'graph' | 'tree' | 'none' | undefined)))
+      .toEqual(['graph', 'tree', 'none', 'graph']);
+    const manual = switchComponentSelection(groups, ['a', 'b'], 'none');
+    if (!manual.ok) throw new Error(manual.message);
+    expect(manual.board.trees!.abTree).toEqual({ x: 0, y: 0, members: ['a', 'b'], layout: 'none' });
+    expect(manual.board.boxes).toEqual(groups.boxes);
+    expect(manual.board.arrows).toEqual(groups.arrows);
+    expect(parseBoard(serializeBoard(manual.board)).trees!.abTree.layout).toBe('none');
+    const graph = switchComponentSelection(manual.board, ['a', 'b'], nextComponentMode('none'));
+    expect(graph.ok && graph.board.trees!.abTree.layout).toBe('graph');
+    expect(switchComponentSelection(manual.board, ['a', 'b', 'c'], 'graph')).toEqual({ ok: true, board: manual.board });
+  });
   it('disables the full selection when any touched group is partial and ignores arrow/loose IDs', () => {
     expect(componentSelection(groups, ['a', 'b', 'c', 'cd', 'loose'])).toEqual({ complete: false });
     expect(componentSelection(groups, ['ab', 'cd', 'loose'])).toBeUndefined();

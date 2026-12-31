@@ -5,7 +5,7 @@ import { initChatInstructions } from './chat-instructions';
 import { modelIpc } from '../shared/model-choice';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, powerMonitor, protocol, screen } from 'electron';
 import type { IpcMainEvent, IpcMainInvokeEvent, MenuItemConstructorOptions } from 'electron';
-import { constants } from 'node:fs';
+import { constants, existsSync, mkdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { access, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve } from 'node:path';
@@ -65,10 +65,15 @@ const pendingOpens: string[] = [];
 const editorRequests = new Map<number, { token: string; resolve: (result: EditorResult | null) => void }>();
 const filters = [{ name: 'Whiteboard', extensions: ['whiteboard'] }];
 
-const profile = app.commandLine.getSwitchValue('user-data-dir');
-const treeGraphV2 = app.commandLine.hasSwitch('tree-graph-v2') && isIsolatedV2Profile(profile);
-const treeGraphLayout = treeGraphV2 && app.commandLine.hasSwitch('tree-graph-layout');
+const requestedProfile = app.commandLine.getSwitchValue('user-data-dir');
+const layoutPreview = app.isPackaged && existsSync(join(process.resourcesPath, 'tree-graph-preview'))
+  && (!requestedProfile || isIsolatedV2Profile(requestedProfile));
+const profile = requestedProfile || (layoutPreview ? join(app.getPath('appData'), 'Whiteboard Layout Preview') : '');
+const treeGraphV2 = layoutPreview || app.commandLine.hasSwitch('tree-graph-v2') && isIsolatedV2Profile(profile);
+const treeGraphLayout = layoutPreview || treeGraphV2 && app.commandLine.hasSwitch('tree-graph-layout');
+if (layoutPreview) mkdirSync(profile, { recursive: true });
 if (profile) app.setPath('userData', resolve(profile));
+if (layoutPreview) app.setPath('sessionData', resolve(profile));
 // Keep automated desktop checks in their isolated profile, off the user's desktop.
 const backgroundTest = !!profile && process.env.WHITEBOARD_E2E_BACKGROUND === '1';
 if (backgroundTest && process.platform === 'darwin') app.setActivationPolicy('prohibited');

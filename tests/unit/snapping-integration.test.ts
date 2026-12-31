@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import type { Board, Box } from '../../src/shared/board';
+import type { Board, Box, LegacyBoard } from '../../src/shared/board';
 import type { Rect } from '../../src/shared/geometry';
 import * as snapping from '../../src/shared/snapping';
 import type { Gesture } from '../../src/renderer/editor/gestures';
@@ -14,7 +14,7 @@ const pointer = { pointerId: 1, start: { x: 0, y: 0 }, startTime: 0, dragging: t
   camera: { x: 0, y: 0, scale: 1 } };
 const limit = BOX_COORDINATE_LIMIT;
 
-function fixture(boxes: Board['boxes'], trees?: Board['trees']) {
+function fixture(boxes: Board['boxes'], trees?: LegacyBoard['trees']) {
   const board: Board = { schemaVersion: 1, boxes, arrows: {}, trees };
   const layout = Object.entries(boxes).map(([id, box]): PositionedBox => ({
     id, box, rect: { x: box.x, y: box.y, w: box.width ?? 40, h: 40 },

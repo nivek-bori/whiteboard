@@ -12,7 +12,7 @@ import { paintTolerance, samePaintHead, subpixelShaft, type PaintDetail } from '
 export { arrowPath, arrowStrokeWidth } from '../../shared/geometry';
 
 export type VisibleArrow = { id: string; geometry: ArrowGeometry; paintPath?: string; overviewPath?: string };
-export type ArrowRoutingMode = 'tree' | 'graph';
+export type ArrowRoutingMode = 'tree' | 'graph' | 'none';
 export type ArrowRoutingWork = { safetyRepairs: number; safetyMs: number; qualitySearches: number; qualityMs: number; qualityRemaining: number };
 export type ArrowRoutingPolicy = { kind: 'legacy' | 'projection' }
   | { kind: 'managed'; settled: boolean; detail?: PaintDetail; onWork?: (work: ArrowRoutingWork) => void };
@@ -208,7 +208,9 @@ export function getArrowRoutes(
   const work: ArrowRoutingWork = { safetyRepairs: 0, safetyMs: 0, qualitySearches: 0, qualityMs: 0, qualityRemaining: 0 };
   const reportWork = policy.kind === 'managed' ? policy.onWork : undefined;
   let qualityBudget = settled ? 4 : 0;
-  for (const [id, { from, to }] of ordered) {
+  const routingOrder = modes.size ? [...ordered].sort(([, a], [, b]) =>
+    Number(modes.get(b.from) === 'none') - Number(modes.get(a.from) === 'none')) : ordered;
+  for (const [id, { from, to }] of routingOrder) {
     const mode = modes.get(from);
     if (mode === 'graph') continue;
     const source = byId.get(from), target = byId.get(to);

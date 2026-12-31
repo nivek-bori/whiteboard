@@ -330,7 +330,7 @@ function remapFragment(fragment: Board, used: Set<string>, dx = 0, dy = 0, topLa
   if (fragment.schemaVersion === 2 && fragment.detached) {
     next.detached = Object.fromEntries(Object.values(fragment.detached).map(box => [allocateId('b_', used), cloneBox(box)]));
   }
-  const remapTree = (tree: Tree): Tree => ({
+  const remapTree = <T extends Tree | ActiveComponent>(tree: T): T => ({
     ...tree, ...translate(tree), members: tree.members.map(boxId),
     ...(tree.offsets && { offsets: Object.fromEntries(
       Object.entries(tree.offsets).map(([member, offset]) => [boxId(member), { ...offset }]),
@@ -340,7 +340,7 @@ function remapFragment(fragment: Board, used: Set<string>, dx = 0, dy = 0, topLa
     const trees: Record<string, ActiveComponent> = Object.create(null);
     for (const tree of Object.values(fragment.trees)) {
       const fields = remapTree(tree);
-      trees[allocateId('t_', used)] = tree.layout === 'graph' ? { ...fields, layout: 'graph' } : {
+      trees[allocateId('t_', used)] = tree.layout !== 'tree' ? { ...fields, layout: tree.layout, order: undefined } : {
         ...fields, layout: 'tree',
         order: {
           roots: tree.order.roots.map(boxId),

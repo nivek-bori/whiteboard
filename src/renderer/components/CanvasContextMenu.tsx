@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useState, useRef, type KeyboardEvent } from 'react';
 import { defaultShortcuts, formatWorkspaceShortcut, type WorkspaceShortcuts } from '../../shared/workspace-shell';
 import type { Point } from '../../shared/geometry';
+import { componentModes, componentModeLabels, type ComponentMode } from '../editor/component-layout';
 import './canvas-context-menu.css';
 
 export type ClipboardAction = 'copy' | 'cut' | 'paste';
 export type TextWidthAction = 'fix-width' | 'flexible-width';
-export type CanvasMenuAction = ClipboardAction | TextWidthAction | 'duplicate' | 'prohibit-ai' | 'allow-ai' | 'add-to-dictionary';
+export type CanvasMenuAction = ClipboardAction | TextWidthAction | 'duplicate' | 'prohibit-ai' | 'allow-ai' | 'add-to-dictionary' | `layout-${ComponentMode}`;
 
 const clipboardItems = [
   { action: 'copy', label: 'Copy' },
@@ -20,11 +21,12 @@ type ContextMenuProps = {
   aiAction?: 'prohibit-ai' | 'allow-ai';
   canDuplicate?: boolean;
   addToDictionary?: boolean;
+  componentLayout?: { enabled: boolean; mode?: ComponentMode };
   onAction(action: CanvasMenuAction): void;
   onDismiss(restoreFocus: boolean): void;
 };
 
-export function CanvasContextMenu({ position, selectionCount, widthAction, aiAction, canDuplicate, addToDictionary, onAction, onDismiss }: ContextMenuProps) {
+export function CanvasContextMenu({ position, selectionCount, widthAction, aiAction, canDuplicate, addToDictionary, componentLayout, onAction, onDismiss }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const items = useRef<HTMLButtonElement[]>([]);
 
@@ -42,9 +44,9 @@ export function CanvasContextMenu({ position, selectionCount, widthAction, aiAct
     const inset = 4;
     menu.style.left = `${Math.max(inset, Math.min(position.x, shell.clientWidth - menu.offsetWidth - inset))}px`;
     menu.style.top = `${Math.max(inset, Math.min(position.y, shell.clientHeight - menu.offsetHeight - inset))}px`;
-    items.current = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'));
+    items.current = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)'));
     items.current[0]?.focus();
-  }, [position, selectionCount, widthAction, addToDictionary]);
+  }, [position, selectionCount, widthAction, addToDictionary, componentLayout?.enabled, componentLayout?.mode]);
 
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === 'Tab') {
@@ -95,6 +97,15 @@ export function CanvasContextMenu({ position, selectionCount, widthAction, aiAct
           {widthAction === 'fix-width' ? 'Fixed Width' : 'Flexible Width'}
         </button>
       )}
+      {componentLayout && <div role="group" aria-label="Layout mode">
+        {componentModes.map(mode => <button key={mode} type="button" role="menuitemradio" tabIndex={-1}
+          disabled={!componentLayout.enabled} aria-checked={componentLayout.mode === mode}
+          onClick={() => onAction(`layout-${mode}`)}>
+          {componentModeLabels[mode]}
+          {componentLayout.mode === mode && <svg width="16" height="16" viewBox="0 0 24 24" fill="none"
+            stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>}
+        </button>)}
+      </div>}
     </div>
   );
 }

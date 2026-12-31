@@ -42,8 +42,8 @@ export interface TreeOrder {
   children: Record<string, string[]>;
 }
 
-export type ActiveComponent = Tree & (
-  { layout: 'tree'; order: TreeOrder } | { layout: 'graph'; order?: never }
+export type ActiveComponent = Omit<Tree, 'layout'> & (
+  { layout: 'tree'; order: TreeOrder } | { layout: 'graph' | 'none'; order?: never }
 );
 
 interface BoardContents {
@@ -300,7 +300,7 @@ function validateGraph(value: Board, prefix: string): void {
   }
 
   const membership = new Map<string, string>();
-  const trees = Object.entries(value.trees ?? {});
+  const trees = Object.entries<Tree | ActiveComponent>(value.trees ?? {});
   for (const [treeId, { members, offsets }] of trees) {
     const path = fieldPath(at('trees'), treeId);
     if (hasOwn(value.boxes, treeId) || hasOwn(value.arrows, treeId)) {
@@ -499,7 +499,7 @@ function canonicalBoard(board: Board): Board {
     for (const id of Object.keys(board.trees).sort()) {
       const { members, x, y, layout, offsets } = board.trees[id];
       const tree = { members: board.schemaVersion === 2 ? [...members].sort() : members, x, y };
-      const fields: Tree = layout === undefined ? tree : { ...tree, layout };
+      const fields: Omit<Tree, 'layout'> & { layout?: ActiveComponent['layout'] } = layout === undefined ? tree : { ...tree, layout };
       if (offsets !== undefined) {
         const ordered: NonNullable<Tree['offsets']> = Object.create(null);
         for (const member of Object.keys(offsets).sort()) {
@@ -514,9 +514,10 @@ function canonicalBoard(board: Board): Board {
           roots,
           children: Object.fromEntries(Object.keys(children).sort().map(parent => [parent, children[parent]])),
         } };
-      } else trees[id] = fields;
+      } else if (active) trees[id] = { ...fields, layout: active.layout };
+      else trees[id] = { ...fields, layout: layout as Tree['layout'] };
     }
-    canonical.trees = trees;
+    Object.assign(canonical, { trees });
   }
   if (board.schemaVersion === 2 && board.detached !== undefined) canonical.detached = canonicalBoxes(board.detached, 2);
   if (board.schemaVersion === 1) {

@@ -3,6 +3,13 @@ import { preflightTopology, type TopologyResult } from '../../shared/board-topol
 
 export type ComponentMode = ActiveComponent['layout'];
 
+export const componentModes = ['graph', 'tree', 'none'] as const;
+export const componentModeLabels = { graph: 'Graph', tree: 'Tree', none: 'None' } as const;
+
+export function nextComponentMode(mode?: ComponentMode): ComponentMode {
+  return componentModes[(mode === undefined ? 0 : componentModes.indexOf(mode) + 1) % componentModes.length];
+}
+
 export function componentMode(board: ActiveBoard, id: string): ComponentMode | undefined {
   return Object.values(board.trees ?? {}).find(component => component.members.includes(id))?.layout;
 }

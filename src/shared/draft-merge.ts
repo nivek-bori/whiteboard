@@ -245,7 +245,7 @@ function mergeActiveTopology(base: ActiveBoard, candidate: ActiveBoard, live: Ac
       if (!sameLineage || !current) throw new Error(`Component “${id}” was removed from the board.`);
       const { order: _oldOrder, ...fields } = current;
       references[id] = proposed.layout === 'tree' ? { ...fields, layout: 'tree', order: proposed.order }
-        : { ...fields, layout: 'graph' };
+        : { ...fields, layout: proposed.layout };
       continue;
     }
 
@@ -270,7 +270,7 @@ function mergeActiveTopology(base: ActiveBoard, candidate: ActiveBoard, live: Ac
       y: (sameLineage ? current?.y : undefined) ?? proposed.y, members: [...members] };
     const offsets = (sameLineage ? current?.offsets : undefined) ?? proposed.offsets;
     const layout = changesMode ? proposed.layout : retainedMode ?? proposed.layout;
-    references[targetId] = layout === 'graph' ? { ...fields, ...(offsets && { offsets }), layout } : {
+    references[targetId] = layout !== 'tree' ? { ...fields, ...(offsets && { offsets }), layout } : {
       ...fields, ...(offsets && { offsets }), layout, order: { roots: [], children: Object.create(null) },
     };
   }

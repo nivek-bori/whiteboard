@@ -3,7 +3,7 @@ import { mkdirSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
-import { BOARD_COORDINATE_LIMIT, validateBoard, type Arrow, type Board, type Box, type Tree, type BoardVersion as FormatVersion } from '../shared/board';
+import { BOARD_COORDINATE_LIMIT, validateBoard, type ActiveComponent, type Arrow, type Board, type Box, type Tree, type BoardVersion as FormatVersion } from '../shared/board';
 import type { BoardVersion, HistoryStep, VersionKind } from '../shared/board-history';
 import { appendRun, sameFormats, type FormatRun } from '../shared/inline-format';
 import { sameStructure, stripSubboards } from '../shared/subboard';
@@ -15,7 +15,7 @@ export const CHECKPOINT_MS = 60 * 60 * 1000;
 const FULL_EVERY = 100;
 type Delta<T> = Record<string, T | null>;
 interface Patch {
-  boxes: Delta<Box>; arrows: Delta<Arrow>; trees: Delta<Tree>; hasTrees: boolean;
+  boxes: Delta<Box>; arrows: Delta<Arrow>; trees: Delta<Tree | ActiveComponent>; hasTrees: boolean;
 }
 
 function canonicalFormats(formats: Box['formats']): FormatRun[] {
@@ -50,7 +50,7 @@ function changes<T>(a: Record<string, T>, b: Record<string, T>, equal: (previous
 function difference(previous: Board, current: Board): Patch {
   return {
     boxes: changes(previous.boxes, current.boxes, sameHistoryBox), arrows: changes(previous.arrows, current.arrows),
-    trees: changes(previous.trees ?? {}, current.trees ?? {}), hasTrees: !!current.trees,
+    trees: changes<Tree | ActiveComponent>(previous.trees ?? {}, current.trees ?? {}), hasTrees: !!current.trees,
   };
 }
 
@@ -618,7 +618,7 @@ export class BoardHistory {
     for (const patch of patches.reverse()) {
       replaceEntries(board.boxes, patch.boxes);
       replaceEntries(board.arrows, patch.arrows);
-      if (patch.hasTrees) { board.trees ??= {}; replaceEntries<Tree>(board.trees, patch.trees); }
+      if (patch.hasTrees) { board.trees ??= {}; replaceEntries<Tree | ActiveComponent>(board.trees, patch.trees); }
       else delete board.trees;
     }
     validateBoard(board);

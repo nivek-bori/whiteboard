@@ -32,7 +32,7 @@ import {
   type Camera, type Point, type Rect,
 } from '../../shared/geometry';
 import { preflightTopology, type TopologyResult } from '../../shared/board-topology';
-import { componentMode, componentSelection, connectionMode, switchComponentSelection, type ComponentMode } from '../editor/component-layout';
+import { componentMode, componentSelection, connectionMode, nextComponentMode, switchComponentSelection, type ComponentMode } from '../editor/component-layout';
 import { CanvasControls } from '../editor/CanvasControls';
 import { alignMove, alignResize, prepareSnapping } from '../editor/snapping';
 import { SnapGuides } from '../editor/SnapGuides';
@@ -341,6 +341,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   const selectedIds = useMemo(() => new Set(selection), [selection]);
   const layoutSelection = useMemo(() => managed ? componentSelection(board, selection) : undefined,
     [board, managed, selection]);
+  const menuLayoutSelection = managed && menu && !menu.editor ? componentSelection(board, menu.ids) : undefined;
   const marquee = gesture?.kind === 'marquee' ? gesture.rect : undefined;
   const selectedBox = tool === 'select' && !marquee && selection.length === 1
     ? layout.find(({ id }) => selectedIds.has(id) && !mask?.boxes.has(id)) : undefined;
@@ -574,10 +575,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     }
   }
 
-  function changeComponentMode(mode: ComponentMode) {
+  function changeComponentMode(mode: ComponentMode, ids = selectionRef.current) {
     const previous = boardRef.current;
     if (!layoutRuntime.current || previous.schemaVersion !== 2 || interactionBlocked || gestureRef.current || draftRef.current) return;
-    acceptTopology(switchComponentSelection(previous, selectionRef.current, mode), previous);
+    if (mask && ids.some(id => mask.boxes.has(id) || mask.arrows.has(id))) return;
+    acceptTopology(switchComponentSelection(previous, ids, mode), previous);
     focusViewport();
   }
 
@@ -1335,6 +1337,10 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     const current = menuRef.current;
     if (!current) return;
     dismissMenu(true);
+    if (action === 'layout-graph' || action === 'layout-tree' || action === 'layout-none') {
+      if (!current.editor) changeComponentMode(action.slice(7) as ComponentMode, current.ids);
+      return;
+    }
     if (action === 'add-to-dictionary') {
       if (current.spelling && spellingObserver.current?.valid(current.spelling) && !composingRef.current) {
         void window.workspaceShell.learnSpelling(current.spelling.word).catch(showOperationError);
@@ -2039,6 +2045,14 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
 
     const deleting = key === 'delete' || key === 'backspace';
     if (command || event.altKey || (event.shiftKey && !deleting)) return;
+    if (key === 'g' && !event.repeat) {
+      const groups = componentSelection(boardRef.current, selectionRef.current);
+      if (groups?.complete) {
+        event.preventDefault();
+        changeComponentMode(nextComponentMode(groups.mode));
+      }
+      return;
+    }
     if (Object.hasOwn(toolKeys, key)) {
       event.preventDefault();
       choose(toolKeys[key as keyof typeof toolKeys]);
@@ -2394,6 +2408,10 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
       </div>
       {inspector}
       {menu && <CanvasContextMenu position={menu.screen} selectionCount={menu.ids.length}
+        componentLayout={menuLayoutSelection && {
+          enabled: menuLayoutSelection.complete && !editingOrDragging && !interactionBlocked && !hiddenSelection,
+          mode: menuLayoutSelection.complete ? menuLayoutSelection.mode : undefined,
+        }}
         addToDictionary={!!menu.spelling}
         widthAction={menuWidthAction}
         aiAction={!menu.editor && menu.ids.length ? selectionAiProtected(board, menu.ids) ? 'allow-ai' : 'prohibit-ai' : undefined}

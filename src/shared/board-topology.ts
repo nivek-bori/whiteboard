@@ -5,7 +5,7 @@ export type TopologyEdit =
   | { kind: 'connect'; id: string; arrow: Arrow }
   | { kind: 'redirect'; id: string; from: string; to: string }
   | { kind: 'remove'; ids: readonly string[] }
-  | { kind: 'set-mode'; id: string; layout: 'tree' | 'graph' };
+  | { kind: 'set-mode'; id: string; layout: ActiveComponent['layout'] };
 
 export type TopologyErrorCode = 'invalid-board' | 'unknown-id' | 'id-conflict' | 'missing-endpoint'
   | 'self-loop' | 'duplicate-edge' | 'reverse-pair' | 'cycle' | 'mode-conflict';
@@ -25,7 +25,7 @@ type TopologyFailure = {
 export type TopologyResult = { ok: true; board: ActiveBoard } | TopologyFailure;
 
 type Layout = ActiveComponent['layout'];
-type Reference = Tree & { order?: TreeOrder };
+type Reference = Omit<Tree, 'layout'> & { layout?: Layout; order?: TreeOrder };
 
 interface ReferenceOrder {
   roots: Map<string, number>;
@@ -157,7 +157,7 @@ export function validateActiveTopology(board: ActiveBoard, scope: string): void 
     const path = `${prefix}trees.${id}`;
     if (!sameIds(component.members, group)) throw new Error(`${path}.members: list exactly the members of one connected group`);
     matched.add(id);
-    if (component.layout === 'graph') continue;
+    if (component.layout !== 'tree') continue;
     const cycle = cycleFailure(id, group, nodes, prefix);
     if (cycle) throw new Error(cycle.message);
     const roots = group.filter(member => !nodes.get(member)!.incoming.length);
@@ -204,7 +204,7 @@ function buildComponent(
   if (offsets !== undefined) {
     fields.offsets = record(members.filter(id => hasOwn(offsets, id)).map(id => [id, offsets[id]]));
   }
-  if (layout === 'graph') return { ...fields, layout };
+  if (layout !== 'tree') return { ...fields, layout };
   const order: TreeOrder = {
     roots: seedOrder(members.filter(member => !nodes.get(member)!.incoming.length), retainedRoots, board.boxes),
     children: record(),

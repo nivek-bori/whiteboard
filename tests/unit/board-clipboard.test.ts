@@ -218,7 +218,7 @@ describe('canvas clipboard data', () => {
     const pasted = pasteFragment(emptyBoard(), decoded.board, { x: 200, y: 300 });
     const duplicate = duplicateSelection(source, selection, bounds);
     for (const result of [pasted, duplicate]) {
-      const copied = Object.values(result.board.trees!).find(({ members }) => members.every(id => result.ids.includes(id)))!;
+      const copied = Object.values(result.board.trees!).find(({ members }) => members.every((id: string) => result.ids.includes(id)))!;
       expect(copied.layout).toBe(layout);
       expect(result.board.boxes[copied.members[0]].subboard).toEqual(graph);
       expect(result.ids.filter(id => id in result.board.arrows)).toHaveLength(layout === 'graph' ? 3 : 2);
@@ -283,7 +283,7 @@ describe('canvas clipboard data', () => {
     const result = duplicateSelection(source, ['edge', 'bottom'], bounds, { x: 37.5, y: 37.5 });
     const [, tree] = Object.values(result.board.trees!);
     expect(tree).toMatchObject({ x: 1_000_000, y: -12.5 });
-    expect(tree.members.map(id => result.board.boxes[id])).toMatchObject([
+    expect(tree.members.map((id: string) => result.board.boxes[id])).toMatchObject([
       { x: 137.5, y: 47.5 }, { x: 27.5, y: 50.5 }, { x: 37.5, y: 112.5 },
     ]);
   });

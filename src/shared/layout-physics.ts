@@ -3,7 +3,7 @@ import { ResponseFactor } from './layout-response';
 
 export interface LayoutBox extends Rect { id: string }
 export type LayoutSize = Pick<LayoutBox, 'w' | 'h'>;
-export interface LayoutEdge { from: string; to: string; mode: 'tree' | 'graph' }
+export interface LayoutEdge { from: string; to: string; mode: 'tree' | 'graph' | 'none' }
 export interface LayoutOrder { id: string; members: readonly string[] }
 export interface LayoutTopologyEdit {
   readonly affectedIds: ReadonlySet<string>;
@@ -147,7 +147,9 @@ interface Body extends Point {
   fy: number;
   anchor: Point;
   pin?: Point;
+  manual: boolean;
 }
+const fixed = (body: Body) => body.manual || !!body.pin;
 interface Edge {
   from: Body;
   to: Body;
@@ -286,7 +288,8 @@ export class LayoutPhysics {
     boxes: readonly LayoutBox[], edges: readonly LayoutEdge[], orders: readonly LayoutOrder[] = [],
     topologyEdit?: LayoutTopologyEdit,
   ) {
-    this.nodes = boxes.map(({ id, x, y, w, h }) => ({ id, x: x + w / 2, y: y + h / 2, w, h, vx: 0, vy: 0, fx: 0, fy: 0, anchor: { x, y } }))
+    const manual = new Set(edges.filter(edge => edge.mode === 'none').flatMap(edge => [edge.from, edge.to]));
+    this.nodes = boxes.map(({ id, x, y, w, h }) => ({ id, x: x + w / 2, y: y + h / 2, w, h, vx: 0, vy: 0, fx: 0, fy: 0, anchor: { x, y }, manual: manual.has(id) }))
       .sort((a, b) => compareIds(a.id, b.id));
     this.byId = new Map(this.nodes.map(body => [body.id, body]));
     this.edges = edges.map(({ from, to, mode }) => ({ from: this.byId.get(from)!, to: this.byId.get(to)!, mode }))
@@ -683,7 +686,7 @@ export class LayoutPhysics {
       return value * (1 - strength) + softened * strength;
     };
     for (const { from, to, mode } of this.edges) {
-      if (!all && !this.editedComponent(from)) continue;
+      if (mode === 'none' || !all && !this.editedComponent(from)) continue;
       const dx = to.x - from.x;
       const dy = to.y - from.y;
       if (mode === 'tree') {
@@ -803,7 +806,7 @@ export class LayoutPhysics {
     const treeGroups = new Set(this.edges.filter(edge => edge.mode === 'tree').map(edge => this.groups.get(edge.from)!));
     if (this.nodes.some(body => this.affectedByEdit(body)
       && (!treeGroups.has(this.groups.get(body)!) || this.graphGroups.has(this.groups.get(body)!)))) return;
-    const free = this.nodes.filter(body => !body.pin && this.affectedByEdit(body)
+    const free = this.nodes.filter(body => !fixed(body) && this.affectedByEdit(body)
       && treeGroups.has(this.groups.get(body)!) && !this.graphGroups.has(this.groups.get(body)!));
     if (!free.length || this.nodes.some(body => this.affectedByEdit(body) && treeGroups.has(this.groups.get(body)!)
       && !this.graphGroups.has(this.groups.get(body)!) && !drag.carried.has(body))) return;
@@ -858,7 +861,7 @@ export class LayoutPhysics {
         const gap = Math.abs(b[axis] - a[axis]) - (axis === 'x' ? (a.w + b.w) / 2 : (a.h + b.h) / 2) - PAD;
         const crossing = (perpendicular === 'x' ? (a.w + b.w) / 2 : (a.h + b.h) / 2) + PAD - Math.abs(b[perpendicular] - a[perpendicular]);
         if (Math.abs(gap) > EPS || crossing <= EPS || !indices.has(a) && !indices.has(b)) return;
-        if (!indices.has(a) && !a.pin || !indices.has(b) && !b.pin) {
+        if (!indices.has(a) && !fixed(a) || !indices.has(b) && !fixed(b)) {
           unsupportedContact = true;
           return;
         }
@@ -982,7 +985,7 @@ export class LayoutPhysics {
     });
     const response = this.treeResponse(treeScales);
     for (const body of this.nodes) {
-      if (body.pin || !this.affectedByEdit(body)) continue;
+      if (fixed(body) || !this.affectedByEdit(body)) continue;
       const stiffness = drag?.release ? drag.release.get(body)?.stiffness ?? 0 : drag && !drag.carried.has(body) ? DRAG_STIFFNESS : 0;
       const extraDamping = drag?.release ? drag.graphReturns?.get(this.groups.get(body)!) ?? 0 : 1;
       const damping = (drag?.release ? 15 : 21) + Math.sqrt(stiffness) * extraDamping;
@@ -1006,7 +1009,7 @@ export class LayoutPhysics {
     if (!drag?.changed || drag.release || Boolean(a.pin) === Boolean(b.pin)) return hit;
     const free = a.pin ? b : a;
     const pin = a.pin ? a : b;
-    if (drag.carried.has(free)) return hit;
+    if (fixed(free) || drag.carried.has(free)) return hit;
     const reference = drag.origins.get(free)!;
     const direction = a.pin ? 1 : -1;
     const saved = drag.contacts.get(pin)?.get(free);
@@ -1048,21 +1051,21 @@ export class LayoutPhysics {
         this.diagnostics.candidateContacts += 1;
         if (!this.affectedByEdit(a) && !this.affectedByEdit(b)) return;
         const hit = overlap(a, b);
-        if (!hit || (a.pin && b.pin)) return;
+        if (!hit || (fixed(a) && fixed(b))) return;
         if (edit) {
           this.reachContact(edit, a);
           this.reachContact(edit, b);
         }
         const { axis, sign, depth } = this.yieldContact(a, b, hit);
-        const share = a.pin || b.pin ? 1 : 0.5;
+        const share = fixed(a) || fixed(b) ? 1 : 0.5;
         const correction = depth + (i < 6 || share === 1 ? 0 : Math.min(depth * 0.5, 0.5));
         const velocity = axis === 'x' ? 'vx' : 'vy';
         const approach = Math.min(0, (b[velocity] - a[velocity]) * sign) * sign * share;
-        if (!a.pin) {
+        if (!fixed(a)) {
           move(a, axis, a[axis] - sign * correction * share);
           a[velocity] += approach;
         }
-        if (!b.pin) {
+        if (!fixed(b)) {
           move(b, axis, b[axis] + sign * correction * share);
           b[velocity] -= approach;
         }
@@ -1079,7 +1082,7 @@ export class LayoutPhysics {
     }, ordered);
     let relocated: Set<Body> | undefined;
     for (const body of this.nodes) {
-      if (!overlapping.has(body) || body.pin || !this.affectedByEdit(body)) continue;
+      if (!overlapping.has(body) || fixed(body) || !this.affectedByEdit(body)) continue;
       const nearby = this.nodes.filter(other => other !== body
         && Math.abs(other.x - body.x) < (other.w + body.w) / 2 + 128 + PAD
         && Math.abs(other.y - body.y) < (other.h + body.h) / 2 + 128 + PAD);
@@ -1114,11 +1117,11 @@ export class LayoutPhysics {
       ?? (primary && (!primary.has(this.groups.get(a)!) || !primary.has(this.groups.get(b)!)) ? drag.origins : undefined);
     const minimum = origins ? Math.min(min, origins.get(b)![axis] - origins.get(a)![axis]) : min;
     const deficit = minimum - (b[axis] - a[axis]);
-    if (deficit <= EPS || (a.pin && b.pin)) return;
+    if (deficit <= EPS || (fixed(a) && fixed(b))) return;
     const startA = a[axis];
     const startB = b[axis];
     const pairDepth = overlap(a, b)?.depth ?? 0;
-    const share = a.pin || b.pin ? 1 : 0.5;
+    const share = fixed(a) || fixed(b) ? 1 : 0.5;
     const delta = Math.min(deficit, 0.5) * share;
     const preservesClearance = (body: Body, old: number) => !this.nodes.some(other => {
       if (other === a || other === b) return false;
@@ -1126,8 +1129,8 @@ export class LayoutPhysics {
       return depth > EPS && depth > Math.max(0, penetration(body, other,
         axis === 'x' ? old : body.x, axis === 'y' ? old : body.y)) + EPS;
     });
-    if (!a.pin) move(a, axis, startA - delta);
-    if (!b.pin) move(b, axis, startB + delta);
+    if (!fixed(a)) move(a, axis, startA - delta);
+    if (!fixed(b)) move(b, axis, startB + delta);
     if ((overlap(a, b)?.depth ?? 0) > pairDepth + EPS
       || !preservesClearance(a, startA) || !preservesClearance(b, startB)) {
       a[axis] = startA;
@@ -1167,7 +1170,7 @@ export class LayoutPhysics {
         }
       }
       for (const [index, body] of this.nodes.entries()) {
-        if (body.pin) continue;
+        if (fixed(body)) continue;
         const { x, y } = previous[index];
         const dx = body.x - x;
         const dy = body.y - y;
@@ -1186,7 +1189,7 @@ export class LayoutPhysics {
       const hit = overlap(a, b);
       if (!hit) return;
       d.maxPenetration = Math.max(d.maxPenetration, hit.depth);
-      if (a.pin && b.pin) d.pinnedOverlaps += 1;
+      if (fixed(a) && fixed(b)) d.pinnedOverlaps += 1;
       else {
         d.movableOverlaps += 1;
         activeOverlap ||= this.affectedByEdit(a) || this.affectedByEdit(b);

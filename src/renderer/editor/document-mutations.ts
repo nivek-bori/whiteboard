@@ -1,4 +1,4 @@
-import { emptyBoard, hasOwn, isEmptyBoard, type ActiveBoard, type Board, type Box } from '../../shared/board';
+import { emptyBoard, hasOwn, isEmptyBoard, type ActiveBoard, type ActiveComponent, type Board, type Box, type Tree } from '../../shared/board';
 import type { DocumentHead, EditorTransactionAck, EditorTransactionRequest, PositionMap, SaveTarget } from '../../shared/ipc';
 import { layoutMetrics, recordLayoutMetric } from './layout-metrics';
 import { boardAtPath, ownerBox, sameStructure } from '../../shared/subboard';
@@ -34,7 +34,7 @@ export function scopeReducer(before: Board, after: Board): (current: Board) => B
     const board = { ...current, boxes: mergeRecords(before.boxes, after.boxes, current.boxes, mergeBox),
       arrows: mergeRecords(before.arrows, after.arrows, current.arrows) } as Board;
     if (!sameStructure(before.trees, after.trees)) {
-      Object.assign(board, { trees: mergeRecords(before.trees, after.trees, current.trees) });
+      Object.assign(board, { trees: mergeRecords<Tree | ActiveComponent>(before.trees, after.trees, current.trees) });
     }
     if (!sameStructure(before.detached, after.detached)) {
       board.detached = mergeRecords(before.detached, after.detached, current.detached, mergeBox);

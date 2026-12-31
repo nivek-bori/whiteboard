@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import type { Board } from '../../src/shared/board';
+import type { Board, LegacyBoard } from '../../src/shared/board';
 import type { CodexDraft } from '../../src/shared/codex-chat';
 import { chatContextCharacter, chatContextTitle } from '../../src/shared/chat-context';
 import { checkedWorkspaceChat, maxWorkspaceChatComposerLength } from '../../src/shared/workspace-session';
 import { captureChatWorkspace, changeCount, describeDraft, joinChatPrompts, prepareChatQuestion, trimChatPrompt } from '../../src/renderer/components/codex-sidebar-model';
 import { copyChatRange, pasteChatValue } from '../../src/renderer/editor/chat-composer';
 
-const board = (value: Partial<Board>): Board => ({ schemaVersion: 1, boxes: {}, arrows: {}, ...value });
-const draft = (base: Partial<Board>, candidate: Partial<Board>): CodexDraft => ({
+const board = (value: Partial<LegacyBoard>): Board => ({ schemaVersion: 1, boxes: {}, arrows: {}, ...value });
+const draft = (base: Partial<LegacyBoard>, candidate: Partial<LegacyBoard>): CodexDraft => ({
   id: 'draft', base: board(base), candidate: board(candidate),
 });
 

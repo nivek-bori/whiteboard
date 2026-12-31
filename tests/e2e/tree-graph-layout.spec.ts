@@ -291,6 +291,85 @@ test('release reaches disk and reopens at its accepted pose without animation fr
   }
 });
 
+test('G cycles modes, None preserves manual drags across reopen, and the context menu checks the current mode', async ({}, info) => {
+  const initial: ActiveBoard = { ...board, trees: { group: {
+    members: ['a', 'b'], layout: 'graph', x: 0, y: 0,
+  } } };
+  const fixture = await workspace(initial, false);
+  let desk: Desktop | undefined;
+  let passed = false;
+  try {
+    desk = await fixture.launch();
+    const { page } = desk;
+    const a = page.locator('[data-box-id="a"]');
+    const b = page.locator('[data-box-id="b"]');
+    const mode = page.getByRole('button', { name: 'Cycle layout mode' });
+    const current = async () => (await page.evaluate(() => window.boards.start())).board;
+    await a.click();
+    await expect(mode).toBeDisabled();
+    await page.keyboard.press('g');
+    expect((await current()).trees!.group.layout).toBe('graph');
+    await b.click({ modifiers: ['Shift'] });
+    await expect(mode).toHaveText('Graph');
+    await page.keyboard.press('g');
+    await expect(mode).toHaveText('Tree');
+    await mode.click();
+    await expect(mode).toHaveText('None');
+    await a.click({ button: 'right' });
+    await expect(page.getByRole('menuitemradio', { name: 'None', exact: true })).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByRole('menuitemradio', { name: 'Graph', exact: true })).toHaveAttribute('aria-checked', 'false');
+    await page.screenshot({ path: info.outputPath('manual-mode-menu.png') });
+    await page.keyboard.press('End');
+    await expect(page.getByRole('menuitemradio', { name: 'None', exact: true })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await desk.menu('Save');
+    await expect.poll(async () => (await disk(fixture.file)).trees!.group.layout).toBe('none');
+    const before = await point(a);
+    const other = await point(b);
+    await a.click();
+    const start = await interior(a);
+    await page.keyboard.down('Meta');
+    await drag(page, start, { x: start.x + 95, y: start.y + 75 });
+    await page.keyboard.up('Meta');
+    const dropError = (position: { x: number; y: number }) => Math.hypot(position.x - before.x - 95, position.y - before.y - 75);
+    await expect.poll(async () => dropError(await point(a))).toBeLessThan(.001);
+    await expect.poll(async () => {
+      const saved = await disk(fixture.file);
+      return dropError(saved.boxes.a);
+    }).toBeLessThan(.001);
+    expect(await point(b)).toEqual(other);
+    await page.keyboard.press('t');
+    await expect(page.getByRole('button', { name: 'Text', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('v');
+    await a.dblclick();
+    await expect(desk.draft).toBeVisible();
+    await desk.draft.fill('Letter ');
+    await page.keyboard.press('g');
+    await expect(desk.draft).toHaveText('Letter g');
+    expect((await current()).trees!.group.layout).toBe('none');
+    await page.keyboard.press('Meta+Enter');
+    await desk.menu('Save');
+    const saved = await disk(fixture.file);
+    await close(desk.app);
+    desk = await fixture.launch();
+    await expect(desk.page.locator('[data-box-id="a"]')).toHaveText('Letter g');
+    expect(await disk(fixture.file)).toEqual(saved);
+    expect(dropError(await point(desk.page.locator('[data-box-id="a"]')))).toBeLessThan(.001);
+    await desk.page.locator('[data-box-id="a"]').click();
+    await desk.page.locator('[data-box-id="b"]').click({ modifiers: ['Shift'] });
+    await expect(desk.page.getByRole('button', { name: 'Cycle layout mode' })).toHaveText('None');
+    await desk.page.keyboard.press('g');
+    await expect(desk.page.getByRole('button', { name: 'Cycle layout mode' })).toHaveText('Graph');
+    await close(desk.app);
+    desk = undefined;
+    passed = true;
+  } finally {
+    if (desk) await close(desk.app, true).catch(() => {});
+    if (passed) await rm(fixture.dir, { recursive: true, force: true });
+    else await info.attach('retained-fixture-directory', { body: fixture.dir, contentType: 'text/plain' });
+  }
+});
+
 test('mode controls switch only complete selections as one action and highlight an actual rejected cycle', async ({}, info) => {
   const initial: ActiveBoard = {
     ...board,
@@ -313,27 +392,29 @@ test('mode controls switch only complete selections as one action and highlight 
     const { page } = desk;
     const box = (id: string) => page.locator(`[data-box-id="${id}"]`);
     const selected = page.locator('[data-box-id][data-selection="true"]');
-    const tree = page.getByRole('button', { name: 'Tree layout' });
-    const graph = page.getByRole('button', { name: 'Graph layout' });
+    const mode = page.getByRole('button', { name: 'Cycle layout mode' });
+    async function chooseMode(name: string) {
+      await box('a').click({ button: 'right' });
+      await page.getByRole('menuitemradio', { name, exact: true }).click();
+    }
     const world = page.locator('.wb-world');
     const camera = () => world.evaluate(element => getComputedStyle(element).transform);
     async function select(ids: string[]) {
       for (const [index, id] of ids.entries()) await box(id).click({ modifiers: index ? ['Shift'] : [] });
     }
     await select(['a', 'b', 'c']);
-    await expect(tree).toBeDisabled();
-    await expect(graph).toBeDisabled();
+    await expect(mode).toBeDisabled();
     await box('d').click({ modifiers: ['Shift'] });
     await box('e').click({ modifiers: ['Shift'] });
-    await expect(graph).toBeEnabled();
+    await expect(mode).toBeEnabled();
     await expect(page.getByRole('button', { name: 'Local graph', exact: true })).toBeVisible();
     const before = await camera();
     const current = () => page.evaluate(() => window.boards.start());
     const untouched = await current();
-    await tree.click();
+    await chooseMode('Tree');
     expect((await current()).generation).toBe(untouched.generation);
-    await graph.click();
-    await expect(graph).toHaveAttribute('aria-pressed', 'true');
+    await chooseMode('Graph');
+    await expect(mode).toHaveText('Graph');
     await expect(selected).toHaveCount(5);
     expect(await camera()).toBe(before);
     await desk.menu('Save');
@@ -363,7 +444,7 @@ test('mode controls switch only complete selections as one action and highlight 
     await select(['a', 'b', 'c', 'd', 'e']);
     const cyclicCamera = await camera();
     const cyclicBoard = await disk(fixture.file);
-    await tree.click();
+    await page.keyboard.press('g');
     await expect(page.getByRole('alert').filter({ hasText: 'cycle-free layout' })).toBeVisible();
     await expect(page.locator('[data-box-id][data-cycle-witness]')).toHaveCount(3);
     await expect(page.locator('[data-arrow-id][data-cycle-witness]')).toHaveCount(3);

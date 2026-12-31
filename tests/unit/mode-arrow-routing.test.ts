@@ -32,6 +32,22 @@ function twoEdges(boxes: readonly ArrowEndpoint[], mode: 'tree' | 'graph'): Acti
 }
 
 describe('crossing geometry', () => {
+  it.each([false, true])('keeps the Tree angle floor against None routes regardless of lexical order (%s)', reverse => {
+    const radians = 10 * Math.PI / 180;
+    const boxes = [endpoint('a1', -200, 0), endpoint('a2', 200, 0),
+      endpoint('b1', -200 * Math.cos(radians), -200 * Math.sin(radians)),
+      endpoint('b2', 200 * Math.cos(radians), 200 * Math.sin(radians))];
+    const board = twoEdges(boxes, 'tree');
+    board.trees!.a = { x: 0, y: 0, members: ['a1', 'a2'], layout: 'tree', order: { roots: ['a1'], children: { a1: ['a2'] } } };
+    board.trees!.b = { x: 0, y: 0, members: ['b1', 'b2'], layout: 'none' };
+    if (reverse) board.arrows = { a: board.arrows.b, b: board.arrows.a };
+    const memory: ArrowRouteMemory = new Map();
+    for (const policy of [settled, live, settled]) {
+      const routes = getArrowRoutes(board, boxes, 1, undefined, memory, policy);
+      expect(routes.arrows).toHaveLength(2);
+      expect(hasShallowCrossing(routes.arrows[0].geometry, routes.arrows[1].geometry)).toBe(false);
+    }
+  });
   it.each(['horizontal', 'vertical'] as const)('skips disjoint %s shafts before narrow-phase crossing work', axis => {
     const arrows = Array.from({ length: 300 }, (_, i) => ({ id: 'a' + i, geometry: arrowhead({
       start: axis === 'horizontal' ? { x: i * 100, y: 0 } : { x: 0, y: i * 100 },
