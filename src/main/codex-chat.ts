@@ -295,12 +295,12 @@ export function initCodexChat(options: CodexChatOptions) {
         if (thread.active !== controller || controller.signal.aborted) return { kind: 'stopped' };
       }
       const latest = sourceFor(event, token);
-      if (!latest || selectedProvider() !== provider || latest.path !== source.path) return { kind: 'stopped' };
-      const live = latest && stripSubboards(boardAtPath(latest.board, boardPath));
+      if (!latest || selectedProvider() !== provider || (provider === 'blob' && latest.path !== source.path)) return { kind: 'stopped' };
+      const live = stripSubboards(boardAtPath(latest.board, boardPath));
       const matches = (board: Board, id: string) => allowedPicture(board, id) &&
         board.boxes[id].image!.id === target.boxes[id].image!.id;
       const sent = pictures.filter(({ id }) => matches(live, id));
-      const omitted = leftOut.filter(id => allowedPicture(live ?? undefined, id));
+      const omitted = leftOut.filter(id => matches(live, id));
       const prompt = makeCodexPrompt(target, priorTurns, question, draftContext, undefined, context,
         context?.length ? editAuthorization : undefined, { attached: sent.map(({ id }) => id), leftOut: omitted }, provider);
       if (!prompt) {
@@ -318,7 +318,7 @@ export function initCodexChat(options: CodexChatOptions) {
           pictures: images, choice: choice ?? cliChoice }, controller.signal, answer => onWebProgress?.({ answer }))
         : await runCodexTurn(ready.probe.installation!, prompt, controller.signal, choice, onWebProgress, images);
       const current = sourceFor(event, token);
-      if (thread.active !== controller || controller.signal.aborted || !current || current.path !== source.path) return { kind: 'stopped' };
+      if (thread.active !== controller || controller.signal.aborted || !current) return { kind: 'stopped' };
       if (reply.kind !== 'proposal') return reply;
       const { proposal } = reply;
       let draft: CodexDraft | undefined;

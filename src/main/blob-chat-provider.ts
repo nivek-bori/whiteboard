@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { lstat, readFile, realpath, writeFile } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
+import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join } from 'node:path';
+import { createInterface } from 'node:readline';
 import type { Writable } from 'node:stream';
 import { codexWebDetail, maxCodexAnswerLength } from '../shared/codex-chat';
 import type { CodexConnection } from '../shared/codex-chat';
@@ -104,7 +106,7 @@ async function platform(cli: Cli, operation: string, input: Fields, timeout = 20
 }
 
 async function findCli(): Promise<Cli | null> {
-  const env = cliEnvironment();
+  const env = { ...cliEnvironment(), TMPDIR: tmpdir() };
   const binary = await resolveCli('blob', null, env);
   return binary ? { binary, env } : null;
 }
@@ -218,7 +220,7 @@ const installing = new Map<string, Promise<Harness>>();
 async function verifyHarness(cli: Cli, store: string): Promise<Harness | null> {
   const { revision, paths, kind } = await platform(cli, 'getRepository', { repositoryId: store });
   if (kind !== 'harness' || typeof revision !== 'string' || !/^[a-f0-9]{40}$/.test(revision) ||
-      !Array.isArray(paths) || paths.length !== 2 || !paths.every(path => Object.hasOwn(harnessFiles, path))) return null;
+      !Array.isArray(paths) || paths.length !== 2 || !Object.keys(harnessFiles).every(path => paths.includes(path))) return null;
   const key = `${store}:${revision}`;
   if (!verified.has(key)) {
     const checks = await Promise.all(Object.entries(harnessFiles).map(async ([path, source]) => {
@@ -289,7 +291,7 @@ async function openSession(
   }
   const title = `Whiteboard: ${basename(board, extname(board))}${boardPath.length ? ' › subwindow' : ''}`.slice(0, 200);
   if (!request.stillCurrent()) throw new BlobFailure('This whiteboard changed. Send the message again.');
-  const { launch } = await platform(installation, 'startProcess', {
+  const { launch } = await platform({ ...installation, signal: undefined }, 'startProcess', {
     session: {
       title, labels: { whiteboard: scope }, message: 'Connected to this whiteboard.',
       overrides: {
@@ -304,8 +306,8 @@ async function openSession(
   const { sessionId, messageId } = fields(launch);
   if (typeof sessionId !== 'string' || typeof messageId !== 'string') throw new BlobFailure(unprotected);
   const session = { id: sessionId, turnId: messageId, folder };
-  if (!await verifySession(installation, harness, session, scope, choice)) throw new BlobFailure(unprotected);
   writePreference(userData, stateFile, { ...readSessions(userData), [scope]: { id: sessionId, turnId: messageId } });
+  if (!await verifySession(installation, harness, session, scope, choice)) throw new BlobFailure(unprotected);
   return { session, created: true };
 }
 
@@ -315,16 +317,12 @@ function converse(
 ): Promise<CodexTurn | 'missing'> {
   return inTemporaryFolder(async (folder) => {
     const id = randomUUID();
-    const file = join(folder, 'request.json');
-    await writeFile(file, JSON.stringify({
-      id, prompt: request.prompt, schema: codexReplySchema, pictures: request.pictures.map(picture => picture.toString('base64')),
-    }), { mode: 0o600, flag: 'wx' });
-
     const finished = new AbortController();
     let outcome: { stopReason: unknown } | { error: string } | 'missing' | undefined;
     let stdin: Writable;
     let attempts = 0;
-    let ours = false;
+    let response: string | undefined;
+    let peer: Socket | undefined;
     let stage: 'initialize' | 'resume' | 'prompt' = 'initialize';
     let retry: NodeJS.Timeout | undefined;
     let answer = '';
@@ -341,28 +339,63 @@ function converse(
       write({ id: 'resume', method: 'session/resume', params: { sessionId: session.id, cwd: session.folder, mcpServers: [] } });
     };
 
+    const server = createServer(socket => {
+      if (peer || signal.aborted || stage !== 'prompt') return socket.destroy();
+      peer = socket;
+      let authenticated = false;
+      let bytes = 0;
+      const fail = () => finish({ error: 'Blob returned an unreadable response.' });
+      socket.on('error', fail);
+      socket.on('data', chunk => {
+        bytes += chunk.length;
+        if (bytes > maxOutputBytes) { fail(); socket.destroy(); }
+      });
+      const lines = createInterface({ input: socket });
+      lines.on('error', fail);
+      lines.on('line', line => {
+        if (signal.aborted || outcome) return;
+        try {
+          if (!authenticated) {
+            if (line !== id) return fail();
+            if (!request.stillCurrent()) return finish({ error: 'This whiteboard changed. Send the message again.' });
+            authenticated = true;
+            onAnswer?.('');
+            socket.write(JSON.stringify({
+              prompt: request.prompt, schema: codexReplySchema, pictures: request.pictures.map(picture => picture.toString('base64')),
+            }) + '\n');
+            return;
+          }
+          const { chunk, reply } = fields(JSON.parse(line));
+          if (response !== undefined) return fail();
+          if (typeof chunk === 'string') {
+            answer = (answer + chunk).slice(0, maxCodexAnswerLength);
+            onAnswer?.(answer);
+          } else if (typeof reply === 'string' && Buffer.byteLength(reply) <= maxReplyBytes) {
+            response = reply;
+            socket.end('received\n');
+          } else fail();
+        } catch { fail(); }
+      });
+    });
+    const close = () => {
+      clearTimeout(retry);
+      peer?.destroy();
+      if (server.listening) server.close();
+    };
+
     function receive(line: string) {
       if (outcome || signal.aborted) return;
       const message = fields(JSON.parse(line));
       const { id: reply, method, params, result, error } = message;
-      if (method === 'session/update') {
-        if (fields(params).sessionId !== session.id || stage !== 'prompt') return;
-        const update = fields(fields(params).update);
-        if (update.sessionUpdate === 'user_message_chunk') ours = false;
-        else if (update.sessionUpdate === 'tool_call') {
-          ours = update.toolCallId === id;
-          if (ours) onAnswer?.('');
-        } else if (update.sessionUpdate === 'agent_message_chunk' && ours && answer.length < maxCodexAnswerLength) {
-          answer = (answer + String(fields(update.content).text ?? '')).slice(0, maxCodexAnswerLength);
-          onAnswer?.(answer);
-        }
-      } else if (method === 'session/request_permission') {
+      if (method === 'session/request_permission') {
         write({ id: reply, result: { outcome: { outcome: 'cancelled' } } });
       } else if (method || reply !== stage) return;
       else if (error) {
         const detail = String(fields(error).message ?? '');
-        if (reply !== 'resume' || !/no (?:blob )?session/i.test(detail)) finish({ error: connectionLost(detail) ? 'Sign in to Blob and retry.' : 'Blob couldn’t finish this message. Check the session in Blob and retry.' });
-        else if (created && attempts < resumeAttempts) retry = setTimeout(resume, resumeDelay);
+        if (reply !== 'resume' || !/no (?:blob )?session/i.test(detail)) {
+          const reason = connectionLost(detail) ? 'Sign in to Blob and retry.' : 'Blob couldn’t finish this message. Check the session in Blob and retry.';
+          finish({ error: reason });
+        } else if (created && attempts < resumeAttempts) retry = setTimeout(resume, resumeDelay);
         else finish('missing');
       } else if (reply === 'initialize') {
         if (fields(result).protocolVersion !== 1) return finish({ error: 'Update Blob to connect to Whiteboard.' });
@@ -371,11 +404,16 @@ function converse(
         if (!request.stillCurrent()) return finish({ error: 'This whiteboard changed. Send the message again.' });
         stage = 'prompt';
         write({ id: 'prompt', method: 'session/prompt', params: { sessionId: session.id, prompt: [
-          { type: 'text', text: `${request.question}\n\nwhiteboard-request ${id} ${file}` },
+          { type: 'text', text: `${request.question}\n\nwhiteboard-request ${id} ${basename(folder)}` },
         ] } });
       } else if (reply === 'prompt') finish({ stopReason: fields(result).stopReason });
     }
 
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(join(folder, 'chat'), resolve);
+    });
+    signal.addEventListener('abort', close, { once: true });
     const result = await run(installation.binary, ['acp', '--computer', installation.computerId], tmpdir(), installation.env,
       AbortSignal.any([signal, finished.signal]), {
         timeout: turnTimeout, limit: maxOutputBytes, onStdoutLine: line => {
@@ -388,8 +426,10 @@ function converse(
             protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'Whiteboard', version: '1' },
           } });
         },
+      }).finally(() => {
+        signal.removeEventListener('abort', close);
+        close();
       });
-    clearTimeout(retry);
     if (signal.aborted) return { kind: 'stopped' };
     if (outcome === 'missing') return 'missing';
     if (!outcome) {
@@ -398,12 +438,8 @@ function converse(
     }
     if ('error' in outcome) throw new BlobFailure(outcome.error);
     if (outcome.stopReason === 'cancelled') return { kind: 'stopped' };
-    if (outcome.stopReason !== 'end_turn' || !ours) throw new BlobFailure('Blob ended the turn without a complete reply.');
-    const reply = join(folder, 'reply.json');
-    const size = await lstat(reply).then(entry => entry.isFile() && entry.nlink === 1 ? entry.size : 0, () => 0);
-    if (!size) throw new BlobFailure('Blob ended the turn without a reply. Send the message again to retry.');
-    if (size > maxReplyBytes) throw new BlobFailure('The reply was too large. Try a more specific question.');
-    return { kind: 'proposal', proposal: parseCodexProposal(await readFile(reply, 'utf8')) };
+    if (outcome.stopReason !== 'end_turn' || !response) throw new BlobFailure('Blob ended the turn without a complete reply.');
+    return { kind: 'proposal', proposal: parseCodexProposal(response) };
   }, 'whiteboard-blob-');
 }
 

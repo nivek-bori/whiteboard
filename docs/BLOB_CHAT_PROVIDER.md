@@ -19,14 +19,14 @@ Blob is an optional chat provider beside the Codex CLI. Codex stays the default.
 
 ## Why access settings are not the boundary
 
-Checked on December 30, 2026 with throwaway folders, one session each:
+These results come from two throwaway folders on December 30, 2026.
 
 | Session access | Shell write in the folder | Overwriting a `.whiteboard` file |
 |---|---|---|
-| None: no profile, nothing allowed | Succeeded | Not tried with the shell; the separate file tool was refused |
+| **None** with no profile or individual grants | Succeeded | Untested with the shell. Blob refused the separate file tool |
 | **Read only** profile | Succeeded | Succeeded |
 
-- Blob access decides what a session may do with accounts, secrets, other sessions and similar things. It is not a filesystem permission, and it is not set per folder.
+- Blob access decides what a session may do with accounts, secrets, other sessions and similar things. Those settings apply to sessions. Shell writes to local folders remain possible.
 - The working folder only says where a session starts.
 - Whiteboard reloads external file changes, so any agent with a shell could change a board without **Accept**.
 
@@ -40,14 +40,14 @@ Checked on December 30, 2026 with throwaway folders, one session each:
 
 ## Request
 
-1. Whiteboard writes `request.json` to a private temporary folder: the prompt, reply schema and allowed pictures.
-2. `blob acp` sends the question and that file’s path as one turn.
-3. The harness reads the file, calls the model, streams the answer and writes `reply.json` beside it.
-4. Whiteboard parses `reply.json` with the same parser and validators as Codex, then deletes the folder.
+1. Whiteboard opens a single-use Unix socket in a private temporary directory. The prompt, pictures and proposal never go into temporary request or response files.
+2. `blob acp` sends the question and a random request ID with the local channel name. The harness accepts only a socket owned by the same user inside a private Whiteboard directory.
+3. When the harness connects, Whiteboard checks the request ID and rechecks the document, selected provider and picture permissions. Only then does it send the snapshot, reply schema and allowed pictures.
+4. The harness streams public answer text back over the same channel. Whiteboard requires a complete reply and a successful ACP turn before passing the reply through its existing parser and validators.
 
-- **Transport** The installed connector lacks image support and caps message length. Only a private temporary directory owned by the current user can supply pictures or a proposal. Progress is filtered by session and request ID. The final proposal comes from the local reply file.
-- **Stop** Deleting the request file stops only that request. The connector’s own cancel stops whichever turn is running, including one typed in Blob.
-- **Kept in Blob** The session records the question, temporary request path and public answer. The harness also keeps the latest board text, without pictures, so a follow-up typed in Blob has context. Follow-ups there do not appear in Whiteboard.
+- **Transport** The installed connector lacks image support and caps message length. A separate channel for each request also keeps other turns and model reasoning out of the Whiteboard transcript.
+- **Stop** Closing the channel cancels the model request, including when Whiteboard quits. A queued request that finds no channel ends before calling the model. Whiteboard avoids ACP’s session-wide cancellation because it could stop an unrelated turn typed in Blob.
+- **Kept in Blob** The session records the question, a temporary channel name and the public answer. The harness keeps the latest board text and proposal without pictures so a follow-up typed in Blob has context. Direct follow-ups stay in Blob.
 
 ## Limits
 

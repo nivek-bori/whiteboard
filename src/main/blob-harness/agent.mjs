@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline';
 
 const { MODEL_URL, MODEL_KEY } = process.env;
@@ -14,37 +15,42 @@ function stateFile(sessionId) {
 }
 const sessions = new Map();
 const running = new Map();
-const requestLine = /(?:^|\n)whiteboard-request ([0-9a-f-]{36}) (.+?)\s*$/;
+const requestLine = /(?:^|\n)whiteboard-request ([0-9a-f-]{36}) (\S+)\s*$/;
 const followUp = 'The user typed this in Blob, outside Whiteboard. Reply in plain text, not JSON. Board changes can only be proposed from Whiteboard.';
 
 const send = message => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
 const update = (sessionId, value) => send({ method: 'session/update', params: { sessionId, update: value } });
 const text = value => ({ type: 'text', text: value });
 
-function readRequest(said) {
+async function readRequest(said, stop) {
   const match = requestLine.exec(said);
   if (!match) return null;
-  const [, id, file] = match;
-  if (!isAbsolute(file) || basename(file) !== 'request.json' || !/^whiteboard-blob-\w+$/.test(basename(dirname(file)))) {
+  const [, id, name] = match;
+  if (!/^whiteboard-blob-[A-Za-z0-9]{6}$/.test(name)) throw new Error('This Whiteboard request is not valid.');
+  const directory = join(tmpdir(), name);
+  const path = join(directory, 'chat');
+  const dir = lstatSync(directory, { throwIfNoEntry: false });
+  const entry = lstatSync(path, { throwIfNoEntry: false });
+  if (!dir || !entry) return 'stopped';
+  if (!dir.isDirectory() || !entry.isSocket() || dir.uid !== process.getuid() || entry.uid !== dir.uid || (dir.mode & 0o077)) {
     throw new Error('This Whiteboard request is not valid.');
   }
-  const directory = dirname(file);
-  if (realpathSync(dirname(directory)) !== realpathSync(tmpdir())) throw new Error('This Whiteboard request is not valid.');
-  if (!existsSync(file)) return 'stopped';
-  const dir = lstatSync(directory);
-  const entry = lstatSync(file);
-  if (!dir.isDirectory() || !entry.isFile() || entry.nlink !== 1 || dir.uid !== process.getuid() ||
-      entry.uid !== dir.uid || (dir.mode & 0o077) || (entry.mode & 0o077)) {
-    throw new Error('This Whiteboard request is not valid.');
-  }
-  let request;
+  const socket = createConnection({ path, signal: stop.signal });
+  const lines = createInterface({ input: socket });
+  const reader = lines[Symbol.asyncIterator]();
+  socket.on('error', () => stop.abort());
+  socket.on('close', () => stop.abort());
   try {
-    request = JSON.parse(readFileSync(file, 'utf8'));
-  } catch {
-    return 'stopped';
+    socket.write(id + '\n');
+    const { value, done } = await reader.next();
+    if (done) return 'stopped';
+    const request = JSON.parse(value);
+    return { ...request, id, socket, reader };
+  } catch (error) {
+    socket.destroy();
+    if (stop.signal.aborted) return 'stopped';
+    throw error;
   }
-  if (request.id !== id) throw new Error('This Whiteboard request is not valid.');
-  return { ...request, file };
 }
 
 function partialAnswer(json) {
@@ -118,12 +124,12 @@ async function complete(messages, extra, signal, onDelta) {
   return reply;
 }
 
-function paragraphs(sessionId) {
+function paragraphs(sessionId, socket) {
   let sent = 0;
   const say = value => {
     if (!value) return;
     update(sessionId, { sessionUpdate: 'agent_message_chunk', content: text(value) });
-    update(sessionId, { sessionUpdate: 'agent_thought_chunk', content: text(' ') });
+    socket?.write(JSON.stringify({ chunk: value }) + '\n');
   };
   return (answer, done) => {
     const end = done ? answer.length : answer.lastIndexOf('\n') + 1;
@@ -141,13 +147,13 @@ async function prompt({ sessionId, prompt: blocks, _meta }) {
     update(sessionId, { sessionUpdate: 'agent_message_chunk', content: text('Ready.') });
     return { stopReason: 'end_turn' };
   }
-  const request = readRequest(said);
-  if (request === 'stopped') return { stopReason: 'cancelled' };
   const stop = new AbortController();
   running.set(sessionId, stop);
-  const watch = request && setInterval(() => { if (!existsSync(request.file)) stop.abort(); }, 200);
+  let request;
   try {
-    const stream = paragraphs(sessionId);
+    request = await readRequest(said, stop);
+    if (request === 'stopped') return { stopReason: 'cancelled' };
+    const stream = paragraphs(sessionId, request?.socket);
     if (!request) {
       const user = { role: 'user', content: said };
       const { text: answer } = await complete([...sessions.get(sessionId), { role: 'system', content: followUp }, user],
@@ -162,18 +168,19 @@ async function prompt({ sessionId, prompt: blocks, _meta }) {
       [{ role: 'user', content: pictures.length ? [text(request.prompt), ...pictures] : request.prompt }],
       { ...thinking, tools: [{ type: 'function', function: { name: 'reply', description: 'Send the reply to Whiteboard.', parameters: request.schema } }] },
       stop.signal, ({ json }) => stream(partialAnswer(json)));
-    if (stop.signal.aborted || !existsSync(request.file)) return { stopReason: 'cancelled' };
+    if (stop.signal.aborted) return { stopReason: 'cancelled' };
     const result = reply.json || (reply.text.trimStart().startsWith('{') ? reply.text
       : JSON.stringify({ answer: reply.text, editRequest: null, operations: [] }));
     stream(finalAnswer(result), true);
+    request.socket.write(JSON.stringify({ reply: result }) + '\n');
+    if ((await request.reader.next()).value !== 'received') return { stopReason: 'cancelled' };
     sessions.set(sessionId, [{ role: 'user', content: request.prompt }, { role: 'assistant', content: result }]);
-    writeFileSync(join(dirname(request.file), 'reply.json'), result, { mode: 0o600, flag: 'wx' });
     return { stopReason: 'end_turn' };
   } catch (error) {
     if (stop.signal.aborted) return { stopReason: 'cancelled' };
     throw error;
   } finally {
-    clearInterval(watch);
+    request?.socket?.destroy();
     running.delete(sessionId);
     writeFileSync(stateFile(sessionId), JSON.stringify(sessions.get(sessionId)), { mode: 0o600 });
   }

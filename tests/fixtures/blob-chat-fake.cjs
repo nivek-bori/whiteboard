@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 const { appendFileSync, readFileSync, statSync, writeFileSync } = require('node:fs');
 const { dirname, join } = require('node:path');
+const { createConnection } = require('node:net');
+const { tmpdir } = require('node:os');
 const { createInterface } = require('node:readline');
 
 const folder = dirname(process.argv[1]);
@@ -65,7 +67,8 @@ function platform(input) {
 }
 
 if (command === 'platform') {
-  process.stdout.write(JSON.stringify(platform(JSON.parse(readFileSync(0, 'utf8')))));
+  const response = platform(JSON.parse(readFileSync(0, 'utf8')));
+  setTimeout(() => process.stdout.write(JSON.stringify(response)), operation === 'getTurn' ? control().verifyDelay ?? 0 : 0);
 } else if (command === 'acp') {
   const send = message => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
   let sessionId;
@@ -83,29 +86,40 @@ if (command === 'platform') {
     }
     if (method !== 'session/prompt') return;
     const text = params.prompt[0].text;
-    const [, requestId, file] = /\nwhiteboard-request (\S+) (.+)$/.exec(text);
-    const request = JSON.parse(readFileSync(file, 'utf8'));
-    record({ operation: method, session: params.sessionId, text, file, mode: statSync(file).mode & 0o777, folderMode: statSync(dirname(file)).mode & 0o777,
-      prompt: request.prompt, pictures: request.pictures.length, matches: request.id === requestId });
+    const [, requestId, name] = /\nwhiteboard-request (\S+) (.+)$/.exec(text);
+    const file = join(tmpdir(), name, 'chat');
     const { reply = 'chat', answer = 'First.\nSecond.' } = control();
-    update({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'Typed in Blob' } });
-    say('Another turn’s private text.');
-    update({ sessionUpdate: 'tool_call', toolCallId: requestId, title: 'Read whiteboard' });
-    send({ method: 'session/update', params: { sessionId: 'foreign', update: { sessionUpdate: 'agent_message_chunk', content: { text: 'foreign' } } } });
-    update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'private' } });
-    say('First.\n');
-    if (reply === 'wait') return;
-    if (reply === 'disconnect') return process.exit(1);
-    if (reply === 'invalid-stream') return process.stdout.write('bad json\n');
-    if (reply === 'error') return send({ id, error: { message: control().detail } });
-    say('Second.');
-    const body = reply === 'edit' ? { answer: '', editRequest: 'Add a box', operations: [
-      { kind: 'add-box', id: 'added', boardPath: [], text: 'Added by Blob', x: 40, y: 300, width: null },
-    ] } : reply === 'protected' ? { answer: '', editRequest: 'Add a box', operations: [
-      { kind: 'move-box', id: 'a', boardPath: [], x: 900, y: 900 },
-    ] } : { answer, editRequest: null, operations: [] };
-    if (reply !== 'silent') writeFileSync(join(dirname(file), 'reply.json'), reply === 'malformed' ? '{"answer":"cut' : JSON.stringify(body), { mode: 0o600 });
-    setTimeout(() => send({ id, result: { stopReason: reply === 'cancelled' ? 'cancelled' : reply === 'truncated' ? 'max_tokens' : 'end_turn' } }), control().delay ?? 0);
+    record({ operation: 'queued' });
+    setTimeout(() => {
+      const socket = createConnection(file);
+      socket.on('error', () => process.exit(1));
+      socket.write((reply === 'forged' ? 'foreign' : requestId) + '\n');
+      const done = () => setTimeout(() => send({ id, result: { stopReason: reply === 'cancelled' ? 'cancelled'
+        : reply === 'truncated' ? 'max_tokens' : 'end_turn' } }), control().delay ?? 0);
+      createInterface({ input: socket }).on('line', line => {
+        if (line === 'received') return done();
+        const request = JSON.parse(line);
+        record({ operation: method, session: params.sessionId, text, file, isSocket: statSync(file).isSocket(),
+          folderMode: statSync(dirname(file)).mode & 0o777, prompt: request.prompt, pictures: request.pictures.length });
+        update({ sessionUpdate: 'tool_call', toolCallId: requestId, title: 'Read whiteboard' });
+        update({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'Typed in Blob' } });
+        say('Another turn’s private text.');
+        update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'private' } });
+        socket.write(JSON.stringify({ chunk: 'First.\n' }) + '\n');
+        if (reply === 'wait') return;
+        if (reply === 'silent') return done();
+        if (reply === 'disconnect') return process.exit(1);
+        if (reply === 'invalid-stream') return process.stdout.write('bad json\n');
+        if (reply === 'error') return send({ id, error: { message: control().detail } });
+        socket.write(JSON.stringify({ chunk: 'Second.' }) + '\n');
+        const body = reply === 'edit' ? { answer: '', editRequest: 'Add a box', operations: [
+          { kind: 'add-box', id: 'added', boardPath: [], text: 'Added by Blob', x: 40, y: 300, width: null },
+        ] } : reply === 'protected' ? { answer: '', editRequest: 'Add a box', operations: [
+          { kind: 'move-box', id: 'a', boardPath: [], x: 900, y: 900 },
+        ] } : { answer, editRequest: null, operations: [] };
+        socket.write(JSON.stringify({ reply: reply === 'malformed' ? '{"answer":"cut' : JSON.stringify(body) }) + '\n');
+      });
+    }, control().pickupDelay ?? 0);
   });
 } else {
   process.exit(2);

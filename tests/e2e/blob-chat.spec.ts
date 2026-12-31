@@ -63,6 +63,12 @@ test('Blob is optional and keeps edits off disk until accepted, with stop, disca
   await expect.poll(() => disk(file)).toEqual(original);
   const reopened = await openSettings(desk, 'Chat connection');
   await expect(reopened.getByRole('combobox')).toHaveValue('blob');
-  await reopened.getByRole('combobox').selectOption('codex');
+  const other = desk.app.waitForEvent('window');
+  await desk.menu('New Window');
+  const second = await other;
+  await second.getByTestId('canvas').waitFor();
+  expect(await second.evaluate(() => window.chatProvider.get())).toBe('blob');
+  await second.evaluate(() => window.chatProvider.set('codex'));
+  await expect(reopened.getByRole('combobox')).toHaveValue('codex');
   await expect(reopened.getByRole('button', { name: /Choose Codex/ })).toBeVisible();
 });

@@ -61,7 +61,7 @@ describe('Blob chat', () => {
     } }, access: { things: [] } });
     expect(calls('acp')[0].args).toEqual(['--computer', 'this-mac']);
     const prompt = calls('session/prompt')[0];
-    expect(prompt).toMatchObject({ mode: 0o600, folderMode: 0o700, matches: true, prompt: 'Only this board' });
+    expect(prompt).toMatchObject({ isSocket: true, folderMode: 0o700, prompt: 'Only this board' });
     expect(existsSync(prompt.file)).toBe(false);
     cli = (await probeBlob()).installation!;
     for (const partial of [{}, { boardPath: ['inner'] }, { branch: 1 }, {}]) expect((await send(partial)).kind).toBe('proposal');
@@ -107,7 +107,30 @@ describe('Blob chat', () => {
     expect((await send()).kind).toBe('proposal');
   });
 
-  it.each(['malformed', 'invalid-stream', 'silent', 'disconnect', 'truncated', 'error'])('fails closed on %s', async reply => {
+  it('resumes and rechecks a first launch stopped during verification', async () => {
+    await control({ verifyDelay: 2500 });
+    const first = send();
+    await expect.poll(() => calls('getTurn').length).toBe(1);
+    controller.abort();
+    expect(await first).toEqual({ kind: 'stopped' });
+    await control({});
+    controller = new AbortController();
+    expect((await send()).kind).toBe('proposal');
+    expect(calls('startProcess')).toHaveLength(1);
+    expect(calls('getTurn')).toHaveLength(2);
+  });
+
+  it('never releases the board or image after permission changes while queued in Blob', async () => {
+    let allowed = true;
+    await control({ pickupDelay: 450 });
+    const pending = send({ pictures: [Buffer.from('fixture')], stillCurrent: () => allowed });
+    await expect.poll(() => calls('queued').length).toBe(1);
+    allowed = false;
+    expect(await pending).toMatchObject({ kind: 'error', detail: expect.stringContaining('changed') });
+    expect(calls('session/prompt')).toHaveLength(0);
+  });
+
+  it.each(['forged', 'malformed', 'invalid-stream', 'silent', 'disconnect', 'truncated', 'error'])('fails closed on %s', async reply => {
     await control({ reply, detail: 'private diagnostics' });
     const turn = await send();
     expect(turn.kind).toBe('error');

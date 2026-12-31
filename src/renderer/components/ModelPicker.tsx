@@ -21,6 +21,8 @@ export function ModelPicker({ onDismiss }: { onDismiss: () => void }) {
   const rows = model ? effortValues.map(level => level ? effortName(level) : 'Automatic')
     : catalog?.options.map(option => option.name) ?? [];
 
+  useEffect(() => window.chatProvider.onChange(onDismiss), [onDismiss]);
+
   useEffect(() => {
     visible.current = true;
     void window.modelPicker.list().then(result => {
