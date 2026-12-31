@@ -160,6 +160,74 @@ export function richTextRange(root: HTMLElement, offsets: EditorRange): Range | 
   return range;
 }
 
+function richTextRanges(root: HTMLElement, offsets: readonly number[]): Range[] {
+  const points: DomPoint[] = [];
+  let index = 0;
+  scanRichText(root, undefined, undefined, (start, node, nodeOffset, length) => {
+    while (index < offsets.length && offsets[index] < start) index++;
+    for (let i = index; i < offsets.length && offsets[i] <= start + length; i++) {
+      if (!points[i] || points[i].node !== node && points[i].node.contains(node) && node.nodeName !== 'BR') {
+        points[i] = { node, offset: nodeOffset + offsets[i] - start };
+      }
+    }
+  });
+  const ranges: Range[] = [];
+  for (let i = 0; i < offsets.length; i += 2) {
+    const start = points[i];
+    const end = points[i + 1];
+    if (!start || !end) continue;
+    const range = root.ownerDocument.createRange();
+    range.setStart(start.node, start.offset);
+    range.setEnd(end.node, end.offset);
+    ranges.push(range);
+  }
+  return ranges;
+}
+
+function listSelectionOffsets(root: HTMLElement): number[] | undefined {
+  const selection = root.ownerDocument.getSelection();
+  if (!selection || selection.isCollapsed || !root.contains(selection.anchorNode) || !root.contains(selection.focusNode)) return;
+  const { text, range } = readRichText(root);
+  if (!range) return;
+  const offsets: number[] = [];
+  let start = range.start;
+  for (const item of listItems(text)) {
+    if (item.start >= range.end) break;
+    if (item.contentStart <= start) continue;
+    if (start < item.start) offsets.push(start, item.start);
+    start = item.contentStart;
+  }
+  if (start === range.start) return;
+  if (start < range.end) offsets.push(start, range.end);
+  return offsets;
+}
+
+export function observeListSelection(root: HTMLElement) {
+  const registry = CSS.highlights;
+  const name = 'wb-list-selection';
+  const highlight = registry.get(name) ?? new Highlight();
+  highlight.priority = 2;
+  registry.set(name, highlight);
+  let ranges: Range[] = [];
+  function update() {
+    for (const range of ranges) highlight.delete(range);
+    const offsets = listSelectionOffsets(root);
+    ranges = offsets ? richTextRanges(root, offsets) : [];
+    for (const range of ranges) highlight.add(range);
+    root.toggleAttribute('data-list-selection', offsets !== undefined);
+  }
+  const observer = new MutationObserver(update);
+  observer.observe(root, { childList: true, characterData: true, subtree: true });
+  root.ownerDocument.addEventListener('selectionchange', update);
+  update();
+  return () => {
+    observer.disconnect();
+    root.ownerDocument.removeEventListener('selectionchange', update);
+    for (const range of ranges) highlight.delete(range);
+    root.removeAttribute('data-list-selection');
+  };
+}
+
 export function observeCheckedTodos(root: HTMLElement) {
   const registry = CSS.highlights;
   const name = 'wb-checked-todo';
@@ -176,27 +244,8 @@ export function observeCheckedTodos(root: HTMLElement) {
     if (!text.includes('☑')) return;
     const offsets = listItems(text).flatMap(item => item.checked && item.contentStart < item.end
       ? [item.contentStart, item.end] : []);
-    if (!offsets.length) return;
-    const points: DomPoint[] = [];
-    let index = 0;
-    scanRichText(root, undefined, undefined, (start, node, nodeOffset, length) => {
-      while (index < offsets.length && offsets[index] < start) index++;
-      for (let i = index; i < offsets.length && offsets[i] <= start + length; i++) {
-        if (!points[i] || points[i].node !== node && points[i].node.contains(node) && node.nodeName !== 'BR') {
-          points[i] = { node, offset: nodeOffset + offsets[i] - start };
-        }
-      }
-    });
-    for (let i = 0; i < points.length; i += 2) {
-      const start = points[i];
-      const end = points[i + 1];
-      if (!start || !end) continue;
-      const range = root.ownerDocument.createRange();
-      range.setStart(start.node, start.offset);
-      range.setEnd(end.node, end.offset);
-      ranges.push(range);
-      highlight.add(range);
-    }
+    if (offsets.length) ranges = richTextRanges(root, offsets);
+    for (const range of ranges) highlight.add(range);
   }
   const observer = new MutationObserver(update);
   observer.observe(root, { childList: true, characterData: true, subtree: true });

@@ -1,5 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { richClipboardType } from '../../src/shared/board-clipboard';
 import { disk, drag, expect, test, type Desktop } from './desktop';
 import { editorText, readEditorSelection, setEditorRange } from './text-editor-helpers';
 
@@ -260,4 +261,67 @@ test('triple-click, Shift+click and vertical extension stay right of list marker
   await setEditorRange(desk.draft, 8, 11);
   await desk.draft.pressSequentially('Second');
   await expect.poll(() => editorText(desk.draft)).toBe('• One\n• Second\n• Three');
+});
+
+const parent = 'A parent item with enough text to wrap across the box';
+const child = 'A nested bullet with a wrapped line of its own';
+const selectionList = `• ${parent}\n    • ${child}\n    10. Numbered item\n      ☑ Checked item`;
+
+function paintedSelection(desk: Desktop) {
+  return desk.draft.evaluate(element => {
+    const text: string[] = [];
+    CSS.highlights.get('wb-list-selection')?.forEach(range => text.push(range.toString()));
+    return {
+      text,
+      nativeBackground: getComputedStyle(element, '::selection').backgroundColor,
+    };
+  });
+}
+
+test('a multiline selection paints text around a nested list prefix', async ({ desk }, info) => {
+  await label(desk, selectionList);
+  const end = selectionList.indexOf('\n    10.');
+  await setEditorRange(desk.draft, 2, end, 'backward');
+  await expect.poll(() => readEditorSelection(desk.draft)).toEqual({ start: 2, end, direction: 'backward' });
+  await desk.draft.screenshot({ path: info.outputPath('multiline-selection.png') });
+  await expect.poll(() => paintedSelection(desk)).toEqual({
+    text: [parent + '\n', child],
+    nativeBackground: 'rgba(0, 0, 0, 0)',
+  });
+  await setEditorRange(desk.draft, 2, 6);
+  await expect.poll(() => paintedSelection(desk)).toMatchObject({ text: [] });
+  expect((await paintedSelection(desk)).nativeBackground).not.toBe('rgba(0, 0, 0, 0)');
+});
+
+test('select-all skips marker paint and still cuts and pastes the full list', async ({ desk }, info) => {
+  const file = await label(desk, selectionList, [{ start: 2, end: 10, bold: true }]);
+  await desk.draft.press('Meta+a');
+  await expect.poll(() => readEditorSelection(desk.draft)).toMatchObject({ start: 0, end: selectionList.length });
+  await desk.draft.screenshot({ path: info.outputPath('select-all.png') });
+  await expect.poll(() => paintedSelection(desk)).toEqual({
+    text: [parent + '\n', child + '\n', 'Numbered item\n', 'Checked item'],
+    nativeBackground: 'rgba(0, 0, 0, 0)',
+  });
+  const clipboard = await desk.draft.evaluate((element, type) => {
+    const clipboardData = new DataTransfer();
+    element.dispatchEvent(new ClipboardEvent('cut', { bubbles: true, cancelable: true, clipboardData }));
+    return { text: clipboardData.getData('text/plain'), rich: clipboardData.getData(type) };
+  }, richClipboardType);
+  expect(clipboard.text).toBe(selectionList);
+  expect(clipboard.rich).toBeTruthy();
+  await expect.poll(() => editorText(desk.draft)).toBe('');
+  await expect.poll(() => paintedSelection(desk)).toMatchObject({ text: [] });
+  await desk.draft.press('Meta+z');
+  await expect.poll(() => editorText(desk.draft)).toBe(selectionList);
+  await desk.draft.press('Meta+Shift+z');
+  await expect.poll(() => editorText(desk.draft)).toBe('');
+  await desk.draft.evaluate((element, { clipboard, type }) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', clipboard.text);
+    clipboardData.setData(type, clipboard.rich);
+    element.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }));
+  }, { clipboard, type: richClipboardType });
+  await expect.poll(() => editorText(desk.draft)).toBe(selectionList);
+  await desk.tool('Meta+Enter');
+  await expect.poll(async () => (await disk(file)).boxes.label.formats).toEqual([{ start: 2, end: 10, bold: true }]);
 });

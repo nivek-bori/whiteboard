@@ -27,7 +27,7 @@ The guides do not prescribe how to serialize the lists as plain text, handle an 
 
 In a fixed-width box, wrapped rows of a list item start under its first word. A soft-continuation line wraps under its own first word. A list box renders at least 36 px wider than the deepest indent that needs to wrap, and width resizing stops there.
 
-The caret and selection endpoints stay right of the marker: **⌘←** stops at the first word, and **←** from there jumps to the end of the previous line (on the first line it stays put). Selections across lines still include the markers between their endpoints, and **⌘A** selects everything.
+The caret and selection endpoints stay right of the marker: **⌘←** stops at the first word, and **←** from there jumps to the end of the previous line (on the first line it stays put). The highlight skips list indentation, markers, and their following space, including in multiline selections and **⌘A**. Copy, cut, and delete still use the full selection, including any markers and indentation inside it.
 
 Deleting across a line break with a selection, Cut, Backspace or forward Delete renumbers the affected items in the same undo step. The list keeps its starting number. Forward Delete at the end of a list line joins the next numbered item and removes its indent and marker. A blank or plain line separates lists until it is deleted.
 

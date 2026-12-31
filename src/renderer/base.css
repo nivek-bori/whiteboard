@@ -76,9 +76,14 @@
   --wb-disabled-surface: var(--wb-surface);
 }
 
-.wb-editor::selection {
+.wb-editor:not([data-list-selection])::selection,
+.wb-editor::highlight(wb-list-selection) {
   background: var(--wb-editor-selection);
   color: var(--wb-white);
+}
+
+.wb-editor[data-list-selection]::selection {
+  background-color: transparent;
 }
 
 html, body, #root { height: 100%; width: 100%; margin: 0; overflow: hidden; }
