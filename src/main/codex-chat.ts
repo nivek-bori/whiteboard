@@ -1,4 +1,5 @@
-import type { ModelChoice } from '../shared/model-choice';
+import { chatProviderNames, isChatProvider, type ChatProvider } from '../shared/chat-provider';
+import { cliChoice, type ModelChoice } from '../shared/model-choice';
 import { assertAiEditAllowed } from '../shared/ai-protection';
 import { boardAtPath, setBoardAtPath, stripSubboards } from '../shared/subboard';
 import { dialog, ipcMain } from 'electron';
@@ -12,6 +13,7 @@ import { chatScopeKey, codexChatIpc, isChatBoardPath, globalDraftColor, maxCodex
 import type { CodexConnection, CodexDraft, CodexDraftResult, CodexExchange, CodexReply, CodexSendOptions,
   CodexWebProgress, CodexWebUpdate } from '../shared/codex-chat';
 import { assertDraftProtectionAfterTurn, mergeDraft } from '../shared/draft-merge';
+import { probeBlob, runBlobTurn, type BlobProbe } from './blob-chat-provider';
 import { applyCodexProposal } from './codex-chat-edits';
 import { readImage, sips } from './image-store';
 import {
@@ -27,6 +29,7 @@ interface EditBase {
 
 interface CodexChatOptions {
   ipc?: Electron.IpcMain;
+  provider?(): ChatProvider;
   modelChoice?(): ModelChoice;
   userData: string;
   window: () => BrowserWindow | null;
@@ -45,7 +48,8 @@ function allowedPicture(board: Board | undefined, id: string) {
 
 export function chatPictureBoxes(base: Board, target: Board, context: readonly string[] = []): string[] {
   const ids = [...context.filter(id => hasOwn(target.boxes, id)), ...Object.keys(target.boxes)];
-  return [...new Set(ids)].filter(id => allowedPicture(base, id) && allowedPicture(target, id));
+  return [...new Set(ids)].filter(id => allowedPicture(base, id) && allowedPicture(target, id) &&
+    base.boxes[id].image!.id === target.boxes[id].image!.id);
 }
 const staleDraft = 'This Codex draft is no longer available on this board.';
 const draftBusy = 'Wait for the current Codex action to finish.';
@@ -67,8 +71,10 @@ function validExchange(value: unknown): value is CodexExchange {
 
 function validSendOptions(value: unknown): value is Omit<CodexSendOptions, 'context'> & { context?: unknown } {
   if (!isRecord(value)) return false;
-  const { history, authoredText, requestId, boardPath } = value;
+  const { history, authoredText, requestId, boardPath, branch, provider } = value;
   return !Object.hasOwn(value, 'selection') &&
+    (provider === undefined || isChatProvider(provider)) &&
+    (branch === undefined || (typeof branch === 'number' && Number.isSafeInteger(branch) && branch >= 0)) &&
     (requestId === undefined || (typeof requestId === 'string' &&
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId))) &&
     (authoredText === undefined || (typeof authoredText === 'string' && authoredText.length <= maxCodexMessageLength)) &&
@@ -121,8 +127,9 @@ export function initCodexChat(options: CodexChatOptions) {
     return thread;
   }
   const busy = () => [...threads.values()].some(t => t.active || t.applying);
-  let probing: { controller: AbortController; promise: Promise<CodexConnection> } | null = null;
-  let connection: CodexProbe | null = null;
+  let probing: { provider: ChatProvider; controller: AbortController; promise: Promise<CodexConnection> } | null = null;
+  let connection: { provider: 'codex'; probe: CodexProbe } | { provider: 'blob'; probe: BlobProbe } | null = null;
+  const selectedProvider = () => options.provider?.() ?? 'codex';
   let choosing = false;
 
   function reset(token?: string) {
@@ -146,7 +153,7 @@ export function initCodexChat(options: CodexChatOptions) {
   }
 
   function errorConnection(detail: string): CodexConnection {
-    return { state: 'unavailable', detail, custom: Boolean(custom) };
+    return { state: 'unavailable', detail, custom: Boolean(custom), provider: selectedProvider() };
   }
 
   function updatePreference(path: string): boolean {
@@ -167,28 +174,32 @@ export function initCodexChat(options: CodexChatOptions) {
   }
 
   function connect(): Promise<CodexConnection> {
-    if (probing) return probing.promise;
+    const provider = selectedProvider();
+    if (probing?.provider === provider) return probing.promise;
+    probing?.controller.abort();
     connection = null;
     const controller = new AbortController();
-    const promise = probeCodex(custom, controller.signal).then(response => {
+    const probe = provider === 'blob' ? probeBlob().then(response => ({ provider, probe: response }))
+      : probeCodex(custom, controller.signal).then(response => ({ provider, probe: response }));
+    const promise = probe.then(response => {
       if (probing?.controller === controller) connection = response;
-      return response.connection;
+      return response.probe.connection;
     }).finally(() => {
       if (probing?.controller === controller) probing = null;
     });
-    probing = { controller, promise };
+    probing = { provider, controller, promise };
     return promise;
   }
 
   ipc.handle(codexChatIpc.connect, (event, token: unknown) => {
     if (!sourceFor(event, token)) throw new Error('The Whiteboard document has changed.');
-    if (busy()) return connection?.connection ?? errorConnection('Wait for the current message or press Stop.');
+    if (busy()) return connection?.probe.connection ?? errorConnection('Wait for the current message or press Stop.');
     return connect();
   });
 
   ipc.handle(codexChatIpc.chooseBinary, async (event, token: unknown): Promise<CodexConnection | null> => {
     const target = options.window();
-    if (!sourceFor(event, token) || !target || target.isDestroyed() || busy() || choosing) return null;
+    if (selectedProvider() !== 'codex' || !sourceFor(event, token) || !target || target.isDestroyed() || busy() || choosing) return null;
     const expectedEpoch = epoch;
     choosing = true;
     try {
@@ -200,7 +211,7 @@ export function initCodexChat(options: CodexChatOptions) {
       const path = choice.filePaths[0];
       if (choice.canceled || !path || !sourceFor(event, token) || expectedEpoch !== epoch) return null;
       const executable = await isExecutable(path);
-      if (!sourceFor(event, token) || expectedEpoch !== epoch || busy()) return null;
+      if (selectedProvider() !== 'codex' || !sourceFor(event, token) || expectedEpoch !== epoch || busy()) return null;
       if (!executable) return errorConnection('Choose an executable Codex CLI file, then retry.');
       if (!updatePreference(path)) return errorConnection('Whiteboard couldn’t save the Codex CLI selection.');
       return await connect();
@@ -212,6 +223,7 @@ export function initCodexChat(options: CodexChatOptions) {
   });
 
   async function send(event: IpcMainInvokeEvent, token: unknown, message: unknown, sendOptions: unknown): Promise<CodexReply> {
+    const provider = selectedProvider();
     const source = sourceFor(event, token);
     if (!source) return { kind: 'stopped' };
     if (typeof message !== 'string' || message.length > maxCodexMessageLength || !message.trim()) {
@@ -220,7 +232,10 @@ export function initCodexChat(options: CodexChatOptions) {
     if (sendOptions !== undefined && !validSendOptions(sendOptions)) {
       return { kind: 'error', detail: 'Invalid Codex conversation history.' };
     }
-    const { history: branchHistory, context, authoredText, requestId, boardPath = [] } = sendOptions ?? {};
+    const { history: branchHistory, context, authoredText, requestId, boardPath = [], branch } = sendOptions ?? {};
+    if (sendOptions?.provider && sendOptions.provider !== provider) {
+      return { kind: 'error', detail: 'The chat provider changed. Send the message again.', reconnect: true };
+    }
     if (context !== undefined && !validContext(context)) {
       return { kind: 'error', detail: `Chat context must contain up to ${maxCodexContextObjects} distinct Whiteboard object IDs.` };
     }
@@ -229,8 +244,14 @@ export function initCodexChat(options: CodexChatOptions) {
     const priorTurns = branchHistory?.map(({ question, answer }) => ({ question, answer })) ?? thread.history;
     if (thread.active) return { kind: 'error', detail: 'Wait for the current reply or press Stop.' };
     if (thread.applying) return { kind: 'error', detail: draftBusy };
-    const installation = connection?.installation;
-    if (!installation) return { kind: 'error', detail: 'Check the Codex connection and send the message again.', reconnect: true };
+    if (!connection?.probe.installation || connection.provider !== provider) {
+      return { kind: 'error', detail: `Check the ${chatProviderNames[provider]} connection and send the message again.`, reconnect: true };
+    }
+    const ready = connection;
+    const choice = options.modelChoice?.();
+    if (provider === 'blob' && !source.path) {
+      return { kind: 'error', detail: 'Save this whiteboard to a file before chatting with Blob.' };
+    }
 
     const question = message.trim();
     // Reference labels are quoted data, never evidence that the user requested edits.
@@ -273,19 +294,31 @@ export function initCodexChat(options: CodexChatOptions) {
         else leftOut.push(id);
         if (thread.active !== controller || controller.signal.aborted) return { kind: 'stopped' };
       }
-      const latest = options.document(source.token);
+      const latest = sourceFor(event, token);
+      if (!latest || selectedProvider() !== provider || latest.path !== source.path) return { kind: 'stopped' };
       const live = latest && stripSubboards(boardAtPath(latest.board, boardPath));
-      const sent = pictures.filter(({ id }) => allowedPicture(live ?? undefined, id));
+      const matches = (board: Board, id: string) => allowedPicture(board, id) &&
+        board.boxes[id].image!.id === target.boxes[id].image!.id;
+      const sent = pictures.filter(({ id }) => matches(live, id));
       const omitted = leftOut.filter(id => allowedPicture(live ?? undefined, id));
       const prompt = makeCodexPrompt(target, priorTurns, question, draftContext, undefined, context,
-        context?.length ? editAuthorization : undefined, { attached: sent.map(({ id }) => id), leftOut: omitted });
+        context?.length ? editAuthorization : undefined, { attached: sent.map(({ id }) => id), leftOut: omitted }, provider);
       if (!prompt) {
-        return { kind: 'error', detail: 'This board is too large to send to Codex. Try a smaller board.' };
+        return { kind: 'error', detail: `This board is too large to send to ${chatProviderNames[provider]}. Try a smaller board.` };
       }
-      const reply = await runCodexTurn(installation, prompt, controller.signal, options.modelChoice?.(), onWebProgress,
-        sent.map(({ bytes }) => bytes));
+      const images = sent.map(({ bytes }) => bytes);
+      const stillCurrent = () => {
+        const now = sourceFor(event, token);
+        if (!now || now.path !== source.path || selectedProvider() !== provider || controller.signal.aborted) return false;
+        const board = boardAtPath(now.board, boardPath);
+        return sent.every(({ id }) => matches(board, id));
+      };
+      const reply = ready.provider === 'blob'
+        ? await runBlobTurn(ready.probe.installation!, { userData: options.userData, file: source.path!, boardPath, branch, question, prompt, stillCurrent,
+          pictures: images, choice: choice ?? cliChoice }, controller.signal, answer => onWebProgress?.({ answer }))
+        : await runCodexTurn(ready.probe.installation!, prompt, controller.signal, choice, onWebProgress, images);
       const current = sourceFor(event, token);
-      if (thread.active !== controller || controller.signal.aborted || !current) return { kind: 'stopped' };
+      if (thread.active !== controller || controller.signal.aborted || !current || current.path !== source.path) return { kind: 'stopped' };
       if (reply.kind !== 'proposal') return reply;
       const { proposal } = reply;
       let draft: CodexDraft | undefined;

@@ -42,7 +42,7 @@ export default {
   makers: [],
   plugins: [new WebpackPlugin({
     devServer: { host: "localhost", hot: false, liveReload: false, client: false, webSocketServer: false },
-    mainConfig: { entry: './src/main/index.ts', module: { rules: [ts] }, resolve, devtool: 'source-map' },
+    mainConfig: { entry: './src/main/index.ts', module: { rules: [ts, { resourceQuery: /raw/, type: 'asset/source' }] }, resolve, devtool: 'source-map' },
     devContentSecurityPolicy: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ws://localhost:*; img-src 'self' data: whiteboard-image:",
     renderer: {
       config: {

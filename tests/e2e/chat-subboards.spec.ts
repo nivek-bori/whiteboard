@@ -42,7 +42,7 @@ async function openNestedFixture(desk: Desktop) {
   const binary = path.join(desk.dir, 'codex-chat-subboards.cjs');
   await copyFile(path.resolve('tests/fixtures/codex-chat-subboards-fake.cjs'), binary);
   await chmod(binary, 0o700);
-  const settings = await openSettings(desk, 'Codex connection');
+  const settings = await openSettings(desk, 'Chat connection');
   await desk.app.evaluate(({ dialog }, file) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
   }, binary);
