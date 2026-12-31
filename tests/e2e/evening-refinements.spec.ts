@@ -6,6 +6,7 @@ import { colors } from '../../src/shared/board-style';
 import { disk, expect, interior, test, type Desktop } from './desktop';
 import { nativeControlKey, openSettings } from './settings-helpers';
 import { editorText, readEditorSelection, setEditorRange } from './text-editor-helpers';
+import { commandClick } from './tool-helpers';
 
 function scopedFixture(): Board {
   return { schemaVersion: 1, boxes: {
@@ -36,6 +37,7 @@ async function place(desk: Desktop, target: Locator, x: number, y: number, side:
   await expect(desk.page.locator('.pane-drop-half')).toHaveAttribute('data-drop-side', side);
   await expect(desk.page.locator('.pane-drop-half')).toHaveAttribute('data-legal', 'true');
   await desk.page.mouse.click(point.x, point.y);
+  await desk.page.keyboard.up('Meta');
   await expect(desk.page.locator('.pane-placement')).toHaveCount(0);
 }
 
@@ -64,7 +66,7 @@ test('root and child chats have independent context, drafts and composer state',
   const file = await openFixture(desk);
   await configureScopedCodex(desk);
   const main = page.locator('[data-pane-id="main"]');
-  await main.locator('[data-box-id="owner"]').click({ modifiers: ['Meta'] });
+  await commandClick(main.locator('[data-box-id="owner"]'));
   await place(desk, main, .65, .5, 'right');
   const child = page.locator('[data-kind="subwindow"]');
   await expect(child.locator('[data-box-id="note"]')).toHaveText('child private note');
@@ -104,11 +106,11 @@ test('recursive titles show their full path and pane captions touch their pane t
   const { page } = desk;
   await openFixture(desk);
   const main = page.locator('[data-pane-id="main"]');
-  await main.locator('[data-box-id="owner"]').click({ modifiers: ['Meta'] });
+  await commandClick(main.locator('[data-box-id="owner"]'));
   await place(desk, main, .65, .5, 'right');
   const child = page.locator('[data-kind="subwindow"]');
   const childId = await child.getAttribute('data-pane-id');
-  await child.locator('[data-box-id="details"]').click({ modifiers: ['Meta'] });
+  await commandClick(child.locator('[data-box-id="details"]'));
   await place(desk, child, .5, .7, 'bottom');
   const deep = page.locator(`[data-kind="subwindow"]:not([data-pane-id="${childId}"])`);
   await expect(deep.locator('.pane-caption')).toContainText('college_essay/"A sky-blue Rivian..."/"brainstorming ideas"');

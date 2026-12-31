@@ -35,9 +35,6 @@
 .pane-caption:active {cursor:grabbing;}
 .pane-leaf[data-active=true] .pane-caption {color:var(--wb-white);}
 .pane-placement {position:fixed;inset:0;z-index:899;cursor:crosshair;outline:none;-webkit-app-region:no-drag;}
-.pane-placement-prompt {position:absolute;top:48px;left:50%;transform:translateX(-50%);width:max-content;
-  max-width:calc(100% - 42px);padding:9px 13px;font:500 13px system-ui;pointer-events:none;
-  color:var(--wb-ink);background:var(--wb-surface);border-radius:9px;box-shadow:var(--wb-floating-shadow);}
 .pane-leaf[data-kind=chat] .pane-body {
   --wb-chat-title-clearance: calc(var(--wb-title-fade-height) + 4px);
   margin-top: var(--wb-chat-title-clearance);

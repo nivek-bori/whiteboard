@@ -1539,6 +1539,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
       const ids = selected.includes(hit.id) ? selected : shiftSelection ? [...selected, hit.id] : [hit.id];
       if (!shiftSelection) select(ids);
       changeGesture({ ...common, kind: 'move', id: hit.id, ids, baseLayout: currentLayout, shiftSelection,
+        subwindow: !!onOpenSubwindow && event.metaKey && !event.shiftKey && !event.altKey,
       });
     } else if (id) {
       if (event.shiftKey) changeGesture({ ...common, kind: 'toggle', id, shiftSelection: selectionRef.current });
@@ -1557,6 +1558,14 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     const distance = current.kind === 'text' ? Math.abs(dx) : Math.hypot(dx, dy);
     if (!current.dragging && distance < dragThreshold(current.kind, event.timeStamp - current.startTime)) return current;
 
+    if (current.kind === 'move' && current.subwindow && !current.dragging && event.metaKey) {
+      suppressDoubleClickRef.current = true;
+      lastBoxClick.current = null;
+      clearGesture();
+      select([current.id]);
+      onOpenSubwindow?.(current.id);
+      return null;
+    }
     if (!current.dragging && takeCapture) capturePointer(viewportRef.current, event.pointerId);
     const dragged = { ...current, dragging: true };
     suppressDoubleClickRef.current = true;

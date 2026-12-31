@@ -2,6 +2,7 @@ import { MAX_TEXT_LENGTH } from '../../src/renderer/editor/layout';
 import { disk, expect, interior, test, type Desktop } from './desktop';
 import { dropHint, holdCurrentPaneSplit } from './pane-drop-helpers';
 import { nativeKey } from './settings-helpers';
+import { commandClick } from './tool-helpers';
 
 async function splitBoard(desk: Desktop, name: string, x: number, y: number) {
   const panes = desk.page.locator('[data-pane-id]');
@@ -115,10 +116,11 @@ test('badges disappear when an open subwhiteboard pane closes while Command stay
   const hints = page.locator('.pane-shortcut-badge');
   await desk.create('Subwindow owner', 300, 220);
   await desk.save('Pane count.whiteboard');
-  await main.locator('[data-box-id]').click({ modifiers: ['Meta'] });
+  await commandClick(main.locator('[data-box-id]'));
   await expect(page.getByRole('dialog', { name: 'Place Subwindow' })).toBeVisible();
   const split = await interior(main, .86, .5);
   await page.mouse.click(split.x, split.y);
+  await page.keyboard.up('Meta');
   await expect(panes).toHaveCount(2);
   await expect(page.locator('[data-pane-id][data-kind="subwindow"]')).toHaveCount(1);
   const child = page.locator('[data-pane-id][data-kind="subwindow"]');

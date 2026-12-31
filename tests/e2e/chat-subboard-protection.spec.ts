@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { Board } from '../../src/shared/board';
 import { expect, interior, test } from './desktop';
 import { nativeControlKey, openSettings } from './settings-helpers';
-import { placeCurrentToolOnMainRight } from './tool-helpers';
+import { placeCurrentToolOnMainRight, commandClick } from './tool-helpers';
 
 test('Accept preserves a protected arrow at the open subwhiteboard’s zoom', async ({ desk }) => {
   const board: Board = {
@@ -43,7 +43,7 @@ test('Accept preserves a protected arrow at the open subwhiteboard’s zoom', as
   }).toBe(binary);
   await settings.getByRole('button', { name: 'Done' }).click();
 
-  await owner.click({ modifiers: ['Meta'] });
+  await commandClick(owner);
   await expect(desk.page.getByRole('dialog', { name: 'Place Subwindow' })).toBeVisible();
   await placeCurrentToolOnMainRight(desk);
   const subwindow = desk.page.locator('[data-kind="subwindow"]');

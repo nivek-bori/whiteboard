@@ -4,6 +4,7 @@ import type { Locator } from 'playwright';
 import type { Board } from '../../src/shared/board';
 import { disk, expect, interior, test, type Desktop } from './desktop';
 import { cameraOf, expectedDetentScale, sendWheel } from './navigation-helpers';
+import { commandClick } from './tool-helpers';
 
 const fixture: Board = {
   schemaVersion: 1,
@@ -21,12 +22,13 @@ async function openBoard(desk: Desktop) {
 
 async function splitSubwindow(desk: Desktop, owner: Locator) {
   const main = desk.page.locator('[data-pane-id="main"]').getByTestId('canvas');
-  await owner.click({ modifiers: ['Meta'] });
+  await commandClick(owner);
   await expect(desk.page.getByRole('dialog', { name: 'Place Subwindow' })).toBeVisible();
   const drop = await interior(main, .86, .5);
   await desk.page.mouse.move(drop.x, drop.y);
   await expect(desk.page.locator('.pane-drop-half')).toHaveAttribute('data-drop-side', 'right');
   await desk.page.mouse.click(drop.x, drop.y);
+  await desk.page.keyboard.up('Meta');
   await expect(desk.page.locator('[data-kind="subwindow"]')).toBeVisible();
   return main;
 }

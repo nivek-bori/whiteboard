@@ -4,7 +4,7 @@ import type { Locator } from 'playwright';
 import { drag, expect, interior, test, type Desktop } from './desktop';
 import { configureFixtureCodex, nativeControlKey, nativeKey } from './settings-helpers';
 import { setEditorRange } from './text-editor-helpers';
-import { placeCurrentToolOnMainRight } from './tool-helpers';
+import { placeCurrentToolOnMainRight, commandClick } from './tool-helpers';
 
 async function openFocusBoard(desk: Desktop) {
   await desk.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1200, 800));
@@ -26,7 +26,7 @@ async function openFocusBoard(desk: Desktop) {
 }
 
 async function openChild(desk: Desktop, owner: Locator) {
-  await owner.click({ modifiers: ['Meta'] });
+  await commandClick(owner);
   await expect(desk.page.getByRole('dialog', { name: 'Place Subwindow' })).toBeVisible();
   await placeCurrentToolOnMainRight(desk);
   const child = desk.page.locator('[data-kind="subwindow"]');

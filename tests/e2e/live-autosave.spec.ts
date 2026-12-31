@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { disk, expect, interior, test, type Desktop } from './desktop';
 import { editorText, setEditorRange } from './text-editor-helpers';
+import { commandClick } from './tool-helpers';
 
 async function openLabel(desk: Desktop) {
   const file = path.join(desk.dir, 'Autosave.whiteboard');
@@ -67,10 +68,11 @@ test('subwindow typing autosaves inside its owner and finishing keeps the saved 
       boxes: { inner: { x: 0, y: 0, text: 'Inner' } }, arrows: {} } },
   }, arrows: {} }));
   await desk.open(file);
-  await desk.page.locator('[data-box-id="owner"]').click({ modifiers: ['Meta'] });
+  await commandClick(desk.page.locator('[data-box-id="owner"]'));
   await expect(desk.page.getByRole('dialog', { name: 'Place Subwindow' })).toBeVisible();
   const point = await interior(desk.page.locator('[data-pane-id="main"]'), .85, .5);
   await desk.page.mouse.click(point.x, point.y);
+  await desk.page.keyboard.up('Meta');
   const inner = desk.page.locator('[data-kind="subwindow"] [data-box-id="inner"]');
   await inner.dblclick();
   await desk.draft.fill('Saved while active');

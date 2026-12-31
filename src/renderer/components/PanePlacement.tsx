@@ -72,26 +72,39 @@ export function PanePlacement({hub,tool,token,source,cancel,place}: {
   const [hover,setHover] = useState<Drag|null>(null);
   const name=tool==='chat'?'Chat':tool==='graph'?'Local graph':'Subwindow';
   const overlay = useRef<HTMLDivElement>(null);
+  const pressed = useRef(false);
   useEffect(()=>{
     overlay.current?.focus({preventScroll:true});
+    const releaseCommand=(event:KeyboardEvent)=>{ if (event.key==='Meta' && !event.metaKey) cancel(); };
+    if (tool==='subwindow') window.addEventListener('keyup',releaseCommand);
     window.addEventListener('blur',cancel);
-    return ()=>window.removeEventListener('blur',cancel);
-  },[cancel]);
+    return ()=>{
+      window.removeEventListener('keyup',releaseCommand);
+      window.removeEventListener('blur',cancel);
+    };
+  },[cancel,tool]);
   function aim(x:number,y:number) {
     const target=targetAt(hub,x,y,{tool:{token,source}});
     setHover(target ? {x,y,target,name:'Place '+name} : null);
     return target;
   }
+  function placeAt(x:number,y:number) {
+    const target=aim(x,y);
+    if (target?.legal) place(target);
+  }
   return <div className="pane-placement" data-workspace-controls tabIndex={-1} ref={overlay}
     role="dialog" aria-label={'Place '+name} onPointerMove={e=>aim(e.clientX,e.clientY)}
     onContextMenu={e=>{e.preventDefault();cancel();}}
-    onClick={e=>{const target=aim(e.clientX,e.clientY);if(target?.legal)place(target);}}
+    onClick={e=>placeAt(e.clientX,e.clientY)}
+    onPointerDown={()=>{pressed.current=true;}}
+    onPointerUp={e=>{
+      if (tool==='subwindow' && !pressed.current && hover?.target && e.button===0 && e.metaKey) placeAt(e.clientX,e.clientY);
+    }}
     onKeyDown={e=>{
       if (e.key==='Escape') { e.preventDefault();cancel();return; }
       if (e.key==='Enter' && hover?.target) {
         e.preventDefault();
-        const target=aim(hover.x,hover.y);
-        if (target?.legal) place(target);
+        placeAt(hover.x,hover.y);
         return;
       }
       const offsets:Record<string,[number,number]>={ArrowLeft:[.12,.5],ArrowRight:[.88,.5],ArrowUp:[.5,.12],ArrowDown:[.5,.88]};
@@ -106,7 +119,7 @@ export function PanePlacement({hub,tool,token,source,cancel,place}: {
       const r=el.getBoundingClientRect(), [u,v]=offsets[e.key] ?? [.88,.5];
       aim(r.left+r.width*u,r.top+r.height*v);
     }}>
-    {hover ? <DropHint drag={hover}/> : <div role="status" className="pane-placement-prompt">Center to replace · Sides to split ¼ or ½ · Top/bottom to split ½ · Esc to cancel</div>}
+    {hover && <DropHint drag={hover}/>}
   </div>;
 }
 

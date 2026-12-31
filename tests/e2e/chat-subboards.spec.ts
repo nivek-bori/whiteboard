@@ -4,7 +4,7 @@ import type { Locator } from 'playwright';
 import type { Board } from '../../src/shared/board';
 import { disk, expect, interior, test, type Desktop } from './desktop';
 import { nativeControlKey, nativeKey, openSettings } from './settings-helpers';
-import { closeChat, openChat, placeCurrentToolOnMainRight } from './tool-helpers';
+import { closeChat, openChat, placeCurrentToolOnMainRight, commandClick } from './tool-helpers';
 
 function fixtureBoard(): Board {
   return {
@@ -53,7 +53,7 @@ async function openNestedFixture(desk: Desktop) {
   }).toBe(binary);
   await settings.getByRole('button', { name: 'Done' }).click();
 
-  await owner.click({ modifiers: ['Meta'] });
+  await commandClick(owner);
   await expect(desk.page.getByRole('dialog', { name: 'Place Subwindow' })).toBeVisible();
   await placeCurrentToolOnMainRight(desk);
   const subwindow = desk.page.locator('[data-kind="subwindow"]');
@@ -108,7 +108,7 @@ test('a child-scoped draft survives its source pane closing and applies only wit
   await expect.poll(() => disk(file)).toEqual(accepted);
 
   await closeChat(desk);
-  await owner.click({ modifiers: ['Meta'] });
+  await commandClick(owner);
   await placeCurrentToolOnMainRight(desk);
   await expect(innerNote).toHaveText('Revised inner note');
   await subwindow.getByTestId('canvas').focus();
