@@ -23,6 +23,7 @@ import { persistImages } from './image-store';
 import { clampWorkspaceBounds, readWorkspace, reopenWorkspace } from './workspace-session';
 import type { WindowEditors } from './window-editors';
 import { parseBoard } from '../shared/board';
+import { closeWindowShortcut } from '../shared/workspace-shell';
 
 declare const MAIN_WINDOW_WEBPACK_ENTRY: string;
 declare const MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY: string;
@@ -579,6 +580,7 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
           { label: 'Save As…', accelerator: 'CommandOrControl+Shift+S', click: menuAction('save-as') },
           { type: 'separator' },
           workspaceShell.closePaneItem(),
+          { label: 'Close Window', accelerator: closeWindowShortcut, click: () => window?.close() },
         ],
       },
       {

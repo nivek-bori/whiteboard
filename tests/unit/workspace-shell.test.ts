@@ -7,7 +7,7 @@ import type { BrowserWindow, IpcMainInvokeEvent } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initWorkspaceShell, workspaceWindowOptions } from '../../src/main/workspace-shell';
 import {
-  defaultShortcuts, defaultWorkspaceShortcuts, formatWorkspaceShortcut, getTextWidthState, matchesSettingsQuery, settingsShortcut, shortcutActions,
+  closeWindowShortcut, defaultShortcuts, defaultWorkspaceShortcuts, formatWorkspaceShortcut, getTextWidthState, matchesSettingsQuery, settingsShortcut, shortcutActions,
   shortcutFromKey, shortcutGroups, shortcutNames, validateShortcut, workspaceShellChannels as channels,
 } from '../../src/shared/workspace-shell';
 import type { ShortcutAction, WorkspaceShortcuts } from '../../src/shared/workspace-shell';
@@ -36,6 +36,7 @@ const isMac = process.platform === 'darwin';
 describe('workspace shortcut chords', () => {
   it.each([
     ['CommandOrControl+Shift+N', 'New Window'],
+    [closeWindowShortcut, 'Close Window'],
     [settingsShortcut, 'Settings'],
     ['CommandOrControl+Shift+S', 'Save As'],
     ['CommandOrControl+Z', 'Undo'],
@@ -172,7 +173,7 @@ describe('workspace shell IPC and menu', () => {
   const refreshMenu = vi.fn();
   const newBoard = vi.fn();
   const sendEdit = vi.fn();
-  const target = Object.assign(new EventEmitter(), { isDestroyed: () => false, webContents }) as unknown as BrowserWindow;
+  const target = Object.assign(new EventEmitter(), { isDestroyed: () => false, webContents, close: vi.fn() }) as unknown as BrowserWindow;
   const trustedEvent = { sender: webContents } as unknown as IpcMainInvokeEvent;
   const setup = () => initWorkspaceShell({
     userData: profile,
@@ -476,8 +477,19 @@ describe('workspace shell IPC and menu', () => {
     expect(webContents.send).toHaveBeenCalledWith(channels.shortcutConsumed);
   });
 
-  it('migrates the New Window chord without resetting unrelated custom shortcuts', () => {
-    const custom = { ...defaultShortcuts, chat: 'CommandOrControl+Shift+N', switcher: customShortcuts.switcher };
+  it('closes the native window once and leaves the pane shortcut separate', () => {
+    setup().attachShortcuts(target, newBoard, sendEdit);
+    expect(keyDown('W', 'KeyW', { shift: true })).toHaveBeenCalledTimes(1);
+    expect(keyDown('W', 'KeyW', { shift: true, isAutoRepeat: true })).toHaveBeenCalledTimes(1);
+    expect(target.close).toHaveBeenCalledTimes(1);
+    expect(webContents.send.mock.calls.filter(([channel]) => channel === channels.toggle)).toEqual([]);
+    expect(keyDown('w', 'KeyW')).toHaveBeenCalledTimes(1);
+    expect(webContents.send).toHaveBeenCalledWith(channels.toggle, 'close-pane');
+    expect(target.close).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['CommandOrControl+Shift+N', closeWindowShortcut])('migrates the reserved %s chord without resetting unrelated custom shortcuts', chord => {
+    const custom = { ...defaultShortcuts, chat: chord, switcher: customShortcuts.switcher };
     writeFileSync(join(profile, 'workspace-shell.json'), JSON.stringify({ shortcuts: custom }));
     setup();
     expect(invoke(channels.getShortcuts)).toEqual({ ...custom, chat: defaultShortcuts.chat });

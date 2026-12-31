@@ -76,6 +76,7 @@ export function defaultWorkspaceShortcuts(isMac: boolean): Readonly<WorkspaceSho
   };
 }
 export const settingsShortcut = 'CommandOrControl+,';
+export const closeWindowShortcut = 'CommandOrControl+Shift+W';
 
 export const shortcutGroups: readonly { title: string; actions: readonly ShortcutAction[] }[] = [
   { title: 'Workspace', actions: ['new', 'sidebar', 'switcher', 'history', 'name-version'] },
@@ -145,6 +146,7 @@ const reservedShortcuts = new Map([
   [primary + 'S', 'Save'],
   [primary + 'Shift+S', 'Save As'],
   [primary + 'W', 'Close'],
+  [closeWindowShortcut, 'Close Window'],
   [primary + 'Z', 'Undo'],
   [primary + 'Shift+Z', 'Redo'],
   ['Control+Z', 'Fit Selection'],

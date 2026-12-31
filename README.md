@@ -93,6 +93,7 @@ The chat composer has a bottom gap of 2% of the application-window height, clamp
 | Open Chat | **⌃C** (Control-C) | Place or focus the chat for the current board or subwindow. |
 | Add to Chat Context | **⌘⌃⇧C** | Insert one boxed reference per selected object. If Chat is closed, place its pane first; Escape cancels the insertion. |
 | Close Pane | **⌘W** | Close the focused pane. Closing the last pane closes the window after any save prompts. |
+| Close Window | **⌘⇧W** | Close the current window after any save prompts. |
 | Fit selected objects | **⌃Z** | Fits selected text and arrows without changing board content. |
 | Name Version | **⌘⌥N** | Saves a named checkpoint. |
 | Version History | **⌘⇧H** | Opens the active board’s versions, or closes the navigator from History. |
