@@ -53,12 +53,12 @@ export function writeEditorText(root: HTMLElement, box: Box) {
  * Counting caret offsets during this walk gives DIV/P breaks the same length
  * in chat anchors and stored text, including the browser's empty-line BR. */
 function scanRichText(root: HTMLElement, requested?: EditorRange, readAtom?: ReadInlineAtom,
-  locate?: (offset: number, node: Node, nodeOffset: number, length: number) => void) {
+  locate?: (offset: number, node: Node, nodeOffset: number, length: number) => void, target?: AbstractRange) {
   let text = '';
   let bareNewline = false;
   const formats: FormatRun[] = [];
   const selection = root.ownerDocument.getSelection();
-  const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
+  const range = target ?? (selection?.rangeCount ? selection.getRangeAt(0) : undefined);
   let start: number | undefined;
   let end: number | undefined;
   let startPoint: { node: Node; offset: number } | undefined;
@@ -138,8 +138,8 @@ function scanRichText(root: HTMLElement, requested?: EditorRange, readAtom?: Rea
     range: start === undefined || end === undefined ? null : { start, end }, startPoint, endPoint };
 }
 
-export function readRichText(root: HTMLElement, readAtom?: ReadInlineAtom) {
-  const { text, formats, range } = scanRichText(root, undefined, readAtom);
+export function readRichText(root: HTMLElement, readAtom?: ReadInlineAtom, target?: AbstractRange) {
+  const { text, formats, range } = scanRichText(root, undefined, readAtom, undefined, target);
   return { text, formats, range };
 }
 

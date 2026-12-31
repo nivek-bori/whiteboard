@@ -103,31 +103,42 @@ export function listItems(text: string): ListItem[] {
   return readLines(text).flatMap(line => line.item ? [line.item] : []);
 }
 
+export function listLines(source: Contents) {
+  return readLines(source.text).map(line => {
+    const marker = line.item ? line.item.contentStart - line.start : 0;
+    const prefix = line.item || line.owner >= 0 ? marker + /^[ \t]*/.exec(line.text.slice(marker))![0].length : 0;
+    return { ...fragment(source, line.start, line.end), prefix };
+  });
+}
+
+function previousLineEnd(text: string, lineStart: number) {
+  return lineStart - (text.slice(lineStart - 2, lineStart) === '\r\n' ? 2 : 1);
+}
+
 export function listMarkerSelection(text: string, anchor: number, focus: number, direction: 'left' | 'right', extend: boolean) {
   if (!extend && anchor !== focus) return;
   for (const { start, contentStart } of listItems(text)) {
     const target = direction === 'left'
-      ? focus > start && focus <= contentStart ? start : undefined
-      : focus >= start && focus < contentStart ? contentStart : undefined;
-    if (target !== undefined) {
-      const from = !extend ? target : anchor > start && anchor < contentStart
-        ? direction === 'left' ? contentStart : start
-        : anchor;
-      return { anchor: from, focus: target };
-    }
+      ? focus >= start && focus <= contentStart ? start ? previousLineEnd(text, start) : contentStart : undefined
+      : focus < contentStart && (focus >= start || start > 0 && focus === previousLineEnd(text, start)) ? contentStart : undefined;
+    if (target !== undefined) return { anchor: extend ? anchor : target, focus: target };
   }
 }
 
-export function normalizeListPrefixRange(text: string, range: TextRange): TextRange | undefined {
+export function normalizeListPrefixRange(text: string, range: TextRange, clampAll = false): TextRange | undefined {
   let { start, end } = range;
   const collapsed = start === end;
+  if (!collapsed && !clampAll && start === 0 && end === text.length) return;
   for (const item of listItems(text)) {
-    if (collapsed && start > item.start && start < item.contentStart) {
-      const boundary = start - item.start < item.contentStart - start ? item.start : item.contentStart;
-      return { start: boundary, end: boundary };
+    const inPrefix = (offset: number) => offset >= item.start && offset < item.contentStart;
+    if (collapsed) {
+      if (inPrefix(start)) start = end = item.contentStart;
+      continue;
     }
-    if (start > item.start && start < item.contentStart) start = item.start;
-    if (end > item.start && end < item.contentStart) end = item.contentStart;
+    if (inPrefix(end)) {
+      end = item.start > 0 && range.start < previousLineEnd(text, item.start) ? previousLineEnd(text, item.start) : item.contentStart;
+    }
+    if (inPrefix(start)) start = item.contentStart;
   }
   if (start !== range.start || end !== range.end) return { start, end };
 }
@@ -238,7 +249,7 @@ function previousSibling(lines: readonly Line[], index: number) {
   return -1;
 }
 
-function renumber(original: readonly Line[], intermediate: readonly Line[], map: ReturnType<typeof applyPatches>['map']) {
+function renumber(original: readonly Line[], intermediate: readonly Line[], map: ReturnType<typeof applyPatches>['map'], keepStarts = false) {
   const sourceByOffset = new Map(original.map((line, index) => [map(line.start, 'before'), index]));
   const identities = intermediate.map(line => sourceByOffset.get(line.start) ?? -1);
   const afterByIdentity = new Map(identities.flatMap((identity, index) => identity < 0 ? [] : [[identity, index] as const]));
@@ -258,7 +269,7 @@ function renumber(original: readonly Line[], intermediate: readonly Line[], map:
     if (affected[index] && line.previous >= 0) {
       number = (BigInt(numbers[line.previous]!) + 1n).toString();
     } else if (!sameParent) {
-      number = '1';
+      number = keepStarts ? original[old?.first ?? -1]?.item?.number ?? item.number : '1';
     } else if (!samePrevious) {
       const previousFirst = intermediate[afterByIdentity.get(old.first) ?? -1];
       if (previousFirst?.item?.kind !== 'number' || previousFirst.parent !== line.parent) {
@@ -271,6 +282,13 @@ function renumber(original: readonly Line[], intermediate: readonly Line[], map:
     }
   }
   return patches;
+}
+
+function replacement(patches: readonly Patch[], numbers: readonly Patch[], interim: ReturnType<typeof applyPatches>,
+  final: ReturnType<typeof applyPatches>): TextRange & Output {
+  const start = Math.min(patches[0].start, numbers.length ? interim.map(numbers[0].start, 'before', 'after') : Infinity);
+  const end = Math.max(patches.at(-1)!.end, numbers.length ? interim.map(numbers.at(-1)!.end, 'after', 'after') : -Infinity);
+  return { start, end, ...fragment(final.contents, final.map(interim.map(start, 'before'), 'before'), final.map(interim.map(end, 'after'), 'after')) };
 }
 
 function validOffset(text: string, offset: number) {
@@ -383,10 +401,28 @@ export function editList(source: Contents & { range: TextRange; backward?: boole
     ? { start: final.map(newCaret, 'after'), end: final.map(newCaret, 'after') }
     : { start: final.map(interim.map(start, collapsed && action !== 'backspace' ? 'after' : 'before'), 'before'),
         end: final.map(interim.map(end, collapsed && action !== 'backspace' ? 'after' : 'before'), 'before') };
-  const firstPatch = Math.min(patches[0].start, numbers.length ? interim.map(numbers[0].start, 'before', 'after') : Infinity);
-  const lastPatch = Math.max(patches.at(-1)!.end, numbers.length ? interim.map(numbers.at(-1)!.end, 'after', 'after') : -Infinity);
-  const from = final.map(interim.map(firstPatch, 'before'), 'before');
-  const to = final.map(interim.map(lastPatch, 'after'), 'after');
   return { ...final.contents, range: nextRange, backward: !!source.backward && nextRange.start !== nextRange.end,
-    replacements: [{ start: firstPatch, end: lastPatch, ...fragment(final.contents, from, to) }] };
+    replacements: [replacement(patches, numbers, interim, final)] };
+}
+
+export function editDeletion(source: Contents & { range: TextRange }): ListEdit | null {
+  const { text, range: { start } } = source;
+  let { end } = source.range;
+  if (end <= start || !validOffset(text, start) || !validOffset(text, end) || !/[\r\n]/.test(text.slice(start, end))) return null;
+  const lines = readLines(text);
+  const index = lines.findIndex(row => start <= row.end);
+  const line = lines[index];
+  const next = lines[index + 1]?.item;
+  const joinsNumberedItem = (line.item || line.owner >= 0) && start === line.end && next?.number && end === next.start;
+  if (joinsNumberedItem) end = next.contentStart;
+  const patches: [Patch] = [{ start, end, text: '' }];
+  const interim = applyPatches(source, patches);
+  const numbers = renumber(lines, readLines(interim.contents.text), interim.map, true);
+  if (!joinsNumberedItem && !numbers.length) return null;
+  const final = applyPatches(interim.contents, numbers);
+  if (final.contents.text.length > maxLength && [...final.contents.text].length > maxLength) return null;
+  const caret = final.map(start, 'before');
+  const range = { start: caret, end: caret };
+  return { ...final.contents, range: normalizeListPrefixRange(final.contents.text, range) ?? range, backward: false,
+    replacements: [replacement(patches, numbers, interim, final)] };
 }

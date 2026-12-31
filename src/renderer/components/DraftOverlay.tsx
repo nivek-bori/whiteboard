@@ -187,7 +187,7 @@ export const DraftOverlay = forwardRef<DraftOverlayHandle, DraftOverlayProps>(fu
         {boxes.map(({ id, newBox }) => newBox && (
           <div key={id} className={`wb-text wb-label wb-draft-box${newBox.box.width === undefined ? '' : ' wb-text-fixed'}`}
             data-draft-box-id={id} data-board-color={newBox.box.color} data-board-font={newBox.box.font}
-            style={{ left: newBox.rect.x, top: newBox.rect.y, minWidth: Math.min(16, newBox.rect.w), width: newBox.rect.w, height: newBox.rect.h }}>
+            style={{ left: newBox.rect.x, top: newBox.rect.y, minWidth: Math.min(16, newBox.rect.w), width: newBox.rect.w, height: newBox.rect.h, ...newBox.hang }}>
             <RichLabel box={newBox.box} />
           </div>
         ))}

@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { disk, expect, test, type Desktop } from './desktop';
+import { disk, drag, expect, test, type Desktop } from './desktop';
 import { editorText, readEditorSelection, setEditorRange } from './text-editor-helpers';
 
 async function label(desk: Desktop, text: string, formats?: { start: number; end: number; bold?: true; italic?: true }[]) {
@@ -98,68 +98,113 @@ test('to-do items continue unchecked and their checkboxes toggle with document u
   await expect.poll(async () => (await disk(file)).boxes.label.text).toBe('☐ First\n☐ Second');
 });
 
-test('horizontal and Shift arrows cross full indented prefixes without consuming edit undo', async ({ desk }, info) => {
+test('arrows stop right of the list marker and jump to the previous line end', async ({ desk }, info) => {
   const before = '• Parent\n    • Child\n  ☐ Todo\n    ☑ Done\n      123. Number';
   await label(desk, before);
   await desk.draft.pressSequentially('!');
   const assertSelection = async (start: number, end: number, direction: 'none' | 'forward' | 'backward') =>
     expect.poll(() => readEditorSelection(desk.draft)).toEqual({ start, end, direction });
+  await setEditorRange(desk.draft, 5, 5);
+  await desk.draft.press('Meta+ArrowLeft');
+  await assertSelection(2, 2, 'none');
+  await desk.draft.press('ArrowLeft');
+  await assertSelection(2, 2, 'none');
+  await desk.draft.press('Alt+ArrowLeft');
+  await assertSelection(2, 2, 'none');
+  await desk.draft.press('Shift+ArrowLeft');
+  await assertSelection(2, 2, 'none');
+  await desk.draft.press('Meta+Shift+ArrowLeft');
+  await assertSelection(2, 2, 'none');
+  await desk.draft.press('Meta+ArrowUp');
+  await assertSelection(2, 2, 'none');
   for (const prefix of ['    • ', '  ☐ ', '    ☑ ', '      123. ']) {
     const start = before.indexOf(prefix);
-    const end = start + prefix.length;
-    await setEditorRange(desk.draft, start, start);
+    const content = start + prefix.length;
+    const previous = start - 1;
+    await setEditorRange(desk.draft, content + 2, content + 2);
+    await desk.draft.press('Meta+ArrowLeft');
+    await assertSelection(content, content, 'none');
+    await desk.draft.press('Meta+ArrowLeft');
+    await assertSelection(content, content, 'none');
+    await desk.draft.press('ArrowLeft');
+    await assertSelection(previous, previous, 'none');
     await desk.draft.press('ArrowRight');
-    await assertSelection(end, end, 'none');
+    await assertSelection(content, content, 'none');
+    await desk.draft.press('Alt+ArrowLeft');
+    await assertSelection(previous, previous, 'none');
+    await setEditorRange(desk.draft, content, content);
     await desk.draft.press('Shift+ArrowLeft');
-    await assertSelection(start, end, 'backward');
+    await assertSelection(previous, content, 'backward');
     if (prefix === '    • ') await desk.page.screenshot({ path: info.outputPath('indented-bullet-selection.png') });
     await desk.draft.press('Shift+ArrowRight');
-    await assertSelection(end, end, 'none');
-    await desk.draft.press('ArrowLeft');
-    await assertSelection(start, start, 'none');
+    await assertSelection(content, content, 'none');
+    await setEditorRange(desk.draft, previous, previous);
     await desk.draft.press('Shift+ArrowRight');
-    await assertSelection(start, end, 'forward');
-    const copied = await desk.draft.evaluate(element => {
-      const clipboardData = new DataTransfer();
-      element.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData }));
-      return clipboardData.getData('text/plain');
-    });
-    expect(copied).toBe(prefix);
-    await desk.draft.press('Shift+ArrowLeft');
-    await assertSelection(start, start, 'none');
+    await assertSelection(previous, content, 'forward');
+    await setEditorRange(desk.draft, content + 3, content + 3);
+    await desk.draft.press('Meta+Shift+ArrowLeft');
+    await assertSelection(content, content + 3, 'backward');
   }
+  await desk.draft.press('Meta+a');
+  expect((await readEditorSelection(desk.draft)).start).toBe(0);
+  const copied = await desk.draft.evaluate(element => {
+    const clipboardData = new DataTransfer();
+    element.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData }));
+    return clipboardData.getData('text/plain');
+  });
+  expect(copied).toBe(before + '!');
+  await setEditorRange(desk.draft, before.length + 1, before.length + 1);
   await desk.draft.press('Meta+z');
   await expect.poll(() => editorText(desk.draft)).toBe(before);
 });
 
-test('pointer and vertical arrows snap to prefix boundaries and reverse selections expand', async ({ desk }) => {
+test('paragraph selection keeps climbing past list markers', async ({ desk }) => {
+  const before = '• One\n• Two\n• Three';
+  await label(desk, before);
+  const selected = () => readEditorSelection(desk.draft).then(({ start, end }) => before.slice(start, end));
+  await desk.draft.press('Alt+Shift+ArrowUp');
+  await expect.poll(selected).toBe('Three');
+  await desk.draft.press('Alt+Shift+ArrowUp');
+  await expect.poll(selected).toBe('Two\n• Three');
+  await desk.draft.press('Alt+Shift+ArrowUp');
+  await expect.poll(selected).toBe('One\n• Two\n• Three');
+  await desk.draft.press('Alt+Shift+ArrowUp');
+  await expect.poll(selected).toBe('One\n• Two\n• Three');
+});
+
+test('pointer, vertical arrows and drags never land left of a list marker', async ({ desk }) => {
   const previous = '          Plain\n';
   const prefix = '        • ';
   await label(desk, previous + prefix + 'Child');
   const start = previous.length;
-  const end = start + prefix.length;
-  const assertSelection = async (start: number, end: number, direction: 'none' | 'backward') =>
+  const content = start + prefix.length;
+  const assertSelection = async (start: number, end: number, direction: 'none' | 'forward' | 'backward') =>
     expect.poll(() => readEditorSelection(desk.draft)).toEqual({ start, end, direction });
+  const character = (offset: number) => desk.draft.evaluate((element, offset) => {
+    const range = document.createRange();
+    range.setStart(element.firstChild!, offset);
+    range.setEnd(element.firstChild!, offset + 1);
+    const rect = range.getBoundingClientRect();
+    return { x: rect.left + 1, y: rect.top + rect.height / 2 };
+  }, offset);
   const clickCharacter = async (offset: number) => {
-    const point = await desk.draft.evaluate((element, offset) => {
-      const range = document.createRange();
-      range.setStart(element.firstChild!, offset);
-      range.setEnd(element.firstChild!, offset + 1);
-      const rect = range.getBoundingClientRect();
-      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-    }, offset);
+    const point = await character(offset);
     await desk.page.mouse.click(point.x, point.y);
   };
   await clickCharacter(start + 2);
-  await assertSelection(start, start, 'none');
+  await assertSelection(content, content, 'none');
+  await desk.page.waitForTimeout(600);
   await clickCharacter(start + 8);
-  await assertSelection(end, end, 'none');
+  await assertSelection(content, content, 'none');
   await setEditorRange(desk.draft, 3, 3);
   await assertSelection(3, 3, 'none');
   await desk.draft.press('ArrowDown');
-  await assertSelection(start, start, 'none');
-  await setEditorRange(desk.draft, start + 2, end + 2, 'backward');
-  await assertSelection(start, end + 2, 'backward');
+  await assertSelection(content, content, 'none');
+  await drag(desk.page, await character(content + 3), await character(start + 1));
+  await assertSelection(content, content + 3, 'backward');
+  await desk.page.waitForTimeout(600);
+  await drag(desk.page, await character(10), await character(start + 1));
+  await assertSelection(10, start - 1, 'forward');
 });
 
 test('checked todo decorations follow edits without becoming rich-text marks', async ({ desk }) => {
@@ -182,4 +227,37 @@ test('checked todo decorations follow edits without becoming rich-text marks', a
   await labelBox.getByRole('checkbox', { name: 'Checked' }).click();
   await expect(labelBox.locator('.wb-todo-checked')).toHaveCount(0);
   await expect.poll(async () => (await disk(file)).boxes.label.formats).toEqual([{ start: 2, end: 9, bold: true }]);
+});
+
+test('triple-click, Shift+click and vertical extension stay right of list markers', async ({ desk }) => {
+  const before = '• One\n• Two\n• Three';
+  await label(desk, before);
+  const selected = () => readEditorSelection(desk.draft).then(({ start, end }) => [start, end]);
+  const point = (offset: number) => desk.draft.evaluate((element, offset) => {
+    const range = document.createRange();
+    range.setStart(element.firstChild!, offset);
+    range.setEnd(element.firstChild!, offset + 1);
+    const rect = range.getBoundingClientRect();
+    return { x: rect.left + 1, y: rect.top + rect.height / 2 };
+  }, offset);
+  const middle = await point(9);
+  await desk.page.mouse.click(middle.x, middle.y, { clickCount: 3 });
+  await expect.poll(selected).toEqual([8, 11]);
+  await desk.page.waitForTimeout(600);
+  await setEditorRange(desk.draft, 4, 4);
+  const marker = await point(12);
+  await desk.page.keyboard.down('Shift');
+  await desk.page.mouse.click(marker.x, marker.y);
+  await desk.page.keyboard.up('Shift');
+  await expect.poll(selected).toEqual([4, 11]);
+  await setEditorRange(desk.draft, 8, 8);
+  await desk.draft.press('Shift+ArrowUp');
+  await expect.poll(selected).toEqual([2, 8]);
+  await desk.draft.press('Shift+ArrowDown');
+  await expect.poll(selected).toEqual([8, 8]);
+  await desk.draft.press('Shift+ArrowDown');
+  await expect.poll(selected).toEqual([8, 14]);
+  await setEditorRange(desk.draft, 8, 11);
+  await desk.draft.pressSequentially('Second');
+  await expect.poll(() => editorText(desk.draft)).toBe('• One\n• Second\n• Three');
 });

@@ -22,8 +22,14 @@ The guides do not prescribe how to serialize the lists as plain text, handle an 
 | **Tab or Shift+Tab in a list** | Shifts selected items, their continuations, and descendants by four spaces. Older two-space children outdent to zero without changing their relative subtree spacing. A selection ending at the next line’s start excludes that line. Tab needs a prior sibling at the same level. A selection with a plain line, or an outdent with a level-zero root, falls through as one operation. Outdent keeps line order, so following deeper lines can attach to the newly outdented item. |
 | **Backspace at the label start** | Outdents a nested item and subtree. At level zero it removes the marker and promotes its child items one level. At the start of a continuation it removes the continuation indentation. Native editing handles Backspace elsewhere and Enter selections spanning physical lines. |
 | **Activate a checkbox** | Replaces the one glyph at the checkbox’s current UTF-16 marker offset. The item stays in place and its label and formatting are preserved. Checked content becomes darker and less saturated with a faint gray strike; unchecking restores its original color. |
-| **Left/Right and Shift+Left/Right** | Cross or select the complete bullet, checkbox, or number marker and its following space in one step. Word/line navigation and native selection collapse remain unchanged. |
+| **Left/Right and Shift+Left/Right** | Never stop left of a marker. Left from the first word goes to the end of the previous line, and Right from there goes back to the first word. Option+Left from the first word does the same as Left. Other word movement stays native. |
 | **Change numbered items** | Update the affected suffix of consecutive numbered siblings. Deeper items can sit between siblings without breaking the sequence. A plain line, or a different marker type at the same level, breaks it. A new nested sequence starts at 1. Existing sequence starts and unaffected sublists are preserved. |
+
+In a fixed-width box, wrapped rows of a list item start under its first word. A soft-continuation line wraps under its own first word. A list box renders at least 36 px wider than the deepest indent that needs to wrap, and width resizing stops there.
+
+The caret and selection endpoints stay right of the marker: **⌘←** stops at the first word, and **←** from there jumps to the end of the previous line (on the first line it stays put). Selections across lines still include the markers between their endpoints, and **⌘A** selects everything.
+
+Deleting across a line break with a selection, Cut, Backspace or forward Delete renumbers the affected items in the same undo step. The list keeps its starting number. Forward Delete at the end of a list line joins the next numbered item and removes its indent and marker. A blank or plain line separates lists until it is deleted.
 
 ## Stored text and Markdown
 

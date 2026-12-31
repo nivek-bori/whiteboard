@@ -66,7 +66,8 @@ export function LocalGraph({ ref, disabled, graph, measured, selection, onSelect
     if (bounds.size !== Object.keys(graph.boxes).length) return null;
     const layout = layerGraph([...bounds].map(([id, { w, h }]) => ({ id, w, h })),
       Object.values(graph.arrows).map(({ from, to }) => [from, to]));
-    const nodes = [...bounds].map(([id, rect]) => ({ id, rect: { ...rect, ...layout.positions.get(id)! } }));
+    const hangs = new Map(measured.map(node => [node.id, node.hang]));
+    const nodes = [...bounds].map(([id, rect]) => ({ id, hang: hangs.get(id), rect: { ...rect, ...layout.positions.get(id)! } }));
     const arrows = getArrowRoutes(graph, nodes).arrows;
     const h = layout.height + 32;
     const width = layout.width + 32;
@@ -122,10 +123,10 @@ export function LocalGraph({ ref, disabled, graph, measured, selection, onSelect
         style={{width: zoom * 100 + '%', height: zoom * 100 + '%'}}>
         {drawing.arrows.map(({id, geometry}) =>
           <path key={id} data-local-arrow={id} data-active={selection.has(id)} d={arrowPath(geometry)} />)}
-        {drawing.nodes.map(({id,rect:{x,y,w,h}}) => <foreignObject key={id} x={x-4} y={y-4} width={w+8} height={h+8}>
+        {drawing.nodes.map(({id,hang,rect:{x,y,w,h}}) => <foreignObject key={id} x={x-4} y={y-4} width={w+8} height={h+8}>
           <button className="local-graph-node" data-local-node={id} data-active={selection.has(id)}
             onClick={() => onSelect(id)} title={graph.boxes[id].text} aria-label={graph.boxes[id].text}>
-            <span className="wb-text wb-text-fixed" style={{ width: w, minWidth: Math.min(16, w) }}
+            <span className="wb-text wb-text-fixed" style={{ width: w, minWidth: Math.min(16, w), ...hang }}
               data-board-color={graph.boxes[id].color} data-board-font={graph.boxes[id].font}>
               <RichLabel box={graph.boxes[id]} />
             </span>

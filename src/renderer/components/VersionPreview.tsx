@@ -101,9 +101,9 @@ export function VersionPreview({board, versionTitle, onExit, onRestore, busy, re
       </g>
     </svg>
     <div className="wb-world" style={{transform:`translate(${camera.x}px,${camera.y}px) scale(${camera.scale})`}}>
-      {boxes.map(({id,box,rect})=><div key={id} className={'wb-label wb-text'+(box.width!==undefined?' wb-text-fixed':'')}
+      {boxes.map(({id,box,rect,hang})=><div key={id} className={'wb-label wb-text'+(box.width!==undefined?' wb-text-fixed':'')}
         data-version-box={id} data-board-color={box.color} data-board-font={box.font}
-        style={{left:rect.x,top:rect.y,width:rect.w,height:rect.h}}><RichLabel box={box}/></div>)}
+        style={{left:rect.x,top:rect.y,width:rect.w,height:rect.h,...hang}}><RichLabel box={box}/></div>)}
     </div>
     {(onExit || onRestore) && <div className="version-actions">
       {onExit && <button className="return-current" disabled={busy} onClick={onExit}>Return to current board</button>}
