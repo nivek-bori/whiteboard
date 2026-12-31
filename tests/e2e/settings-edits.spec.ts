@@ -166,7 +166,7 @@ test('Settings is tabbed with a search field; zoom keys preserve draft, center, 
   await expect(zoom).not.toHaveCSS('box-shadow','none');
   await expect(zoom).toHaveCSS('border-top-width','0px');
   await expect(zoom).toHaveCSS('backdrop-filter','blur(10px)');
-  await expect(zoom).toHaveCSS('border-radius','11px');
+  await expect(zoom).toHaveCSS('border-radius','8px');
   await desk.box('Zoom anchor').dblclick();
   await desk.draft.fill('Keep this draft');
   await nativeKey(desk,'=',true);await expect(zoom).toHaveAccessibleName('Zoom 125%');
@@ -223,7 +223,7 @@ test('Settings categories retain grouped shortcuts without tree controls',async(
   expect(await rowNames('Workspace')).toEqual(['New','Toggle Sidebar','Switch Whiteboard','Version History','Name Version']);
   expect(await rowNames('View')).toEqual(['Zoom In','Zoom Out','Local Graph','Zen Mode']);
   expect(await rowNames('Edit')).toEqual(['Copy','Cut','Paste','Duplicate']);
-  expect(await rowNames('AI')).toEqual(['Open Chat','Choose Model']);
+  expect(await rowNames('AI')).toEqual(['Open Chat','Add to Chat Context','Choose Model']);
   await expect(settings.getByRole('slider')).toHaveCount(0);
   await shortcuts.focus();
   await page.keyboard.press('ArrowDown');
@@ -261,6 +261,8 @@ test('Settings stays usable at the minimum window size',async({desk})=>{
   expect(await settings.evaluate(dialog=>dialog.scrollWidth<=dialog.clientWidth)).toBe(true);
   expect(await panel.evaluate(element=>element.scrollWidth<=element.clientWidth)).toBe(true);
   await selectSettingsCategory(settings,'Chat connection');
+  await expect(settings.getByRole('combobox', {name:'Provider'})).toBeInViewport();
+  expect(await panel.evaluate(element=>element.scrollWidth<=element.clientWidth)).toBe(true);
   const instructions=settings.getByRole('textbox',{name:'Additional instructions for the AI'});
   await instructions.scrollIntoViewIfNeeded();
   await expect(instructions).toBeInViewport();
