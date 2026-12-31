@@ -12,7 +12,7 @@
 
 Intersect the center-to-center ray with the rectangle boundary. On its exit side, express the tangential offset as `u` in `[-1, 1]`. Use:
 
-`f(u) = u * (1 - 0.65 * (1 - u²)²)`.
+`f(u) = u * (1 - 0.85 * (1 - u²)²)`.
 
 The mapping is monotone, stays between the natural point and the midpoint, and agrees at adjacent corners. Its derivative is 1 at the corners rather than accelerating there. No previous-frame interpolation, stored attachment state, or delayed animation is needed.
 

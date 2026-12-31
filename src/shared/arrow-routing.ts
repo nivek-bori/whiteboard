@@ -214,7 +214,7 @@ function continuousSides(rect: Rect, aim: Point): Side[] {
   const tangentHalf = (axis === 'x' ? rect.h : rect.w) / 2;
   const offset = (aim[tangent] - c[tangent]) * half / Math.abs(aim[axis] - c[axis]);
   const u = Math.max(-1, Math.min(1, offset / Math.max(tangentHalf, EPSILON)));
-  const position = u * (1 - 0.65 * (1 - u * u) ** 2) * tangentHalf;
+  const position = u * (1 - 0.85 * (1 - u * u) ** 2) * tangentHalf;
   const point = { ...c, [axis]: c[axis] + sign * half, [tangent]: c[tangent] + position };
   return [{ axis, tangent, sign, middle: point, natural: point, insetLambda: 0 }];
 }
