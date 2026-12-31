@@ -19,7 +19,7 @@ import { convertMarkdown, insertMarkdown, type FormattedText } from '../../share
 import { substituteEmDashes } from '../../shared/text-substitution';
 import { preservesText, typewriterAllowsInput } from '../../shared/typewriter';
 import { getTextWidthState, type SpellingContext, type TextWidthState } from '../../shared/workspace-shell';
-import { editList, listItems, normalizeListMarkers, normalizeListPrefixRange, type ListAction } from '../../shared/list-editing';
+import { editDeletion, editList, listItems, normalizeListMarkers, normalizeListPrefixRange, type ListAction, type ListEdit } from '../../shared/list-editing';
 import type { PaneViewState } from '../../shared/workspace-session';
 import { applyListInput, moveListMarkerCaret, snapListPrefixSelection } from '../editor/list-input';
 import type { BoardStyle } from '../../shared/board-style';
@@ -637,6 +637,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   function cutEditor(event: ReactClipboardEvent<HTMLElement>) {
     if (typewriter) { event.preventDefault(); blockedTyping(); return; }
     if (!copyEditor(event)) return;
+    const rich = richEditor.current;
+    if (rich && deleteCommand(rich, readRichText(rich))) return;
     document.execCommand('delete');
     syncRichText();
   }
@@ -682,16 +684,31 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     syncRichText();
   }
 
+  function editorSelectionIsBackward() {
+    const selection = document.getSelection();
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
+    return !!range && !selection!.isCollapsed && selection!.anchorNode === range.endContainer && selection!.anchorOffset === range.endOffset;
+  }
+
   function listCommand(action: ListAction) {
     const rich = richEditor.current;
     if (!rich || !draftRef.current || composingRef.current || substitutingText.current) return false;
     const contents = readRichText(rich);
     if (!contents.range) return false;
-    const selection = document.getSelection();
-    const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
-    const backward = !!range && !selection!.isCollapsed && selection!.anchorNode === range.endContainer && selection!.anchorOffset === range.endOffset;
+    const backward = editorSelectionIsBackward();
     const next = editList({ ...contents, range: contents.range, backward }, action);
-    if (!next) return false;
+    return !!next && applyList(rich, contents, contents.range, next, backward);
+  }
+
+  function deleteCommand(rich: HTMLDivElement, contents: ReturnType<typeof readRichText>, target?: AbstractRange) {
+    if (!contents.range || !draftRef.current || composingRef.current || substitutingText.current) return false;
+    const removed = contents.range.start !== contents.range.end ? contents.range
+      : target && readRichText(rich, undefined, target).range;
+    const next = removed && editDeletion({ ...contents, range: removed });
+    return !!next && applyList(rich, contents, contents.range, next, editorSelectionIsBackward());
+  }
+
+  function applyList(rich: HTMLDivElement, contents: FormattedText, from: EditorRange, next: ListEdit, backward: boolean) {
     if (typewriter && !preservesText(contents.text, next.text)) { blockedTyping(); return true; }
     const typingMarks = (['bold', 'italic', 'underline'] as const).map(mark => [mark, document.queryCommandState(mark)] as const);
     substitutingText.current = true;
@@ -705,9 +722,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     finally { substitutingText.current = false; }
     if (changed) {
       listSelections.current.push({ before: { text: contents.text, formats: contents.formats },
-        after: { text: next.text, formats: next.formats }, from: contents.range, to: next.range, backward, nextBackward: next.backward });
+        after: { text: next.text, formats: next.formats }, from, to: next.range, backward, nextBackward: next.backward });
       if (listSelections.current.length > 100) listSelections.current.shift();
       syncRichText();
+    } else {
+      selectRichRange(rich, from, undefined, backward);
     }
     return changed;
   }
@@ -731,7 +750,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     if (!rich) return;
     const beforeInput = (event: InputEvent) => {
       if (substitutingText.current) return;
-      const range = readEditorRange();
+      const contents = readRichText(rich);
+      const range = contents.range;
       inputSelection.current = range;
       if (typewriter && !event.isComposing && !composingRef.current) {
         const replaces = !!range && range.start !== range.end || [...(event.getTargetRanges?.() ?? [])]
@@ -744,6 +764,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
       }
       if (typewriter && event.inputType === 'insertText' && event.data === ' ') return;
       if (event.cancelable && !event.isComposing && event.inputType === 'insertText' && event.data === ' ' && listCommand('space')) event.preventDefault();
+      if (event.cancelable && !event.defaultPrevented && !event.isComposing && event.inputType.startsWith('delete') &&
+          deleteCommand(rich, contents, event.getTargetRanges?.()[0])) event.preventDefault();
     };
     rich.addEventListener('beforeinput', beforeInput);
     return () => rich.removeEventListener('beforeinput', beforeInput);

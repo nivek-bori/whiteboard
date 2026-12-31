@@ -29,6 +29,8 @@ In a fixed-width box, wrapped rows of a list item start under its first word. A 
 
 The caret and selection endpoints stay right of the marker: **⌘←** stops at the first word, and **←** from there jumps to the end of the previous line (on the first line it stays put). Selections across lines still include the markers between their endpoints, and **⌘A** selects everything.
 
+Deleting across a line break with a selection, Cut, Backspace or forward Delete renumbers the affected items in the same undo step. The list keeps its starting number. Forward Delete at the end of a list line joins the next numbered item and removes its indent and marker. A blank or plain line separates lists until it is deleted.
+
 ## Stored text and Markdown
 
 - **Canonical text** recognizes even-space indentation and creates four-space nesting steps, preserving older two-space lists, `• ` for bullets, a positive decimal followed by `. ` for numbers, and `☐ ` or `☑ ` for to-dos. The marker and its following space are plain text and travel with rich clipboard fragments, save, autosave, and history. A more-indented unmarked line directly below an item or its continuation is that item’s continuation.

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { appendRun, type FormatRun } from '../../src/shared/inline-format';
-import { editList, listItems, listLines, listMarkerSelection, normalizeListMarkers, normalizeListPrefixRange, type ListAction } from '../../src/shared/list-editing';
+import { editDeletion, editList, listItems, listLines, listMarkerSelection, normalizeListMarkers, normalizeListPrefixRange, type ListAction } from '../../src/shared/list-editing';
 
 function edit(text: string, action: ListAction, start = text.length, end = start, formats?: FormatRun[], backward = false) {
   const result = editList({ text, formats, range: { start, end }, backward }, action);
@@ -228,4 +228,47 @@ test('outdent preserves the relative depth of a legacy subtree and continuation'
   expect(edit(text, 'outdent', text.indexOf('Child')).text)
     .toBe('• Parent\n☑ Child\n  legacy continuation\n  • Grandchild');
   expect(edit('• Parent\n    • Child', 'outdent').text).toBe('• Parent\n• Child');
+});
+
+function remove(text: string, start: number, end: number) {
+  const result = editDeletion({ text, range: { start, end } });
+  if (!result) return null;
+  const [patch] = result.replacements;
+  expect(text.slice(0, patch.start) + patch.text + text.slice(patch.end)).toBe(result.text);
+  return result;
+}
+
+test('deleting an item renumbers the rest of its list and keeps the starting number', () => {
+  const text = '1. a\n2. b\n3. c';
+  expect(remove(text, 4, 9)).toMatchObject({ text: '1. a\n2. c', range: { start: 4, end: 4 } });
+  expect(remove(text, 0, 5)).toMatchObject({ text: '1. b\n2. c' });
+  expect(remove('5. a\n6. b\n7. c', 0, 5)).toMatchObject({ text: '5. b\n6. c' });
+  expect(remove('1. a\n\n3. c', 4, 5)).toMatchObject({ text: '1. a\n2. c' });
+  expect(remove('1. a\r\n2. b\r\n3. c', 4, 10)).toMatchObject({ text: '1. a\r\n2. c' });
+  expect(remove('8. a\n9. b\n10. c\n11. d', 4, 9)).toMatchObject({ text: '8. a\n9. c\n10. d', range: { start: 4, end: 4 } });
+  expect(remove('5. a\n6. b\n7. c', 3, 8)).toMatchObject({ text: '5. b\n6. c', range: { start: 3, end: 3 } });
+});
+
+test('deleting a nested item renumbers only its own level and list', () => {
+  const nested = '1. a\n    1. x\n    2. y\n    3. z\n2. b\n\n4. other\n9. odd';
+  const start = nested.indexOf('\n    2. y');
+  expect(remove(nested, start, start + 9)!.text).toBe('1. a\n    1. x\n    2. z\n2. b\n\n4. other\n9. odd');
+  const parent = '1. a\n2. b\n    5. c\n3. d';
+  expect(remove(parent, 4, 9)!.text).toBe('1. a\n    5. c\n2. d');
+  const before = '4. a\n9. b\nplain\nmore';
+  expect(remove(before, before.indexOf('\nmore'), before.length)).toBeNull();
+});
+
+test('forward deletion across a line break drops the joined marker', () => {
+  const text = '1. a\n    2. b\n2. c';
+  expect(remove('1. a\n2. b\n3. c', 4, 5)).toMatchObject({ text: '1. ab\n2. c', range: { start: 4, end: 4 } });
+  expect(remove(text, 4, 5)!.text).toBe('1. ab\n2. c');
+  expect(remove('1. a\n\n1. b', 5, 6)!.text).toBe('1. a\n2. b');
+  expect(remove('1. a\n\n1. b', 4, 5)!.text).toBe('1. a\n2. b');
+  expect(remove('• a\n☐ b', 3, 4)).toBeNull();
+});
+
+test('deletion leaves edits within one line and non-numbered lists alone', () => {
+  expect(remove('1. ab\n5. c', 3, 4)).toBeNull();
+  expect(remove('• a\n• b\n• c', 3, 7)).toBeNull();
 });
