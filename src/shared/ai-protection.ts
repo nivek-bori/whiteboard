@@ -78,6 +78,7 @@ function arrowScene(
   const router = createArrowRouter([...endpoints.values()], {
     strokeRadius: (arrowStrokeWidth(scale) + 3) / 2,
     minimumArm: 3 / scale,
+    cornerInset: 6 / scale,
   });
   return (id: string, from: string, to: string) => {
     const source = endpoints.get(from);
