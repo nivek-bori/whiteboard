@@ -1,0 +1,64 @@
+# Tree and Graph validation
+
+## Phase 1 baseline
+
+- Source iteration: `eb9ccce0d05889c8a4f4e6babae419e258017ef5`.
+- Prototype code is isolated; the application does not invoke the new solver or write v2 boards.
+- Physics, persistence and routing evidence lives in their separate prototype reports. Their passing tests do not establish production feature acceptance.
+- Audit repaired two evidence-bearing defects: order/hierarchy projection could reintroduce its own pair's collision, and an open pose binding could revive after Undo followed by Redo.
+- Focused physics/prototype/persistence checks passed 15 tests after those fixes. The persistence regression group passed 87 tests; routing checks passed 13 plus one opt-in timing test. Typecheck passed.
+
+## Packaged variation smoke check
+
+- `/Users/kevinboriboonsomsin/Github/whiteboard/whiteboard_tree-graph-layout.app`.
+- `/Users/kevinboriboonsomsin/Github/whiteboard/whiteboard_tree-graph-layout.zip`.
+- Electron `45.6.1`, Whiteboard `1.30.0`, arm64. Ad-hoc signature and zip integrity verified.
+- Isolated-profile launch opened a synthetic v1 fixture with both boxes rendered, no page errors, and unchanged fixture bytes.
+- Preserve `CFBundleName=Whiteboard` so Electron locates its packaged helper apps. The file name, display name and bundle identifier distinguish the variation.
+- Corrected initial zip SHA-256: `942f38040db806c58f138728f8b13623099eef33747665f945062430ca622f2f`.
+- This checks launch and preservation only, not unimplemented Tree/Graph integration.
+
+## Open gates
+
+- Shared-child order requires the user's prototype review before v2 is finalized.
+- Solver convergence needs further work: cold 40-node scenes did not sleep within six seconds; ordinary release from an already settled scene must be measured separately.
+- Existing routing exhausts its waypoint search on a feasible 170-blocker scene; search expansion is under development.
+- Production scoped release acknowledgements, pose amendments, crash reconciliation, native-text integration, full rendering performance, and v2 compatibility are not yet implemented.
+- Tree crossings below 30 degrees are forbidden. Graph crossings are exempt from this minimum. These corrected requirements supersede optional shallow-crossing adjustment in the source plan.
+
+## Iteration 2
+
+- Source: `376e20e1b861ac5be3b5eb99ef0de1bdfcffc47e`.
+- Expanded routing passed scoped review after an enclosed-target performance regression was fixed. The 170-blocker detour is now found and independently checked. The enclosed case still returns no route safely.
+- Solver review found no new correctness blocker in contact continuation, bounded fallback checks, constrained-motion sleep, or common response scaling. This approves an isolated prototype, not production layout.
+- Fourteen focused physics/prototype tests and typecheck passed. Routing validation passed 67 focused tests; the independent reviewer reran 26 relevant tests.
+- Rebuilt the variation app and zip; signature and archive integrity checks passed. Zip SHA-256: `42dbc5cc738467580d6a0bfb99c7e13dc807e3904b276108f5007c5f57130cfa`.
+- The original packaged routing and Local Graph tests passed three and failed three on both the routing build and a separately packaged pre-change baseline. The preview cursor was inside the zoom-scaled obstacle margin; the selection checks assumed stale pane behavior; the scroll check could start at its limit. After correcting those setup and expectation issues, all six passed on both builds. No application behavior was changed to satisfy these tests.
+- The shared-child replay now shows zero fallback jumps but unchanged parent lists: moving siblings can stay ahead of the held node. The earlier replay's reorder depended on a fallback. The open user choice is drag-start versus live sibling positions for reorder thresholds.
+- Cold dense Graph motion contains a periodic oscillation; cold Tree motion includes genuine slow rearrangement. The next trial separates external depenetration from accepted dynamic displacement before reconstructing velocity.
+
+## Iteration 3
+
+- Source: `aafc6db`.
+- Dynamic velocities now derive from accepted motion. External resize/pin clearance runs before the dynamic origin is captured, and fallback relocations retain zero velocity.
+- Independent audit passed: sixteen focused tests, shared replay, and twelve ordinary releases. The resize regression rejects the previously reproduced artificial launch.
+- The dense 40-node Graph sleeps 3.65 seconds after release with zero overlap and fallback; it previously kept oscillating beyond six seconds. Small ordinary releases remain 467–575 ms. Other cold 40-node scenes and 300-node targets remain unresolved.
+- The source is still a prototype. Production simulation, new file-format activation and the remaining plan phases are not complete.
+- Variation packaging and isolated launch passed after this iteration. Zip SHA-256: `dfc3c4a98226617d6d818c17e57ac2ba21c1f0cce042a520346d4a6d62a29d41`. The synthetic v1 file remained unchanged and the renderer reported no page errors.
+- The user refined the motion requirement after reviewing the ordering question: local yielding during drag, adaptive reflow around the drop and vacated space after release, descendant carrying on parent drag, and stability of unrelated branches. The next prototype must exercise that complete interaction rather than choosing reorder thresholds alone.
+
+## Local-yielding trial review
+
+- The implementation worker supplied six deterministic interaction replays, 28 passing focused tests, and a signed variation with a successful isolated launch. The new solver remains uncommitted and disconnected from production editing.
+- Independent review found two missing cases: an unmoved multi-selection changes deliberate order, and per-edge strain saturation moves an isolated three-parent child's equilibrium from 350 to approximately -255.085. Both require fixes before accepting this trial.
+- The two-parent symmetry check does not establish equal influence for three or more parents. Future calibration must include unequal parent distances.
+- Known measured limits remain visible side-contact steps, ordinary release p95 above 600 ms, cold 300-node contact/performance failures, and the lifecycle of transient references on later edits.
+- A frozen-source follow-up reproduced the lifecycle problem: after the distant leaf settles, a one-unit resize in a separate group moves the leaf approximately 199.75 units. The worker is adding a drop/sleep/unrelated-edit regression and a coherent interaction-context fix, including reopened poses.
+- The far Graph excursion was also tested with release at the far endpoint rather than returning. Holding bounded unheld displacement to 44 units, but release moved other nodes 710–1,097 units and the dragged node 159 units from its drop. The user resolved this case: keep the rest near its original area and bring the released far node back toward the Graph. The trial's current far-release behavior therefore requires correction, not acceptance as adaptive spread.
+
+## Reviewed Phase 1 interaction foundation
+
+- The no-op selection, three-parent balance, far Graph return, and later-edit regressions above are fixed in `351e7c6`.
+- The scoped edit review additionally found and resolved two shaft-contact activation cases: an ordinary resized obstacle entering another component's shaft, and that activated shaft subsequently entering a second obstacle. Distant components remain unchanged.
+- Final scoped audit passed. The worker's 37 focused tests and targeted TypeScript checks passed; independent probes reproduced the corrected behavior, including same-component and reopened-pose resize.
+- The latest requirements have been reviewed through the user's local-yielding, adaptive-reflow, parent-carrying, and far-Graph-return clarifications. The versioned model foundation proceeds without live feature activation. Numeric cold-layout, settling-speed, and visible-step gates remain open for the production solver and integration phases.

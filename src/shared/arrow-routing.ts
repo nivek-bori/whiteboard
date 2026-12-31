@@ -37,6 +37,18 @@ function extent(items: readonly ArrowEndpoint[]): Rect {
   return { x, y, w: right - x, h: bottom - y };
 }
 
+function extentSources(items: readonly ArrowEndpoint[]): ArrowEndpoint[] {
+  const extremes = [items[0], items[0], items[0], items[0]];
+  for (const item of items) {
+    const { x, y, w, h } = item.rect;
+    if (x < extremes[0].rect.x) extremes[0] = item;
+    if (y < extremes[1].rect.y) extremes[1] = item;
+    if (x + w > extremes[2].rect.x + extremes[2].rect.w) extremes[2] = item;
+    if (y + h > extremes[3].rect.y + extremes[3].rect.h) extremes[3] = item;
+  }
+  return extremes;
+}
+
 function indexRectangles(items: readonly ArrowEndpoint[]): RectangleIndex {
   const bounds = extent(items);
   if (items.length <= 8) return { bounds, items };
@@ -217,9 +229,13 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
       const startPoints = [...corners(fromGuard), ...faceCenters(fromGuard)];
       const endPoints = toGuard ? [...corners(toGuard), ...faceCenters(toGuard)] : [cursor];
       const active = new Set<ArrowEndpoint>();
-      // Prefer local visibility graphs. Every tested leg still queries the full scene.
-      for (const limit of GRAPH_SIZES) {
-        for (const item of [...discovered].sort(compare)) {
+      let limit = GRAPH_SIZES[0];
+      for (let tier = 0; ; tier += 1) {
+        const candidates = [...discovered].sort(compare);
+        if (candidates.length > GRAPH_SIZES.at(-1)!) {
+          for (const item of extentSources(candidates)) active.add(item);
+        }
+        for (const item of candidates) {
           if (active.size >= limit) break;
           active.add(item);
         }
@@ -271,9 +287,9 @@ export function createArrowRouter(boxes: readonly ArrowEndpoint[], {
           },
         });
         if (resolved) return resolved;
-        if (known === discovered.size && active.size === known) break;
+        if (known === discovered.size && active.size === known) return null;
+        limit = GRAPH_SIZES[tier + 1] ?? Math.min(limit * 2, discovered.size);
       }
-      return null;
     }
 
     // Offset the visibility vertices before rounding so the curve can cut across the
@@ -332,12 +348,13 @@ type Visibility = {
 
 function findRoute(vertices: readonly Point[], visibility: Visibility): ArrowGeometry | ArrowShaft | null {
   const starts = vertices.map(visibility.start);
+  const finishes = vertices.map(visibility.finish);
+  if (!finishes.some(Boolean)) return null;
   const scores = starts.map((start, i) => start ? distance(start, vertices[i]) : Infinity);
   const previous = new Int32Array(vertices.length).fill(-1);
   const visited = new Uint8Array(vertices.length);
   let best = Infinity;
   let resolved: ArrowGeometry | ArrowShaft | null = null;
-  // Dense search is limited to the small local graph, with no adjacency matrix.
   for (;;) {
     let next = -1;
     let lowest = best;
@@ -350,7 +367,7 @@ function findRoute(vertices: readonly Point[], visibility: Visibility): ArrowGeo
     if (next === -1) break;
     visited[next] = 1;
     const point = vertices[next];
-    const finish = visibility.finish(point);
+    const finish = finishes[next];
     if (finish) {
       const length = lowest + distance(point, finish.end);
       if (length < best) {

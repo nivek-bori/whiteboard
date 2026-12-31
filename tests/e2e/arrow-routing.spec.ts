@@ -61,13 +61,15 @@ test('tree router shares bends between pointer previews and canvas selection', a
   const source = await interior(box('source'), 0.5, 0.5);
   const target = await interior(box('target'), 0.5, 0.5);
   const targetLeft = (await box('target').boundingBox())!.x;
+  const wallBounds = (await wall.boundingBox())!;
+  const openX = (targetLeft + wallBounds.x + wallBounds.width) / 2;
   const preview = page.locator('.wb-preview');
   const view = page.getByTestId('canvas');
   await view.evaluate(el => el.focus());
   await desk.tool('a');
   await page.mouse.move(source.x, source.y);
   await page.mouse.down();
-  await page.mouse.move(targetLeft - 20, target.y, { steps: 8 });
+  await page.mouse.move(openX, target.y, { steps: 8 });
   await verifyStroke(preview, wall);
   expect(svgPoints((await preview.getAttribute('d'))!)).toHaveLength(1);
   await page.mouse.move(target.x, target.y);
