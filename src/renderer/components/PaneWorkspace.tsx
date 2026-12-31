@@ -7,6 +7,7 @@ import { chatBackgroundFocusEvent } from './CodexSidebar';
 import type { CodexConnectionControls } from './useCodexConnection';
 import { ChatPane, GraphPane } from './PaneTools';
 import type { FileAction } from '../../shared/ipc';
+import type { IndentSize } from '../../shared/list-editing';
 import type { TextWidthState } from '../../shared/workspace-shell';
 import { Canvas, type CanvasHandle } from './Canvas';
 import { VersionPreview, type VersionHandle } from './VersionPreview';
@@ -82,6 +83,7 @@ function DividerBar({divider:d,hub}:{divider:Divider;hub:Documents}) {
 
 interface WorkspaceProps {
   typewriter: boolean;
+  indentSize: IndentSize;
   onTextWidthState(id: string, state: TextWidthState): void;
   hub:Documents;
   modal:boolean;
@@ -101,7 +103,7 @@ interface WorkspaceProps {
   focusPaneShortcut(id:string):void;
 }
 
-function BoardView({hub,id,token,blocked,busy,action,showChat,showGraph,showSubwindow,typewriter,onTextWidthState,reportError,path}: WorkspaceProps & {id:string;token:string;path:readonly string[]}) {
+function BoardView({hub,id,token,blocked,busy,action,showChat,showGraph,showSubwindow,typewriter,indentSize,onTextWidthState,reportError,path}: WorkspaceProps & {id:string;token:string;path:readonly string[]}) {
   const editor = useRef<CanvasHandle>(null);
   const doc = hub.docs.get(token)!;
   const chat = hub.chatRecord(token, path);
@@ -112,7 +114,7 @@ function BoardView({hub,id,token,blocked,busy,action,showChat,showGraph,showSubw
     return unmount;
   },[hub,id,doc]);
   return <Canvas ref={editor} token={token} paneId={id} subwindow={subwindow} isActive={()=>hub.active===id}
-    typewriter={typewriter} onTextWidthState={state=>onTextWidthState(id,state)}
+    typewriter={typewriter} indentSize={indentSize} onTextWidthState={state=>onTextWidthState(id,state)}
     savingStatus={doc.state.saving ? 'saving' : doc.state.dirty ? 'unsaved' : undefined}
     graphOpen={!!hub.toolId(token,'graph',path)} onGraph={()=>showGraph(id)} onSelection={ids=>hub.select(id,ids)}
     onOpenSubwindow={owner=>showSubwindow(id,owner)}

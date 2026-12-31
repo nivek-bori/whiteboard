@@ -19,7 +19,7 @@ import { convertMarkdown, insertMarkdown, type FormattedText } from '../../share
 import { substituteEmDashes } from '../../shared/text-substitution';
 import { preservesText, typewriterAllowsInput } from '../../shared/typewriter';
 import { getTextWidthState, type SpellingContext, type TextWidthState } from '../../shared/workspace-shell';
-import { editDeletion, editList, listItems, normalizeListMarkers, normalizeListPrefixRange, type ListAction, type ListEdit } from '../../shared/list-editing';
+import { editDeletion, editList, listItems, normalizeListMarkers, normalizeListPrefixRange, type IndentSize, type ListAction, type ListEdit } from '../../shared/list-editing';
 import type { PaneViewState } from '../../shared/workspace-session';
 import { applyListInput, moveListMarkerCaret, snapListPrefixSelection } from '../editor/list-input';
 import type { BoardStyle } from '../../shared/board-style';
@@ -70,6 +70,7 @@ export type CanvasProps = {
   children?: React.ReactNode;
   blocked?: boolean;
   typewriter?: boolean;
+  indentSize: IndentSize;
   savingStatus?: 'saving' | 'unsaved';
   onTextWidthState?(state: TextWidthState): void;
   onHistoryStep(direction:'undo'|'redo', holdId?: string): Promise<unknown>;
@@ -160,7 +161,7 @@ function ScreenOutline({ rect, camera, className = 'wb-outline', marquee }: {
     width={Math.max(minimum, rect.w * camera.scale)} height={Math.max(minimum, rect.h * camera.scale)} />;
 }
 
-export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ token, codexDraft, draftVisible, paneId, isActive, graphOpen: showGraph, onGraph, onSelection, onOpenSubwindow, subwindow, children, blocked: interactionBlocked, typewriter = false, savingStatus, onTextWidthState, onHistoryStep, onCommit, onTextEditEnd, onActivity }, ref) {
+export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ token, codexDraft, draftVisible, paneId, isActive, graphOpen: showGraph, onGraph, onSelection, onOpenSubwindow, subwindow, children, blocked: interactionBlocked, typewriter = false, indentSize, savingStatus, onTextWidthState, onHistoryStep, onCommit, onTextEditEnd, onActivity }, ref) {
   const rootRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
@@ -696,7 +697,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     const contents = readRichText(rich);
     if (!contents.range) return false;
     const backward = editorSelectionIsBackward();
-    const next = editList({ ...contents, range: contents.range, backward }, action);
+    const next = editList({ ...contents, range: contents.range, backward }, action, indentSize);
     return !!next && applyList(rich, contents, contents.range, next, backward);
   }
 

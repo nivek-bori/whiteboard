@@ -38,7 +38,14 @@ type Line = TextRange & {
 };
 
 const indent = '  ';
-const indentStep = 2;
+export const indentSizes = [2, 4, 6, 8] as const;
+export type IndentSize = typeof indentSizes[number];
+const defaultIndentSize: IndentSize = 4;
+
+export function readIndentSize(value: string | null): IndentSize {
+  return indentSizes.find(size => String(size) === value) ?? defaultIndentSize;
+}
+
 const canonical = /^((?:  )*)(•|☐|☑|[1-9]\d*\.) /;
 const markdown = /^((?:  )*)(?:[-*+] (\[[ xX]?\]) |(\[[ xX]?\]|[-*+]) )/;
 const typed = /^((?:  )*)(?:(?:[-*+•] )?(\[[ xX]?\])|([-*+]|1\.))$/;
@@ -249,6 +256,13 @@ function previousSibling(lines: readonly Line[], index: number) {
   return -1;
 }
 
+function outdentLevels(lines: readonly Line[], index: number, step: number) {
+  const line = lines[index];
+  const depth = line.item!.depth;
+  const parent = lines[line.parent]?.item;
+  return parent ? depth - parent.depth : Math.min(step, depth);
+}
+
 function renumber(original: readonly Line[], intermediate: readonly Line[], map: ReturnType<typeof applyPatches>['map'], keepStarts = false) {
   const sourceByOffset = new Map(original.map((line, index) => [map(line.start, 'before'), index]));
   const identities = intermediate.map(line => sourceByOffset.get(line.start) ?? -1);
@@ -296,7 +310,8 @@ function validOffset(text: string, offset: number) {
     !(text[offset - 1] === '\r' && text[offset] === '\n');
 }
 
-export function editList(source: Contents & { range: TextRange; backward?: boolean; composing?: boolean }, action: ListAction): ListEdit | null {
+export function editList(source: Contents & { range: TextRange; backward?: boolean; composing?: boolean }, action: ListAction,
+  indentSize: IndentSize = defaultIndentSize): ListEdit | null {
   const { text, range } = source;
   const { start, end } = range;
   if (source.composing || end < start || !validOffset(text, start) || !validOffset(text, end)) return null;
@@ -307,8 +322,8 @@ export function editList(source: Contents & { range: TextRange; backward?: boole
   const owner = line.item ? index : line.owner;
   const item = lines[owner]?.item;
   const collapsed = start === end;
-  const continuationIndent = indent.length * ((item?.depth ?? 0) + 1);
-  const contentStart = line.item?.contentStart ?? line.start + Math.min(continuationIndent + indent.length, /^ */.exec(line.text)![0].length);
+  const indentStep = indentSize / indent.length;
+  const contentStart = line.item?.contentStart ?? line.start + /^ */.exec(line.text)![0].length;
   let patches: Patch[] = [];
   let caret: { offset: number; inserted: number } | undefined;
   let numberSiblings = false;
@@ -335,7 +350,7 @@ export function editList(source: Contents & { range: TextRange; backward?: boole
       if (root < 0 || (delta < 0 && lines[root].item!.depth === 0)) return null;
       if (delta > 0 && previousSibling(lines, root) < 0) return null;
       const next = subtreeEnd(lines, root);
-      const levels = delta > 0 ? indentStep : -Math.min(indentStep, lines[root].item!.depth);
+      const levels = delta > 0 ? indentStep : -outdentLevels(lines, root, indentStep);
       patches.push(...lines.slice(root, next).map(row => shiftLine(row, levels)));
       i = next;
     }
@@ -354,18 +369,19 @@ export function editList(source: Contents & { range: TextRange; backward?: boole
       patches = [{ start: line.start, end: contentStart, text: '' }];
     } else if (action === 'backspace' || (action === 'enter' && empty && collapsed)) {
       if (item.depth > 0) {
-        patches = lines.slice(owner, afterSubtree).map(row => shiftLine(row, -Math.min(indentStep, item.depth)));
+        const levels = outdentLevels(lines, owner, indentStep);
+        patches = lines.slice(owner, afterSubtree).map(row => shiftLine(row, -levels));
       } else {
         patches = [{ start: item.start, end: empty ? item.end : item.contentStart, text: '' }];
         for (let i = owner + 1; i < afterSubtree;) {
           const row = lines[i];
           if (row.owner === owner) {
-            const width = Math.min(indent.length * indentStep, /^ */.exec(row.text)![0].length);
+            const width = Math.min(indentSize, /^ */.exec(row.text)![0].length);
             patches.push({ start: row.start, end: empty ? row.end : row.start + width, text: '' });
             i++;
           } else {
             const next = subtreeEnd(lines, i);
-            const levels = Math.min(indentStep, row.item!.depth);
+            const levels = row.item!.depth;
             patches.push(...lines.slice(i, next).map(child => shiftLine(child, -levels)));
             i = next;
           }

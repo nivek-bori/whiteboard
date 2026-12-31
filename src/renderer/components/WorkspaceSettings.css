@@ -160,7 +160,7 @@
 }
 
 .wb-settings-shortcuts,
-.wb-settings-connection {
+.wb-settings-options {
   margin: 0;
   padding: 0;
   border: 1px solid var(--wb-panel-border);
@@ -211,20 +211,20 @@
 .wb-settings-fixed dl { margin-top: 7px; }
 .wb-settings-fixed kbd { font: inherit; }
 
-.wb-settings-connection {
+.wb-settings-options {
   display: grid;
   gap: 10px;
   padding: 10px;
 }
 
-.wb-settings-provider {
+.wb-settings-option {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
 
-.wb-settings-provider select {
+.wb-settings-option select {
   min-height: 29px;
   padding: 4px 9px;
   border: 1px solid var(--wb-panel-border);
@@ -235,12 +235,12 @@
   font-size: 12px;
 }
 
-.wb-settings-provider select:disabled {
+.wb-settings-option select:disabled {
   color: var(--wb-disabled-ink);
   opacity: var(--wb-disabled-opacity);
 }
 
-.wb-settings-connection > p[role='alert'] {
+.wb-settings-options > p[role='alert'] {
   margin: 0;
   color: var(--wb-warning-ink);
 }

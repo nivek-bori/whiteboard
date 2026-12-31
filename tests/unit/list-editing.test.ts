@@ -1,9 +1,9 @@
 import { expect, test } from 'vitest';
 import { appendRun, type FormatRun } from '../../src/shared/inline-format';
-import { editDeletion, editList, listItems, listLines, listMarkerSelection, normalizeListMarkers, normalizeListPrefixRange, type ListAction } from '../../src/shared/list-editing';
+import { editDeletion, editList, listItems, listLines, listMarkerSelection, normalizeListMarkers, normalizeListPrefixRange, readIndentSize, type IndentSize, type ListAction } from '../../src/shared/list-editing';
 
-function edit(text: string, action: ListAction, start = text.length, end = start, formats?: FormatRun[], backward = false) {
-  const result = editList({ text, formats, range: { start, end }, backward }, action);
+function edit(text: string, action: ListAction, start = text.length, end = start, formats?: FormatRun[], backward = false, indentSize?: IndentSize) {
+  const result = editList({ text, formats, range: { start, end }, backward }, action, indentSize);
   expect(result).not.toBeNull();
   const [patch] = result!.replacements;
   expect(text.slice(0, patch.start) + patch.text + text.slice(patch.end)).toBe(result!.text);
@@ -228,6 +228,33 @@ test('outdent preserves the relative depth of a legacy subtree and continuation'
   expect(edit(text, 'outdent', text.indexOf('Child')).text)
     .toBe('• Parent\n☑ Child\n  legacy continuation\n  • Grandchild');
   expect(edit('• Parent\n    • Child', 'outdent').text).toBe('• Parent\n• Child');
+});
+
+test.each([2, 4, 6, 8] as const)('%i spaces apply to Tab and Shift+Enter', size => {
+  const base = '• Parent\n• Child';
+  const inset = ' '.repeat(size);
+  const nested = edit(base, 'indent', base.length, base.length, undefined, false, size);
+  expect(nested.text).toBe(`• Parent\n${inset}• Child`);
+  const at = nested.text.indexOf('Child') + 2;
+  const broken = edit(nested.text, 'soft-enter', at, at, undefined, false, size);
+  expect(broken.text).toBe(`• Parent\n${inset}• Ch\n${inset}${inset}ild`);
+  expect(listLines(broken).map(line => line.prefix)).toEqual([2, size + 2, size * 2]);
+  expect(edit(broken.text, 'outdent', at, at, undefined, false, size).text).toBe(`• Parent\n• Ch\n${inset}ild`);
+});
+
+test('an existing list outdents to its actual parent after the setting changes', () => {
+  const text = '1. Parent\n    1. Child\n      ☐ Grandchild\n2. Next';
+  const at = text.indexOf('Grandchild');
+  expect(edit(text, 'backspace', at, at, undefined, false, 8).text)
+    .toBe('1. Parent\n    1. Child\n    ☐ Grandchild\n2. Next');
+  const continued = '• Parent\n        continued';
+  const afterIndent = continued.indexOf('continued');
+  expect(edit(continued, 'backspace', afterIndent, afterIndent, undefined, false, 2).text).toBe('• Parent\ncontinued');
+});
+
+test('indent size settings only accept the four supported choices', () => {
+  expect(['2', '4', '6', '8'].map(readIndentSize)).toEqual([2, 4, 6, 8]);
+  expect([null, '', '3', '10', ' 8', '0x8'].map(readIndentSize)).toEqual([4, 4, 4, 4, 4, 4]);
 });
 
 function remove(text: string, start: number, end: number) {
