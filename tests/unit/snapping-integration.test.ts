@@ -198,3 +198,19 @@ test('axis-constrained moves cannot acquire off-axis displacement from snapping'
     expect(axis === 'x' ? grouped.current!.boxes.first.y : grouped.current!.boxes.first.x).toBe(100);
   }
 });
+
+test('vertical image resizing snaps on y while preserving the opposite midpoint', () => {
+  const original = { x: 100, y: 200, text: 'Image', width: 300, image: { id: 'a'.repeat(64), w: 300, h: 200 } };
+  const item = { id: 'image', box: original, rect: { x: 100, y: 200, w: 300, h: 200 } };
+  const index = snapping.buildSnapIndex([{ x: 900, y: 100, w: 60, h: 400 }], viewport, item.rect);
+  for (const side of ['top', 'bottom'] as const) {
+    const gesture = resize(item, side);
+    gesture.snapping = { index, base: item.rect, x: { min: -limit, max: limit }, y: { min: -limit, max: limit } };
+    const aligned = alignResize(gesture, side === 'top' ? -99 : 99, false);
+    expect(aligned.current?.width).toBe(450);
+    expect(aligned.current?.x).toBe(25);
+    expect(aligned.current?.y).toBe(side === 'top' ? 100 : 200);
+    expect(aligned.snapGuides?.[0].axis).toBe('y');
+    expect(aligned.snapGuides?.[0].at).toBe(side === 'top' ? 100 : 500);
+  }
+});

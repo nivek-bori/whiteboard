@@ -62,6 +62,11 @@ test('live external change during typing keeps draft text in a copy and preserve
   const p=await interior(desk.box('What changed?'));
   await desk.page.mouse.dblclick(p.x,p.y);
   await desk.draft.fill('My uncommitted draft');
+  await expect.poll(async()=>{
+    const state=await desk.page.evaluate(()=>window.boards.start());
+    return state.dirty || state.saving;
+  }).toBe(false);
+  expect((await disk(file)).boxes.claim.text).toBe('My uncommitted draft');
   const graph=await disk(file); graph.boxes.claim.text='External agent version';
   const bytes=JSON.stringify(graph);
   await replaceFile(file,bytes);
@@ -79,6 +84,11 @@ test('Use Disk Version honors cancel and then opens the confirmed external versi
   await copyFile(templateFile,file); await desk.open(file); await expect(desk.boxes).toHaveCount(2);
   const p=await interior(desk.box('What changed?')); await desk.page.mouse.dblclick(p.x,p.y);
   await desk.draft.fill('Keep until confirmed');
+  await expect.poll(async()=>{
+    const state=await desk.page.evaluate(()=>window.boards.start());
+    return state.dirty || state.saving;
+  }).toBe(false);
+  expect((await disk(file)).boxes.claim.text).toBe('Keep until confirmed');
   const graph=await disk(file); graph.boxes.claim.text='From disk';
   await replaceFile(file,JSON.stringify(graph));
   const useDisk=desk.page.getByRole('button',{name:/use disk version/i});

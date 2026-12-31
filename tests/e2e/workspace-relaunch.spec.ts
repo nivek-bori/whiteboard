@@ -356,7 +356,11 @@ test('restores pane kinds, attachments, cameras, focus, split geometry and autho
     const explicit = join(dir, 'Explicit.whiteboard');
     await writeFile(explicit, serializeBoard({ ...board, boxes: { ...board.boxes, owner: { ...board.boxes.owner, text: 'Explicit launch' } } }));
     const launched = await app.launch(explicit);
-    await expect(launched.page.locator('[data-pane-id][data-active="true"] [data-box-id="owner"]')).toHaveText('Explicit launch');
+    await expect.poll(() => launched.app.windows().length).toBe(2);
+    const explicitWindow = new Desktop(launched.app, launched.app.windows()[1], dir);
+    await expect(explicitWindow.page.locator('[data-pane-id][data-active="true"] [data-box-id="owner"]')).toHaveText('Explicit launch');
+    await expect(pane(explicitWindow, 'graph')).toHaveCount(0);
+    await expect(launched.page.locator('[data-pane-id]')).toHaveCount(ids.length - 1);
     await expect(pane(launched, 'graph')).toHaveCount(0);
   } finally {
     await app.cleanUp();

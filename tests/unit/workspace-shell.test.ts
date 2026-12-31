@@ -35,6 +35,7 @@ const isMac = process.platform === 'darwin';
 
 describe('workspace shortcut chords', () => {
   it.each([
+    ['CommandOrControl+Shift+N', 'New Window'],
     [settingsShortcut, 'Settings'],
     ['CommandOrControl+Shift+S', 'Save As'],
     ['CommandOrControl+Z', 'Undo'],
@@ -473,6 +474,14 @@ describe('workspace shell IPC and menu', () => {
     expect(webContents.send).not.toHaveBeenCalled();
     keyDown('s', 'KeyS');
     expect(webContents.send).toHaveBeenCalledWith(channels.shortcutConsumed);
+  });
+
+  it('migrates the New Window chord without resetting unrelated custom shortcuts', () => {
+    const custom = { ...defaultShortcuts, chat: 'CommandOrControl+Shift+N', switcher: customShortcuts.switcher };
+    writeFileSync(join(profile, 'workspace-shell.json'), JSON.stringify({ shortcuts: custom }));
+    setup();
+    expect(invoke(channels.getShortcuts)).toEqual({ ...custom, chat: defaultShortcuts.chat });
+    expect(readSettings().shortcuts.switcher).toBe(customShortcuts.switcher);
   });
 
   it.skipIf(!isMac)('migrates a reserved pane-number binding without resetting unrelated custom shortcuts', () => {

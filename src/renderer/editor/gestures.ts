@@ -5,7 +5,7 @@ import { BOX_COORDINATE_LIMIT, clamp, MIN_BOX_WIDTH, type PositionedBox } from '
 import { maxBoxWidth } from '../../shared/board-image';
 
 export type Tool = 'select' | 'arrow' | 'text';
-export type HandleSide = 'left' | 'right';
+export type HandleSide = 'left' | 'right' | 'top' | 'bottom';
 
 export type Draft = {
   id: string;
@@ -59,6 +59,16 @@ export function clampCoordinate(value: number): number {
 
 export function resizeBox(gesture: ResizeGesture, dx: number): Box {
   const { original } = gesture;
+  if ((gesture.side === 'top' || gesture.side === 'bottom') && original.image) {
+    const ratio = original.image.w / original.image.h;
+    const anchor = gesture.side === 'top' ? original.y + gesture.rect.h : original.y;
+    const centerX = original.x + gesture.rect.w / 2;
+    const maxWidth = Math.min(maxBoxWidth(original), 2 * (centerX + BOX_COORDINATE_LIMIT), (gesture.side === 'top' ? anchor + BOX_COORDINATE_LIMIT : BOX_COORDINATE_LIMIT - anchor) * ratio);
+    const minWidth = Math.max(MIN_BOX_WIDTH, 2 * (centerX - BOX_COORDINATE_LIMIT));
+    const width = clamp(gesture.rect.w + (gesture.side === 'top' ? -dx : dx) * ratio, minWidth, maxWidth);
+    const height = width / ratio;
+    return { ...original, x: centerX - width / 2, y: gesture.side === 'top' ? anchor - height : anchor, width };
+  }
   if (gesture.side === 'right') {
     const width = gesture.rect.w + dx;
     return { ...original, width: clamp(width, MIN_BOX_WIDTH, maxBoxWidth(original)) };

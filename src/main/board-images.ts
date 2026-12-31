@@ -10,7 +10,7 @@ import { clearPngCache, getPng, putPng } from './png-cache';
 
 interface BoardImagesOptions {
   trusted(event: IpcMainInvokeEvent): boolean;
-  window(): BrowserWindow | null;
+  windows(): BrowserWindow[];
   documents(): BoardFile[];
 }
 
@@ -41,7 +41,7 @@ function buffer(bytes: Uint8Array) {
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length);
 }
 
-export function initBoardImages({ trusted, window, documents }: BoardImagesOptions) {
+export function initBoardImages({ trusted, windows, documents }: BoardImagesOptions) {
   useImageFolder(join(app.getPath('userData'), 'images'));
   app.on('will-quit', clearPngCache);
 
@@ -85,8 +85,9 @@ export function initBoardImages({ trusted, window, documents }: BoardImagesOptio
       if (ids.includes(id) && embeddedSize(ids) + growth > MAX_EMBEDDED_BASE64) return false;
     }
     try { await putBytes(id, replacement); } catch { return false; }
-    const target = window();
-    if (target && !target.isDestroyed()) target.webContents.send(boardImageChannels.replaced, id);
+    for (const target of windows()) {
+      if (!target.isDestroyed()) target.webContents.send(boardImageChannels.replaced, id);
+    }
     for (const source of documents()) source.imagesChanged(id);
     return true;
   });

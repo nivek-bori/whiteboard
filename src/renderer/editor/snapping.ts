@@ -62,6 +62,21 @@ export function alignResize(gesture: Resize, dx: number, bypass: boolean): Resiz
   const raw = resizeBox(gesture, dx);
   const snapping = gesture.snapping;
   if (!snapping) return { ...gesture, current: raw };
+  if ((gesture.side === 'top' || gesture.side === 'bottom') && gesture.original.image) {
+    const top = gesture.side === 'top';
+    const startEdge = top ? gesture.original.y : gesture.original.y + gesture.rect.h;
+    const edge = top ? raw.y : raw.y + raw.image!.h * raw.width! / raw.image!.w;
+    const low = resizeBox(gesture, -Infinity);
+    const high = resizeBox(gesture, Infinity);
+    const ratio = gesture.original.image.h / gesture.original.image.w;
+    const min = top ? low.y : low.y + low.width! * ratio;
+    const max = top ? high.y : high.y + high.width! * ratio;
+    const aligned = snapEdge(bypass ? null : snapping.index, edge, SNAP_SCREEN_THRESHOLD / gesture.camera.scale, {
+      min: min - edge, max: max - edge,
+    }, 'y');
+    return { ...gesture, current: aligned.dx === 0 ? raw : resizeBox(gesture, edge + aligned.dx - startEdge),
+      snapGuides: aligned.guide ? [aligned.guide] : [] };
+  }
   const right = gesture.original.x + gesture.rect.w;
   const left = gesture.side === 'left';
   const startEdge = left ? gesture.original.x : right;

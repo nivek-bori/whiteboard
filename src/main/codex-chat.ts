@@ -26,6 +26,7 @@ interface EditBase {
 }
 
 interface CodexChatOptions {
+  ipc?: Electron.IpcMain;
   modelChoice?(): ModelChoice;
   userData: string;
   window: () => BrowserWindow | null;
@@ -87,6 +88,7 @@ function sameDraftContext(draft: PendingDraft, history?: CodexExchange[]): boole
 }
 
 export function initCodexChat(options: CodexChatOptions) {
+  const ipc = options.ipc ?? ipcMain;
   const preference = join(options.userData, 'codex-chat.json');
   let custom: string | null = null;
   try {
@@ -178,13 +180,13 @@ export function initCodexChat(options: CodexChatOptions) {
     return promise;
   }
 
-  ipcMain.handle(codexChatIpc.connect, (event, token: unknown) => {
+  ipc.handle(codexChatIpc.connect, (event, token: unknown) => {
     if (!sourceFor(event, token)) throw new Error('The Whiteboard document has changed.');
     if (busy()) return connection?.connection ?? errorConnection('Wait for the current message or press Stop.');
     return connect();
   });
 
-  ipcMain.handle(codexChatIpc.chooseBinary, async (event, token: unknown): Promise<CodexConnection | null> => {
+  ipc.handle(codexChatIpc.chooseBinary, async (event, token: unknown): Promise<CodexConnection | null> => {
     const target = options.window();
     if (!sourceFor(event, token) || !target || target.isDestroyed() || busy() || choosing) return null;
     const expectedEpoch = epoch;
@@ -319,9 +321,9 @@ export function initCodexChat(options: CodexChatOptions) {
     }
   }
 
-  ipcMain.handle(codexChatIpc.send, send);
+  ipc.handle(codexChatIpc.send, send);
 
-  ipcMain.handle(codexChatIpc.applyDraft, async (event, token: unknown, id: unknown, boardPath: unknown = []): Promise<CodexDraftResult> => {
+  ipc.handle(codexChatIpc.applyDraft, async (event, token: unknown, id: unknown, boardPath: unknown = []): Promise<CodexDraftResult> => {
     const source = sourceFor(event, token);
     if (!source || !isChatBoardPath(boardPath)) return draftFailure(staleDraft);
     const thread = threads.get(chatScopeKey(source.token, boardPath));
@@ -360,7 +362,7 @@ export function initCodexChat(options: CodexChatOptions) {
     return draftFailure('Whiteboard couldn’t apply the draft. Check the current board and try applying again.');
   });
 
-  ipcMain.handle(codexChatIpc.discardDraft, (event, token: unknown, id: unknown, boardPath: unknown = []): CodexDraftResult => {
+  ipc.handle(codexChatIpc.discardDraft, (event, token: unknown, id: unknown, boardPath: unknown = []): CodexDraftResult => {
     const source = sourceFor(event, token);
     if (!source || !isChatBoardPath(boardPath)) return draftFailure(staleDraft);
     const thread = threads.get(chatScopeKey(source.token, boardPath));
@@ -370,7 +372,7 @@ export function initCodexChat(options: CodexChatOptions) {
     return { ok: true };
   });
 
-  ipcMain.handle(codexChatIpc.stop, (event, token: unknown, boardPath: unknown = []) => {
+  ipc.handle(codexChatIpc.stop, (event, token: unknown, boardPath: unknown = []) => {
     const source = sourceFor(event, token);
     if (source && isChatBoardPath(boardPath)) threads.get(chatScopeKey(source.token, boardPath))?.active?.abort();
   });
