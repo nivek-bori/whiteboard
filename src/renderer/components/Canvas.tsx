@@ -51,7 +51,7 @@ import { DraftOverlay, type DraftOverlayHandle } from './DraftOverlay';
 import { localGraph } from '../../shared/local-graph';
 import { SelectionInspector } from './SelectionInspector';
 import { RichLabel } from './RichLabel';
-import { noteNativeLineBreak, observeCheckedTodos, readRichText, selectRichRange, writeEditorText, writeRichText, type EditorRange } from '../editor/rich-text';
+import { noteNativeLineBreak, observeCheckedTodos, observeListSelection, readRichText, selectRichRange, writeEditorText, writeRichText, type EditorRange } from '../editor/rich-text';
 import { observeSpelling, type SpellingHit, type SpellingObserver } from '../editor/spelling';
 import { extendSelectionByParagraph, sameFormats, type Mark } from '../../shared/inline-format';
 import './canvas.css';
@@ -975,7 +975,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
       };
       update();
       document.addEventListener('selectionchange', update);
+      const clearListSelection = observeListSelection(rich);
       return () => {
+        clearListSelection();
         clearCheckedTodos();
         document.removeEventListener('selectionchange', update);
       };
