@@ -263,6 +263,18 @@ function outdentLevels(lines: readonly Line[], index: number, step: number) {
   return parent ? depth - parent.depth : Math.min(step, depth);
 }
 
+function indentLevels(lines: readonly Line[], previous: number, index: number, step: number) {
+  for (let i = index - 1; i > previous; i--) {
+    if (lines[i].parent === previous) return lines[i].item!.depth - lines[previous].item!.depth;
+  }
+  return step;
+}
+
+function continuationIndentWidth(line: Line) {
+  const width = /^ */.exec(line.text)![0].length;
+  return canonical.test(line.text.slice(width)) ? width - 1 : width;
+}
+
 function renumber(original: readonly Line[], intermediate: readonly Line[], map: ReturnType<typeof applyPatches>['map'], keepStarts = false) {
   const sourceByOffset = new Map(original.map((line, index) => [map(line.start, 'before'), index]));
   const identities = intermediate.map(line => sourceByOffset.get(line.start) ?? -1);
@@ -345,13 +357,21 @@ export function editList(source: Contents & { range: TextRange; backward?: boole
     const last = collapsed ? index : lines.findIndex(row => end <= row.end);
     const stop = !collapsed && lines[last].start === end ? last : last + 1;
     const delta = action === 'indent' ? 1 : -1;
+    let previousRoot = -1;
+    let levels = 0;
     for (let i = index; i < stop;) {
       const root = lines[i].item ? i : lines[i].owner;
       if (root < 0 || (delta < 0 && lines[root].item!.depth === 0)) return null;
-      if (delta > 0 && previousSibling(lines, root) < 0) return null;
+      if (delta > 0) {
+        const sibling = previousSibling(lines, root);
+        if (sibling < 0) return null;
+        if (sibling !== previousRoot) levels = indentLevels(lines, sibling, root, indentStep);
+      } else {
+        levels = -outdentLevels(lines, root, indentStep);
+      }
       const next = subtreeEnd(lines, root);
-      const levels = delta > 0 ? indentStep : -outdentLevels(lines, root, indentStep);
       patches.push(...lines.slice(root, next).map(row => shiftLine(row, levels)));
+      previousRoot = root;
       i = next;
     }
     numberSiblings = true;
@@ -366,7 +386,7 @@ export function editList(source: Contents & { range: TextRange; backward?: boole
       continuations.every(row => !row.text.trim());
 
     if (action === 'backspace' && !line.item) {
-      patches = [{ start: line.start, end: contentStart, text: '' }];
+      patches = [{ start: line.start, end: line.start + continuationIndentWidth(line), text: '' }];
     } else if (action === 'backspace' || (action === 'enter' && empty && collapsed)) {
       if (item.depth > 0) {
         const levels = outdentLevels(lines, owner, indentStep);
@@ -376,7 +396,7 @@ export function editList(source: Contents & { range: TextRange; backward?: boole
         for (let i = owner + 1; i < afterSubtree;) {
           const row = lines[i];
           if (row.owner === owner) {
-            const width = Math.min(indentSize, /^ */.exec(row.text)![0].length);
+            const width = Math.min(indentSize, continuationIndentWidth(row));
             patches.push({ start: row.start, end: empty ? row.end : row.start + width, text: '' });
             i++;
           } else {

@@ -252,6 +252,21 @@ test('an existing list outdents to its actual parent after the setting changes',
   expect(edit(continued, 'backspace', afterIndent, afterIndent, undefined, false, 2).text).toBe('• Parent\ncontinued');
 });
 
+test('indent joins an existing child level without skipping it after the setting changes', () => {
+  const text = '• Root\n  • A\n        1. Existing\n  1. B\n  2. C';
+  const at = text.indexOf('1. B');
+  const nested = edit(text, 'indent', at, text.length, undefined, false, 8);
+  expect(nested.text).toBe('• Root\n  • A\n        1. Existing\n        2. B\n        3. C');
+  expect(edit(nested.text, 'outdent', nested.range.start, nested.range.end, undefined, false, 8).text).toBe(text);
+});
+
+test('removing a parent marker after increasing the setting keeps literal continuation markers literal', () => {
+  const text = '• Parent\n     1. literal';
+  expect(edit(text, 'backspace', 2, 2, undefined, false, 8).text).toBe('Parent\n 1. literal');
+  const at = text.indexOf('1.');
+  expect(edit(text, 'backspace', at, at, undefined, false, 8).text).toBe('• Parent\n 1. literal');
+});
+
 test('indent size settings only accept the four supported choices', () => {
   expect(['2', '4', '6', '8'].map(readIndentSize)).toEqual([2, 4, 6, 8]);
   expect([null, '', '3', '10', ' 8', '0x8'].map(readIndentSize)).toEqual([4, 4, 4, 4, 4, 4]);

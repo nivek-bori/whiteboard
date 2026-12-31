@@ -34,6 +34,17 @@ test('indent size persists across windows and restart without rewriting a board'
   const { settings, size } = await editingSettings(desk.page);
   await expect(size.locator('option')).toHaveText(['2 spaces', '4 spaces', '6 spaces', '8 spaces']);
   await expect(size).toHaveValue('4');
+  await desk.page.evaluate(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'whiteboard-indent-size' && value === '6') throw new DOMException('Storage full', 'QuotaExceededError');
+      setItem.call(this, key, value);
+    };
+  });
+  await size.selectOption('6');
+  await expect(settings.getByRole('alert')).toHaveText('Couldn’t save the indent size. Try again.');
+  await expect(size).toHaveValue('4');
+  await expect(secondSettings.size).toHaveValue('4');
   await size.selectOption('8');
   await expect(secondSettings.size).toHaveValue('8');
   await settings.screenshot({ path: info.outputPath('editing-settings.png') });
@@ -45,6 +56,8 @@ test('indent size persists across windows and restart without rewriting a board'
   const closed = desk.app.waitForEvent('close');
   await desk.app.evaluate(({ app }) => { setImmediate(() => app.quit()); });
   await closed;
+  expect(await readFile(file, 'utf8')).toBe(board);
+  expect(await readFile(secondFile, 'utf8')).toBe(board);
   await withRelaunchedProfile(desk, async (reopened) => {
     const { settings, size } = await editingSettings(reopened.page);
     await expect(size).toHaveValue('8');
