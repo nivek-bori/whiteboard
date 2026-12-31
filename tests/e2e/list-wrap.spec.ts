@@ -136,9 +136,97 @@ test('wrapped list rows hang under the first word in the label and the editor', 
   assertAligned(await measure(label, prefixes));
 });
 
-test('a box narrower than the prefix keeps the plain wrap', async ({ desk }) => {
-  const { label } = await open(desk, 70);
-  const shown = await measure(label, lines.map(([prefix]) => prefix));
-  for (const row of shown.lines[4].rows.slice(1)) expect(row.left).toBeLessThan(2);
-  expect(shown.scroll).toBeLessThanOrEqual(shown.height + 1);
+test('a narrow box widens so wrapped rows still hang under the first word', async ({ desk }) => {
+  const prefixes = ['      100. ', '    ☐ '];
+  const narrow = prefixes[0] + 'W👨‍👩‍👧日本 mm wide words\n' + prefixes[1] + 'WWWW alpha';
+  const file = path.join(desk.dir, 'Narrow.whiteboard');
+  await writeFile(file, JSON.stringify({ schemaVersion: 1, boxes: {
+    label: { x: 200, y: 40, text: narrow, width: 30, formats: [{ start: narrow.indexOf('W'), end: narrow.indexOf('W') + 1, bold: true }] },
+  }, arrows: {} }));
+  await desk.open(file);
+  const label = desk.page.locator('[data-box-id="label"]');
+  await expect(label).toBeVisible();
+  const check = async (element: Locator) => {
+    const shown = await measure(element, prefixes);
+    for (const line of shown.lines) {
+      expect(line.rows.length).toBeGreaterThan(1);
+      for (const row of line.rows.slice(1)) expect(Math.abs(row.left - line.expected), row.text).toBeLessThan(1.5);
+    }
+    expect(shown.scroll).toBeLessThanOrEqual(shown.height + 1);
+    return shown.lines[0].expected;
+  };
+  const indent = await check(label);
+  const width = () => label.evaluate(element => (element as HTMLElement).offsetWidth);
+  const floor = await width();
+  expect(Math.abs(floor - indent - 36)).toBeLessThan(2);
+  await label.dblclick();
+  await check(desk.draft);
+  await desk.tool('Meta+Enter');
+  expect((await disk(file)).boxes.label.width).toBe(30);
+
+  await label.click({ position: { x: 5, y: 5 } });
+  for (const side of ['right', 'left']) {
+    const before = (await label.boundingBox())!;
+    const handle = (await desk.page.locator('[data-resize-handle="' + side + '"]').boundingBox())!;
+    const from = { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 };
+    const away = side === 'right' ? 80 : -80;
+    await drag(desk.page, from, { x: from.x + away, y: from.y });
+    await expect.poll(width).toBeGreaterThan(floor + 40);
+    const wide = (await desk.page.locator('[data-resize-handle="' + side + '"]').boundingBox())!;
+    const start = { x: wide.x + wide.width / 2, y: wide.y + wide.height / 2 };
+    await drag(desk.page, start, { x: start.x - away * 5, y: start.y });
+    await expect.poll(async () => (await disk(file)).boxes.label.width).toBe(floor);
+    const after = (await label.boundingBox())!;
+    const fixedEdge = (bounds: typeof before) => side === 'right' ? bounds.x : bounds.x + bounds.width;
+    expect(Math.abs(fixedEdge(after) - fixedEdge(before)), side + ' pivot').toBeLessThan(1.5);
+    await check(label);
+  }
+});
+
+test('IME composition on a list line commits in place and keeps the hang', async ({ desk }) => {
+  const { label } = await open(desk, 340);
+  await label.dblclick();
+  await expect(desk.draft).toBeFocused();
+  const prefixes = lines.map(([prefix]) => prefix);
+  const content = text.indexOf('  1. ') + 5;
+  await setEditorRange(desk.draft, content, content);
+  const session = await desk.page.context().newCDPSession(desk.page);
+  await desk.draft.evaluate(element => {
+    const log: string[] = [];
+    Object.assign(window, { compositionLog: log });
+    for (const type of ['compositionstart', 'compositionend']) element.addEventListener(type, () => log.push(type));
+  });
+  for (const composing of ['に', 'にほん']) {
+    await session.send('Input.imeSetComposition', { text: composing, selectionStart: composing.length, selectionEnd: composing.length });
+  }
+  await session.send('Input.insertText', { text: '日本 ' });
+  const expected = text.slice(0, content) + '日本 ' + text.slice(content);
+  await expect.poll(() => editorText(desk.draft)).toBe(expected);
+  expect(await desk.page.evaluate(() => Reflect.get(window, 'compositionLog'))).toEqual(['compositionstart', 'compositionend']);
+  expect((await readEditorSelection(desk.draft)).start).toBe(content + 3);
+  assertAligned(await measure(desk.draft, prefixes));
+  await desk.draft.press('Meta+z');
+  await expect.poll(() => editorText(desk.draft)).toBe(text);
+});
+
+test('triple-click on a one-line item selects the words without the marker', async ({ desk }) => {
+  const one = '  • only line';
+  const file = path.join(desk.dir, 'One.whiteboard');
+  await writeFile(file, JSON.stringify({ schemaVersion: 1, boxes: { label: { x: 120, y: 140, text: one, width: 400 } }, arrows: {} }));
+  await desk.open(file);
+  await desk.page.locator('[data-box-id="label"]').dblclick();
+  await expect(desk.draft).toBeFocused();
+  await desk.page.waitForTimeout(600);
+  const bounds = (await desk.draft.boundingBox())!;
+  await desk.page.mouse.click(bounds.x + 60, bounds.y + 16, { clickCount: 3 });
+  const selection = () => readEditorSelection(desk.draft).then(({ start, end }) => [start, end]);
+  await expect.poll(selection).toEqual([4, one.length]);
+  await desk.draft.press('Meta+a');
+  await expect.poll(selection).toEqual([0, one.length]);
+  const copied = await desk.draft.evaluate(element => {
+    const clipboardData = new DataTransfer();
+    element.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData }));
+    return clipboardData.getData('text/plain');
+  });
+  expect(copied).toBe(one);
 });

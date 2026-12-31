@@ -39,12 +39,12 @@ export function moveListMarkerCaret(root: HTMLElement, direction: 'left' | 'righ
   return true;
 }
 
-export function snapListPrefixSelection(root: HTMLElement, selection: Selection) {
+export function snapListPrefixSelection(root: HTMLElement, selection: Selection, clampAll = false) {
   const { text, range } = readRichText(root);
   if (!range) return;
   const nativeRange = selection.getRangeAt(0);
   const backward = !selection.isCollapsed && selection.anchorNode === nativeRange.endContainer && selection.anchorOffset === nativeRange.endOffset;
-  const snapped = normalizeListPrefixRange(text, range, backward);
+  const snapped = normalizeListPrefixRange(text, range, clampAll || backward);
   if (!snapped) return;
   selectRichRange(root, snapped, undefined, backward);
 }

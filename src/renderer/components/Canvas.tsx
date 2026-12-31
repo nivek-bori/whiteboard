@@ -1535,7 +1535,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
       changeGesture({
         ...common, kind: 'resize', id: handle.box.id,
         original: handle.box.box,
-        rect: handle.box.rect, side: handle.side,
+        rect: handle.box.rect, side: handle.side, minWidth: handle.box.minWidth,
       });
     } else if (hit) {
       const selected = selectionRef.current;
@@ -2102,6 +2102,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
                 className={className + ' wb-editor'} data-canvas-editor data-box-id={draft.isNew ? undefined : id}
                 data-board-color={box.color} data-board-font={box.font} style={{ ...boundsStyle(rect), ...hang, minWidth: Math.min(16, rect.w) }}
                 data-selection={selectedIds.has(id) ? 'true' : undefined}
+                onClick={event => { if (event.detail >= 3) snapListPrefixSelection(event.currentTarget, document.getSelection()!, true); }}
                 onCompositionStart={() => {
                   pendingEditorMenu.current = null;
                   dismissMenu(false);

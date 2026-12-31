@@ -17,7 +17,7 @@ export type Draft = {
 
 
 type ResizeGesture = {
-  kind: 'resize'; id: string; original: Box; rect: Rect; side: HandleSide; current?: Box;
+  kind: 'resize'; id: string; original: Box; rect: Rect; side: HandleSide; current?: Box; minWidth?: number;
 };
 
 export type Gesture = {
@@ -69,14 +69,15 @@ export function resizeBox(gesture: ResizeGesture, dx: number): Box {
     const height = width / ratio;
     return { ...original, x: centerX - width / 2, y: gesture.side === 'top' ? anchor - height : anchor, width };
   }
+  const floor = gesture.minWidth ?? MIN_BOX_WIDTH;
   if (gesture.side === 'right') {
     const width = gesture.rect.w + dx;
-    return { ...original, width: clamp(width, MIN_BOX_WIDTH, maxBoxWidth(original)) };
+    return { ...original, width: clamp(width, floor, maxBoxWidth(original)) };
   }
 
   const right = original.x + gesture.rect.w;
   const maxWidth = Math.min(maxBoxWidth(original), right + BOX_COORDINATE_LIMIT);
-  const minWidth = Math.max(MIN_BOX_WIDTH, right - BOX_COORDINATE_LIMIT);
+  const minWidth = Math.max(floor, right - BOX_COORDINATE_LIMIT);
   const width = clamp(gesture.rect.w - dx, minWidth, maxWidth);
   return { ...original, x: clampCoordinate(right - width), width };
 }

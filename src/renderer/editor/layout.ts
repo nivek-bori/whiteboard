@@ -11,8 +11,8 @@ export const MIN_BOX_WIDTH = 16;
 export const MAX_BOX_WIDTH = 16_384;
 export const MAX_TEXT_LENGTH = 32_768;
 
-export type PositionedBox = { id: string; box: Box; rect: Rect; hang?: HangStyle };
-type Measurement = { text: string; formats?: Box['formats']; font: BoardFont; fixedWidth?: number; w: number; h: number; hang?: HangStyle };
+export type PositionedBox = { id: string; box: Box; rect: Rect; hang?: HangStyle; minWidth?: number };
+type Measurement = { text: string; formats?: Box['formats']; font: BoardFont; fixedWidth?: number; w: number; h: number; hang?: HangStyle; minWidth?: number };
 export type BoxLayoutCache = Map<string, Measurement>;
 
 export function clamp(value: number, min: number, max: number): number {
@@ -45,14 +45,14 @@ export function measureBoxes(
       mirror.dataset.boardFont = font;
       mirror.style.width = box.width === undefined ? 'max-content' : `${box.width}px`;
       const hang = hangingIndent(mirror, box);
-      for (const name of hangProperties) mirror.style.setProperty(name, hang?.[name] ?? '');
+      for (const name of hangProperties) mirror.style.setProperty(name, hang?.style?.[name] ?? '');
       if (box.formats?.length) writeRichText(mirror, box, true);
       else mirror.textContent = displayText(box.text);
       const bounds = mirror.getBoundingClientRect();
-      size = { text: box.text, formats: box.formats, font, fixedWidth: box.width, w: box.width ?? bounds.width, h: bounds.height, hang };
+      size = { text: box.text, formats: box.formats, font, fixedWidth: box.width, w: hang?.width ?? box.width ?? bounds.width, h: bounds.height, hang: hang?.style, minWidth: hang && Math.max(MIN_BOX_WIDTH, hang.minWidth) };
       cache.set(id, size);
     }
-    return { id, box, rect: { x: box.x, y: box.y, w: size.w, h: size.h }, hang: size.hang };
+    return { id, box, rect: { x: box.x, y: box.y, w: size.w, h: size.h }, hang: size.hang, minWidth: size.minWidth };
   });
 }
 

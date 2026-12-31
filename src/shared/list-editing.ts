@@ -125,10 +125,10 @@ export function listMarkerSelection(text: string, anchor: number, focus: number,
   }
 }
 
-export function normalizeListPrefixRange(text: string, range: TextRange, backward = false): TextRange | undefined {
+export function normalizeListPrefixRange(text: string, range: TextRange, clampAll = false): TextRange | undefined {
   let { start, end } = range;
   const collapsed = start === end;
-  if (!collapsed && !backward && start === 0 && end === text.length) return;
+  if (!collapsed && !clampAll && start === 0 && end === text.length) return;
   for (const item of listItems(text)) {
     const inPrefix = (offset: number) => offset >= item.start && offset < item.contentStart;
     if (collapsed) {

@@ -25,7 +25,7 @@ The guides do not prescribe how to serialize the lists as plain text, handle an 
 | **Left/Right and Shift+Left/Right** | Never stop left of a marker. Left from the first word goes to the end of the previous line, and Right from there goes back to the first word. Option+Left from the first word does the same as Left. Other word movement stays native. |
 | **Change numbered items** | Update the affected suffix of consecutive numbered siblings. Deeper items can sit between siblings without breaking the sequence. A plain line, or a different marker type at the same level, breaks it. A new nested sequence starts at 1. Existing sequence starts and unaffected sublists are preserved. |
 
-In a fixed-width box, wrapped rows of a list item start under its first word. A soft-continuation line wraps under its own first word. A prefix that leaves less than 24 px of the box keeps the plain wrap.
+In a fixed-width box, wrapped rows of a list item start under its first word. A soft-continuation line wraps under its own first word. A list box renders at least 36 px wider than the deepest indent that needs to wrap, and width resizing stops there.
 
 The caret and selection endpoints stay right of the marker: **⌘←** stops at the first word, and **←** from there jumps to the end of the previous line (on the first line it stays put). Selections across lines still include the markers between their endpoints, and **⌘A** selects everything.
 

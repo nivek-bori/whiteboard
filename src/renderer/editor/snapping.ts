@@ -81,8 +81,8 @@ export function alignResize(gesture: Resize, dx: number, bypass: boolean): Resiz
   const left = gesture.side === 'left';
   const startEdge = left ? gesture.original.x : right;
   const edge = left ? raw.x : raw.x + raw.width!;
-  const min = left ? Math.max(-BOX_COORDINATE_LIMIT, right - maxBoxWidth(gesture.original)) : gesture.original.x + MIN_BOX_WIDTH;
-  const max = left ? Math.min(BOX_COORDINATE_LIMIT, right - MIN_BOX_WIDTH) : gesture.original.x + maxBoxWidth(gesture.original);
+  const min = left ? Math.max(-BOX_COORDINATE_LIMIT, right - maxBoxWidth(gesture.original)) : gesture.original.x + (gesture.minWidth ?? MIN_BOX_WIDTH);
+  const max = left ? Math.min(BOX_COORDINATE_LIMIT, right - (gesture.minWidth ?? MIN_BOX_WIDTH)) : gesture.original.x + maxBoxWidth(gesture.original);
   const aligned = snapEdge(bypass ? null : snapping.index, edge, SNAP_SCREEN_THRESHOLD / gesture.camera.scale, {
     min: min - edge, max: max - edge,
   });
