@@ -101,10 +101,12 @@ export class BoardHistory {
   private path: string | null;
   private closed = false;
   private retainedDocument?: string;
+  private scopeCursors?: Map<string, number>;
+  private awaitingDisk = false;
 
   constructor(directory: string, path: string | null, board: Board,
     private now: () => number = () => Date.now(), recovered?: UntitledHistoryIdentity, private readonly boardPath?: readonly string[],
-    incoming?: Board) {
+    cursorAtOpen?: number | null) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(join(directory, 'board-history.sqlite'));
     this.path = path && this.trackKey(path);
@@ -147,12 +149,17 @@ export class BoardHistory {
             : this.posedFrame(old.cursor, this.framePose(old.cursor, old.id));
           if (!sameFrame(saved, board)) old = undefined;
         }
+        if (this.path && this.boardPath?.length === 0) {
+          this.scopeCursors = new Map(this.scopedTracks(this.path).map(row => [row.key, row.cursor]));
+        }
         if (old) {
           this.track = old;
           this.setCursorBoards(old.cursor);
-          if (this.path !== null && (!incoming || !sameFrame(this.lastBoard, incoming))) {
-            this.append(board, true);
+          if (cursorAtOpen !== undefined && old.cursor !== cursorAtOpen && !sameFrame(this.lastBoard, board)) {
+            this.awaitingDisk = true;
+            return;
           }
+          if (this.path !== null) this.append(board, true);
           this.checkpoint();
         } else {
           const id = randomUUID();
@@ -183,7 +190,7 @@ export class BoardHistory {
           FROM track AS t WHERE id=?`).get(this.pose ?? null, this.track.id);
         const stale = 'History changed in another window. Reopen the board before editing its history.';
         if (!row || row.path !== this.path) throw new Error(stale);
-        if (row.cursor !== this.track.cursor || !row.same_pose) {
+        if (this.awaitingDisk || row.cursor !== this.track.cursor || !row.same_pose) {
           if (this.path === null) throw new Error(stale);
           if (!external) throw new DivergedHistory(stale);
           this.setCursorBoards(Number(row.cursor));
@@ -195,6 +202,7 @@ export class BoardHistory {
       }
       const value = op();
       this.db.exec('COMMIT');
+      if (external) this.awaitingDisk = false;
       return value;
     } catch (error) {
       if (this.db.isTransaction) this.db.exec('ROLLBACK');
@@ -385,10 +393,20 @@ export class BoardHistory {
     return this.boardPath?.length ? `${this.scopePrefix(file)}${JSON.stringify(this.boardPath)}]` : canonicalPath(file);
   }
 
-  scopedPaths(file: string): string[][] {
+  private scopedTracks(file: string) {
     const prefix = this.scopePrefix(file);
-    return this.db.prepare('SELECT path FROM track WHERE substr(path, 1, length(?)) = ?')
-      .all(prefix, prefix).map(row => JSON.parse((row.path as string).slice(prefix.length, -1)));
+    return this.db.prepare('SELECT path, cursor FROM track WHERE path >= ? AND path < ?')
+      .all(prefix, prefix + '\uffff').map(row => ({
+        key: (row.path as string).slice(prefix.length, -1), cursor: Number(row.cursor),
+      }));
+  }
+
+  scopeCursorAtOpen(path: readonly string[]) {
+    return this.scopeCursors && (this.scopeCursors.get(JSON.stringify(path)) ?? null);
+  }
+
+  scopedPaths(file: string): string[][] {
+    return this.scopedTracks(file).map(row => JSON.parse(row.key));
   }
 
   bind(destination: string) {

@@ -374,6 +374,43 @@ it.each(['Whiteboard', 'external editor'])('tracks successive subboard saves fro
   }
 });
 
+it('does not rewind a shared subboard journal when the first observed save is already behind', async () => {
+  const nested = (text: string) => setSubboard(graph('Parent'), 'x', graph(text));
+  await reopen(nested('Initial'));
+  const writer = new HistorySession(join(dir, 'profile'), file, doc.snapshot().board);
+  try {
+    writer.flush();
+    const follow = async (text: string) => {
+      writeFileSync(file, serializeBoard(nested(text)));
+      await doc.observe();
+      doc.acknowledgeReload({ ...doc.snapshot(), accepted: true, active: false });
+    };
+    writer.record(nested('First'), false);
+    writer.record(nested('Second'), false);
+    await follow('First');
+    writer.record(nested('Third'), false);
+    expect(writer.error).toBeNull();
+    await follow('Third');
+    expect(doc.history!.error).toBeNull();
+    const child = doc.history!.scope(['x']);
+    expect(child.frame).toBe(writer.scope(['x']).frame);
+    expect(child.prepare('undo')).toEqual(graph('Second'));
+  } finally {
+    writer.close();
+  }
+});
+
+it('retains the first undo step for a subboard changed while the file was closed', async () => {
+  const nested = (text: string) => setSubboard(graph('Parent'), 'x', graph(text));
+  await reopen(nested('Before closing'));
+  doc.history!.scope(['x']).flush();
+  await reopen(nested('Offline edit'));
+  writeFileSync(file, serializeBoard(nested('Live edit')));
+  await doc.observe();
+  doc.acknowledgeReload({ ...doc.snapshot(), accepted: true, active: false });
+  expect(doc.history!.scope(['x']).prepare('undo')).toEqual(graph('Offline edit'));
+});
+
 it('records accepted external reloads, and fences rejected external offers', async () => {
   doc.history!.flush();
   writeFileSync(file, JSON.stringify(graph('Outside')));

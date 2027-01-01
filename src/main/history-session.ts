@@ -23,7 +23,8 @@ export class HistorySession {
   private readonly scopes = new Map<string, { path: string[]; history: HistorySession }>();
 
   constructor(private readonly directory: string, private path: string | null, initial: Board,
-    private readonly recovered?: UntitledHistoryIdentity, private readonly boardPath: readonly string[] = []) {
+    private readonly recovered?: UntitledHistoryIdentity, private readonly boardPath: readonly string[] = [],
+    private readonly cursorAtOpen?: number | null) {
     this.board = initial;
     this.initialPath = path;
     this.initial = stripSubboards(initial);
@@ -40,7 +41,7 @@ export class HistorySession {
     if (!scope) {
       const recovered = this.recovered?.scopes?.find(entry => entry.path.join('/') === key);
       scope = { path: [...path], history: new HistorySession(this.directory,
-        this.path, stripSubboards(boardAtPath(board, path)), recovered, path) };
+        this.path, stripSubboards(boardAtPath(board, path)), recovered, path, this.store?.scopeCursorAtOpen(path)) };
       this.scopes.set(key, scope);
     }
     return scope.history;
@@ -48,11 +49,8 @@ export class HistorySession {
 
   flush(forCopy = false) {
     try {
-      if (!this.store) {
-        const first = this.pending[0];
-        const incoming = first?.type === 'record' && first.external ? first.board : undefined;
-        this.store = new BoardHistory(this.directory, this.initialPath, this.initial, undefined, this.recovered, this.boardPath, incoming);
-      }
+      this.store ??= new BoardHistory(this.directory, this.initialPath, this.initial,
+        undefined, this.recovered, this.boardPath, this.cursorAtOpen);
       while (this.pending.length) {
         const op = this.pending[0];
         try {
