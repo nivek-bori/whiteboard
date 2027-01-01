@@ -258,6 +258,30 @@ it('keeps edits in memory through a history storage failure and retries before u
   commit('One');
   expect(doc.history!.prepare('undo')).toEqual(graph('Original'));
 });
+it('catches up when another window has journaled a newer edit before its autosave lands', async () => {
+  const follower = doc.history!;
+  follower.flush();
+  const writer = new HistorySession(join(dir, 'profile'), file, doc.snapshot().board);
+  try {
+    writer.flush();
+    writer.record(graph('Save A'), false);
+    writer.record(graph('Save B'), false);
+    for (const text of ['Save A', 'Save B']) {
+      writeFileSync(file, serializeBoard(graph(text)));
+      await doc.observe();
+      doc.acknowledgeReload({ ...doc.snapshot(), accepted: true, active: false });
+    }
+    expect(follower.error).toBeNull();
+    expect(follower.frame).toBe(writer.frame);
+    expect(undoTarget()).toEqual(graph('Save A'));
+    commit('My next change');
+    expect(await doc.save()).toBe('saved');
+    expect(undoTarget()).toEqual(graph('Save B'));
+  } finally {
+    writer.close();
+  }
+});
+
 it('records accepted external reloads, and fences rejected external offers', async () => {
   doc.history!.flush();
   writeFileSync(file, JSON.stringify(graph('Outside')));

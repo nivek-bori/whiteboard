@@ -87,6 +87,8 @@ function canonicalPath(path: string) {
 interface Track { id: string; cursor: number; edits: number; checkpoint: number; time: number; checkpoint_marker: number | null; }
 interface Frame { id: number; parent: number | null; distance: number; data: Uint8Array; }
 type Marker = BoardVersion & { pose: Uint8Array | null };
+export class DivergedExternalFrame extends Error {}
+
 export interface Traversal { from: number; to: number; direction: HistoryStep; board: Board; }
 
 /** Revision data is immutable. Save As can fork the chain without duplicating old board snapshots. */
@@ -167,7 +169,7 @@ export class BoardHistory {
   private run(sql: string, ...args: SQLInputValue[]) { return this.db.prepare(sql).run(...args); }
   private insert(sql: string, ...args: SQLInputValue[]) { return Number(this.run(sql, ...args).lastInsertRowid); }
 
-  private atomic<T>(op: () => T): T {
+  private atomic<T>(op: () => T, external?: Board): T {
     const previous = this.track && { ...this.track };
     const previousBoard = this.lastBoard;
     const previousImmutable = this.immutableBoard;
@@ -175,9 +177,17 @@ export class BoardHistory {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       if (this.track) {
-        const row = this.db.prepare(`SELECT cursor,path,edits,checkpoint,time,checkpoint_marker FROM track AS t WHERE id=? AND
-          (SELECT data FROM pose WHERE track=t.id AND frame=t.cursor) IS ?`).get(this.track.id, this.pose ?? null);
-        if (row?.cursor !== this.track.cursor || row.path !== this.path) throw new Error('History changed in another window. Reopen the board before editing its history.');
+        const row = this.db.prepare(`SELECT cursor,path,edits,checkpoint,time,checkpoint_marker,
+          (SELECT data FROM pose WHERE track=t.id AND frame=t.cursor) IS ? AS same_pose
+          FROM track AS t WHERE id=?`).get(this.pose ?? null, this.track.id);
+        const stale = 'History changed in another window. Reopen the board before editing its history.';
+        if (!row || row.path !== this.path) throw new Error(stale);
+        if (row.cursor !== this.track.cursor || !row.same_pose) {
+          if (!external || this.path === null) throw new Error(stale);
+          this.setCursorBoards(Number(row.cursor));
+          if (!sameFrame(this.lastBoard, external)) throw new DivergedExternalFrame(stale);
+          this.track.cursor = Number(row.cursor);
+        }
         const { edits, checkpoint, time, checkpoint_marker } = row as unknown as Track;
         Object.assign(this.track, { edits, checkpoint, time, checkpoint_marker });
       }
@@ -267,7 +277,7 @@ export class BoardHistory {
     else this.checkpoint();
   }
 
-  record(board: Board, external = false) { this.atomic(() => this.append(board, external)); }
+  record(board: Board, external = false) { this.atomic(() => this.append(board, external), external ? board : undefined); }
 
   private checkpointDue(time: number) {
     const { edits, cursor, checkpoint, time: previous } = this.track;

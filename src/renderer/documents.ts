@@ -364,27 +364,30 @@ export class Documents {
     const doc = this.docs.get(next.token);
     if (!doc || next.sequence <= doc.state.sequence) return;
     const current = doc.local;
-    if (next.revision > current.revision) {
+    if (next.revision > current.revision && next.revision > doc.state.revision) {
       const keep = next.loadKind === 'external' && (current.active || current.generation > next.generation ||
         current.activityVersion > next.activityVersion);
-      current.revision = next.revision;
-      if (!keep) {
-        current.generation = next.generation;
-        current.board = next.board;
-        delete doc.textEdit;
-        for (const id of this.ids(next.token)) this.editor(id)?.load(next.board,false);
-        this.syncSubwindow(next.token, true);
-      }
-      if (next.loadKind === 'external') window.boards.acknowledgeReload({ ...current, accepted: !keep });
-    }
-    this.receiveSharedBoard(doc, next);
+      if (!keep) this.loadSharedBoard(doc, next);
+      if (next.loadKind === 'external') window.boards.acknowledgeReload({ ...current, revision: next.revision, accepted: !keep });
+    } else this.receiveSharedBoard(doc, next);
     doc.state = next;
     this.render();
   }
 
   private receiveSharedBoard(doc: DocumentRecord, next: WindowState) {
     const current = doc.local;
-    if (current.active || next.revision !== current.revision || next.generation <= current.generation) return;
+    if (current.active || next.revision < current.revision) return;
+    if (next.revision === current.revision) {
+      if (next.generation < current.generation) return;
+      if (next.generation === current.generation &&
+          (next.diskIssue?.kind !== 'conflict' || sameBoard(current.board, next.board))) return;
+    }
+    this.loadSharedBoard(doc, next);
+  }
+
+  private loadSharedBoard(doc: DocumentRecord, next: WindowState) {
+    const current = doc.local;
+    current.revision = next.revision;
     current.generation = next.generation;
     current.activityVersion = Math.max(current.activityVersion, next.activityVersion);
     current.board = next.board;

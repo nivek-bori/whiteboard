@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright';
 import { serializeBoard } from '../../src/shared/board';
-import { test, expect, Desktop, binary, disk } from './desktop';
+import { test, expect, Desktop, binary, disk, replaceFile } from './desktop';
 import { holdCurrentPaneSplit } from './pane-drop-helpers';
 
 async function ready(app: ElectronApplication, page: Page, dir: string) {
@@ -255,6 +255,92 @@ async function sharedWindows(desk: Desktop) {
   expect(desk.app.windows()).toHaveLength(2);
   return { second, path };
 }
+
+test('an external save reaches both windows without focus and remains undoable after one closes', async ({ desk }) => {
+  const { second, path } = await sharedWindows(desk);
+  await second.box('Shared initial').click();
+  const view = () => second.page.evaluate(async () => (await window.boards.startWorkspace()).layout.panes[0]);
+  await expect.poll(async () => (await view()).selection?.length).toBe(1);
+  const before = await view();
+  const board = await disk(path);
+  const box = Object.values(board.boxes)[0];
+  box.text = 'Replaced on disk';
+  await replaceFile(path, serializeBoard(board));
+  for (const window of [desk, second]) await expect(window.box(box.text)).toBeVisible();
+  expect(await view()).toEqual(before);
+  await close(second);
+  box.text = 'Written in place';
+  await writeFile(path, serializeBoard(board));
+  await expect(desk.box(box.text)).toBeVisible();
+  await desk.page.evaluate(async () => { await window.boardHistory.step((await window.boards.start()).token, 'undo'); });
+  await expect(desk.box('Replaced on disk')).toBeVisible();
+  await expect.poll(async () => Object.values((await disk(path)).boxes)[0].text).toBe('Replaced on disk');
+});
+
+test('Use Disk Version cannot discard an active draft from another window', async ({ desk }) => {
+  const { second, path } = await sharedWindows(desk);
+  await second.box('Shared initial').dblclick();
+  await second.draft.fill('Draft in the second window');
+  await expect.poll(async () => Object.values((await disk(path)).boxes)[0].text).toBe('Draft in the second window');
+  const board = await disk(path);
+  Object.values(board.boxes)[0].text = 'External change';
+  await replaceFile(path, serializeBoard(board));
+  const useDisk = desk.page.getByRole('button', { name: 'Use Disk Version' });
+  await expect(useDisk).toBeVisible();
+  await desk.app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async (...args: unknown[]) => {
+      const options = args.at(-1);
+      if (options && typeof options === 'object' && 'message' in options) Object.assign(dialog, { testMessage: options.message });
+      return { response: 0, checkboxChecked: false };
+    };
+  });
+  await useDisk.click();
+  await expect.poll(() => desk.app.evaluate(({ dialog }) => Reflect.get(dialog, 'testMessage'))).toMatch(/other window/i);
+  await expect(second.draft).toBeVisible();
+  await second.page.keyboard.press('Meta+Enter');
+  await expect(second.draft).toHaveCount(0);
+  await useDisk.click();
+  for (const window of [desk, second]) await expect(window.box('External change')).toBeVisible();
+});
+
+test('separate app instances follow saves in both directions and protect an active edit', async ({ desk }) => {
+  const path = await file(desk, 'Live board');
+  await desk.open(path);
+  const app = await electron.launch({
+    executablePath: binary,
+    args: ['--user-data-dir=' + join(desk.dir, 'other-profile'), '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost'],
+  });
+  try {
+    const other = await ready(app, await app.firstWindow(), desk.dir);
+    await other.page.context().setOffline(true);
+    await other.open(path);
+    await expect(other.box('Live board')).toBeVisible();
+    await desk.box('Live board').dblclick();
+    await desk.draft.fill('First save');
+    await desk.page.keyboard.press('Meta+Enter');
+    await expect(other.box('First save')).toBeVisible();
+    await other.box('First save').dblclick();
+    await other.draft.fill('Other window still typing');
+    await expect(desk.box('Other window still typing')).toBeVisible();
+    await desk.box('Other window still typing').dblclick();
+    await desk.draft.fill('Concurrent save');
+    await desk.page.keyboard.press('Meta+Enter');
+    const keep = other.page.getByRole('button', { name: /save (my |a )?copy/i });
+    await expect(keep).toBeVisible();
+    const copy = join(desk.dir, 'Preserved.whiteboard');
+    await other.chooseSave(copy);
+    await keep.click();
+    await expect.poll(async () => (await disk(copy).catch(() => null))?.boxes.a.text).toBe('Other window still typing');
+    expect((await disk(path)).boxes.a.text).toBe('Concurrent save');
+    const saved = await disk(copy);
+    saved.boxes.a.text = 'Only the copy';
+    await replaceFile(copy, serializeBoard(saved));
+    await expect(other.box('Only the copy')).toBeVisible();
+    await expect(desk.box('Concurrent save')).toBeVisible();
+  } finally {
+    await app.evaluate(({ app }) => { app.exit(); }).catch(() => {});
+  }
+});
 
 test('the switcher shares a board in the current window with live edits, undo and independent layouts', async ({ desk }, info) => {
   const { second, path } = await sharedWindows(desk);

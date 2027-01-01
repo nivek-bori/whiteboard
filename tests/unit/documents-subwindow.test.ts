@@ -173,6 +173,32 @@ describe('subwindow board routing', () => {
     expect(bridge.editorResult).toHaveBeenLastCalledWith({ id: 1, token: state.token, allowed: true });
   });
 
+  it('never labels a local edit as based on an external version the active editor declined', () => {
+    const { hub, state, bridge } = fixture();
+    hub.activity('main', state.token, true);
+    hub.receive({ ...state, sequence: 2, revision: 2, loadKind: 'external', board: emptyBoard() });
+    expect(bridge.acknowledgeReload).toHaveBeenCalledWith(expect.objectContaining({ accepted: false, revision: 2 }));
+    hub.commit('main', state.token, { ...board, boxes: { ...board.boxes, note: { x: 1, y: 2, text: 'Local' } } });
+    expect(bridge.update).toHaveBeenLastCalledWith(expect.objectContaining({ revision: state.revision }));
+  });
+
+  it('catches up when an active editor finishes after another window already accepted the reload', () => {
+    const { hub, state, parent } = fixture();
+    hub.activity('main', state.token, true);
+    hub.receive({ ...state, sequence: 2, revision: 2, loadKind: 'external', board: emptyBoard() });
+    expect(parent.editor.load).not.toHaveBeenCalled();
+    hub.activity('main', state.token, false);
+    expect(parent.editor.load).toHaveBeenCalledWith(emptyBoard(), false);
+  });
+
+  it('restores a declined external offer to the idle window even at the same generation', () => {
+    const { hub, state, parent } = fixture();
+    const offer = { ...state, sequence: 2, revision: 2, loadKind: 'external' as const, board: emptyBoard() };
+    hub.receive(offer);
+    hub.receive({ ...offer, sequence: 3, board, diskIssue: { kind: 'conflict', message: 'Local edit in progress' } });
+    expect(parent.editor.load).toHaveBeenLastCalledWith(board, false);
+  });
+
   it('loads external contents through the appropriate ports and keeps a deleted owner pane independent', () => {
     const { hub, state, parent, child } = fixture();
     const rewritten = structuredClone(board);

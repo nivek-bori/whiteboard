@@ -29,6 +29,8 @@ describe('shared window editors', () => {
     editors.update(source, 1, update(source, true));
     editors.update(source, 2, update(source, true));
     editors.update(source, 1, update(source, false));
+    expect(editors.active(source, 1)).toBe(true);
+    expect(editors.active(source, 2)).toBe(false);
     expect(source.blocksCodexEdits).toBe(true);
     editors.detach(source, 1);
     expect(source.blocksCodexEdits).toBe(true);

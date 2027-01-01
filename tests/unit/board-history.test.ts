@@ -170,6 +170,21 @@ it('keeps old destination snapshots when replacing another board and guards mark
   expect(() => isolated.preview(fresh.list()[0].id)).toThrow();
 });
 
+it('follows a matching external save in the same history without adding a duplicate step', () => {
+  const first = open();
+  const second = open();
+  first.record(fixture(1));
+  expect(() => second.record(fixture(2), true)).toThrow(/another window/);
+  second.record(fixture(1), true);
+  expect(second.currentFrame).toBe(first.currentFrame);
+  expect(step(second, 'undo')).toBe('0');
+  first.record(fixture(0), true);
+  expect(step(first, 'redo')).toBe('1');
+  first.record(fixture(2));
+  second.record(fixture(2), true);
+  expect(step(second, 'undo')).toBe('1');
+});
+
 it('rejects a stale writer without damaging redo', () => {
   const first = open(); const stale = open();
   first.record(fixture(1));

@@ -40,8 +40,8 @@ export class WindowEditors {
     source.acknowledgeReload({ ...response, active: this.active(source), activityVersion: source.snapshot().activityVersion });
   }
 
-  private active(source: BoardFile) {
-    return [...(this.clients.get(source)?.values() ?? [])].some(Boolean);
+  active(source: BoardFile, except?: number) {
+    return [...(this.clients.get(source) ?? [])].some(([client, active]) => client !== except && active);
   }
 
   private activity(source: BoardFile, client: number, active: boolean) {

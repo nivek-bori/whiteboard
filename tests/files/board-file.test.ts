@@ -1,5 +1,5 @@
-import { chmod, link, lstat, mkdtemp, open, readFile, readdir, rename, rm, unlink, writeFile } from 'node:fs/promises';
-import { renameSync, writeFileSync } from 'node:fs';
+import { chmod, link, lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, unlink, writeFile } from 'node:fs/promises';
+import { constants, renameSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -9,6 +9,7 @@ import { BoardFile, captureDestination, readBoardFile, replaceBoardFile, TargetC
 import { HistorySession } from '../../src/main/history-session';
 import { BoardHistory } from '../../src/main/board-history';
 import { parseBoard, parseBoardFile, serializeBoard } from '../../src/shared/board';
+import * as imageStore from '../../src/main/image-store';
 import { addImage, putBytes, readImage, useImageFolder } from '../../src/main/image-store';
 import { jpegHeader, png } from '../fixtures/image-bytes';
 import type { Board } from '../../src/shared/board';
@@ -92,6 +93,70 @@ describe('board file lifecycle', () => {
     expect(history.prepare('undo')).toEqual(board('First preview'));
     expect(await source.save()).toBe('saved');
     expect(await readFile(original, 'utf8')).toBe(bytes('Latest typing'));
+  });
+
+  it('catches an external save between the original read and watcher attachment', async () => {
+    const source = await openDocument();
+    await replaceExternally(original, bytes('During open'));
+    source.startWatching();
+    await vi.waitFor(() => expect(source.snapshot().board).toEqual(board('During open')), { timeout: 2000 });
+  });
+
+  it('survives a replaced parent directory without needing a focus event', async () => {
+    const folder = join(directory, 'folder');
+    const path = join(folder, 'board.whiteboard');
+    await mkdir(folder);
+    await writeFile(path, bytes('Initial'));
+    const source = await openDocument(path);
+    source.startWatching();
+    await rename(folder, join(directory, 'old'));
+    await mkdir(folder);
+    await writeFile(path, bytes('Initial'));
+    await source.observe();
+    await writeFile(path, bytes('New directory'));
+    await vi.waitFor(() => expect(source.snapshot().board).toEqual(board('New directory')), { timeout: 3000 });
+  });
+
+  it('publishes one of two simultaneous saves from the same disk revision', async () => {
+    const destination = await captureDestination(original);
+    const writes = ['Left', 'Right'].map(text => replaceBoardFile(destination, Buffer.from(bytes(text))));
+    const results = await Promise.allSettled(writes);
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.find(result => result.status === 'rejected')?.reason).toBeInstanceOf(TargetChanged);
+    expect([bytes('Left'), bytes('Right')]).toContain(await readFile(original, 'utf8'));
+    expect(await readdir(directory)).toEqual(['original.whiteboard']);
+  });
+
+  it.runIf(process.platform === 'darwin')('leaves a locked file untouched with a retryable error instead of an autosave loop', async () => {
+    const source = await openDocument();
+    const lock = await open(original, constants.O_RDONLY | constants.O_NONBLOCK | 0x20);
+    try {
+      edit(source, 'Waiting for lock');
+      await vi.waitFor(() => expect(source.snapshot().saveError).toMatch(/using this file/));
+      expect(source.dirty).toBe(true);
+      expect(await readFile(original, 'utf8')).toBe(bytes('Initial'));
+    } finally {
+      await lock.close();
+    }
+    expect(await source.retry()).toBe('saved');
+    expect(await readFile(original, 'utf8')).toBe(bytes('Waiting for lock'));
+  });
+
+  it('publishes only the latest version if the file changes while images are decoding', async () => {
+    const seen: string[] = [];
+    const source = await openDocument(original, file => seen.push(file.snapshot().board.boxes.claim.text));
+    await replaceExternally(original, bytes('Out of date'));
+    const decode = vi.spyOn(imageStore, 'decodeImages').mockImplementationOnce(async () => {
+      await replaceExternally(original, bytes('Latest save'));
+      return new Map();
+    });
+    try {
+      await source.observe();
+      expect(seen).toEqual(['Latest save']);
+      expect(source.snapshot().revision).toBe(1);
+    } finally {
+      decode.mockRestore();
+    }
   });
 
   it('watches successive rename replacements without writing a normalized copy', async () => {
@@ -316,6 +381,38 @@ describe('board file lifecycle', () => {
     expect(source.snapshot().board.boxes.claim.text).toBe('Late edit');
     expect(await source.save()).toBe('blocked');
     expect(await readFile(original, 'utf8')).toBe(bytes('External'));
+  });
+
+  it('keeps a conflict through a partial replacement and never closes an overwritten preview as clean', async () => {
+    const source = await openDocument();
+    edit(source, 'Autosaved preview', true);
+    await source.observe();
+    expect(source.dirty).toBe(false);
+    await replaceExternally(original, bytes('First change'));
+    await source.observe();
+    source.applyEditorUpdate({ ...source.snapshot(), active: false, activityVersion: 2, board: undefined });
+    await writeFile(original, '{');
+    await source.observe();
+    expect(source.snapshot().diskIssue?.kind).toBe('unavailable');
+    await writeFile(original, bytes('Complete change'));
+    await source.observe();
+    expect(source.snapshot()).toMatchObject({ dirty: true, diskIssue: { kind: 'conflict' }, board: board('Autosaved preview') });
+    expect(await source.save()).toBe('blocked');
+    expect(await readFile(original, 'utf8')).toBe(bytes('Complete change'));
+  });
+
+  it('keeps edits made after the use-disk confirmation opened', async () => {
+    const source = await openDocument();
+    const resume = source.pauseAutosave();
+    edit(source, 'Local change');
+    await replaceExternally(original, bytes('Other window'));
+    await source.observe();
+    const confirmed = source.snapshot();
+    edit(source, 'Newer local change');
+    expect(await source.useDisk(confirmed)).toBe(false);
+    expect(source.hasConflict).toBe(true);
+    expect(source.snapshot().board).toEqual(board('Newer local change'));
+    resume();
   });
 
   it('uses the latest validated disk revision only when explicitly requested', async () => {

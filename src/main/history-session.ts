@@ -2,7 +2,7 @@ import { type Board } from '../shared/board';
 import type { HistoryStep } from '../shared/board-history';
 import { boardAtPath, sameStructure, setBoardAtPath, stripSubboards, subboardPaths } from '../shared/subboard';
 import type { UntitledHistoryIdentity } from '../shared/workspace-session';
-import { BoardHistory, type Traversal } from './board-history';
+import { BoardHistory, DivergedExternalFrame, type Traversal } from './board-history';
 
 type Change =
   | { type: 'record'; board: Board; external: boolean }
@@ -50,8 +50,13 @@ export class HistorySession {
       this.store ??= new BoardHistory(this.directory, this.initialPath, this.initial, undefined, this.recovered, this.boardPath);
       while (this.pending.length) {
         const op = this.pending[0];
-        if (op.type === 'record') this.store.record(op.board, op.external);
-        else if (op.type === 'move') this.store.move(op.step);
+        if (op.type === 'record') {
+          try { this.store.record(op.board, op.external); }
+          catch (error) {
+            const next = this.pending[1];
+            if (!(error instanceof DivergedExternalFrame) || !op.external || next?.type !== 'record' || !next.external) throw error;
+          }
+        } else if (op.type === 'move') this.store.move(op.step);
         else if (op.type === 'move-path') this.store.movePath(op.destination);
         else this.store.bind(op.destination);
         this.pending.shift();
