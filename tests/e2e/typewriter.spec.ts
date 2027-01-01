@@ -94,7 +94,7 @@ test('typewriter preserves typed markers and permits additive list changes', asy
   await desk.draft.press('Enter');
   await desk.draft.press('Tab');
   await desk.draft.pressSequentially('Nested');
-  await expect.poll(() => editorText(desk.draft)).toContain('    • Nested');
+  await expect.poll(() => editorText(desk.draft)).toContain('\t• Nested');
 });
 
 test('IME candidates can change their new buffer but cannot replace pre-existing text', async ({ desk }) => {

@@ -1,9 +1,9 @@
 import { expect, test } from 'vitest';
 import { appendRun, type FormatRun } from '../../src/shared/inline-format';
-import { editDeletion, editList, listItems, listLines, listMarkerSelection, normalizeListMarkers, normalizeListPrefixRange, readIndentSize, type IndentSize, type ListAction } from '../../src/shared/list-editing';
+import { editDeletion, editList, listItems, listLines, listMarkerSelection, normalizeListMarkers, normalizeListPrefixRange, projectListIndents, readIndentSize, type ListAction } from '../../src/shared/list-editing';
 
-function edit(text: string, action: ListAction, start = text.length, end = start, formats?: FormatRun[], backward = false, indentSize?: IndentSize) {
-  const result = editList({ text, formats, range: { start, end }, backward }, action, indentSize);
+function edit(text: string, action: ListAction, start = text.length, end = start, formats?: FormatRun[], backward = false, indentation?: 'legacy' | 'tabs') {
+  const result = editList({ text, formats, range: { start, end }, backward }, action, indentation);
   expect(result).not.toBeNull();
   const [patch] = result!.replacements;
   expect(text.slice(0, patch.start) + patch.text + text.slice(patch.end)).toBe(result!.text);
@@ -230,41 +230,50 @@ test('outdent preserves the relative depth of a legacy subtree and continuation'
   expect(edit('• Parent\n    • Child', 'outdent').text).toBe('• Parent\n• Child');
 });
 
-test.each([2, 4, 6, 8] as const)('%i spaces apply to Tab and Shift+Enter', size => {
+test('Tab, Shift+Enter and Shift+Tab use semantic indent levels', () => {
   const base = '• Parent\n• Child';
-  const inset = ' '.repeat(size);
-  const nested = edit(base, 'indent', base.length, base.length, undefined, false, size);
-  expect(nested.text).toBe(`• Parent\n${inset}• Child`);
+  const nested = edit(base, 'indent', base.length, base.length, undefined, false, 'tabs');
+  expect(nested.text).toBe('• Parent\n\t• Child');
   const at = nested.text.indexOf('Child') + 2;
-  const broken = edit(nested.text, 'soft-enter', at, at, undefined, false, size);
-  expect(broken.text).toBe(`• Parent\n${inset}• Ch\n${inset}${inset}ild`);
-  expect(listLines(broken).map(line => line.prefix)).toEqual([2, size + 2, size * 2]);
-  expect(edit(broken.text, 'outdent', at, at, undefined, false, size).text).toBe(`• Parent\n• Ch\n${inset}ild`);
+  const broken = edit(nested.text, 'soft-enter', at, at, undefined, false, 'tabs');
+  expect(broken.text).toBe('• Parent\n\t• Ch\n\t\tild');
+  expect(listLines(broken).map(line => line.prefix)).toEqual([2, 3, 2]);
+  expect(edit(broken.text, 'outdent', at, at, undefined, false, 'tabs').text).toBe('• Parent\n• Ch\n\tild');
 });
 
-test('an existing list outdents to its actual parent after the setting changes', () => {
-  const text = '1. Parent\n    1. Child\n      ☐ Grandchild\n2. Next';
+test('a projected list outdents to its actual parent', () => {
+  const text = projectListIndents({ text: '1. Parent\n    1. Child\n      ☐ Grandchild\n2. Next' }).contents.text;
   const at = text.indexOf('Grandchild');
-  expect(edit(text, 'backspace', at, at, undefined, false, 8).text)
-    .toBe('1. Parent\n    1. Child\n    ☐ Grandchild\n2. Next');
-  const continued = '• Parent\n        continued';
-  const afterIndent = continued.indexOf('continued');
-  expect(edit(continued, 'backspace', afterIndent, afterIndent, undefined, false, 2).text).toBe('• Parent\ncontinued');
+  expect(edit(text, 'backspace', at, at, undefined, false, 'tabs').text)
+    .toBe('1. Parent\n\t1. Child\n\t☐ Grandchild\n2. Next');
 });
 
-test('indent joins an existing child level without skipping it after the setting changes', () => {
-  const text = '• Root\n  • A\n        1. Existing\n  1. B\n  2. C';
+test('indent joins an existing child level without skipping it', () => {
+  const text = '• Root\n\t• A\n\t\t\t1. Existing\n\t1. B\n\t2. C';
   const at = text.indexOf('1. B');
-  const nested = edit(text, 'indent', at, text.length, undefined, false, 8);
-  expect(nested.text).toBe('• Root\n  • A\n        1. Existing\n        2. B\n        3. C');
-  expect(edit(nested.text, 'outdent', nested.range.start, nested.range.end, undefined, false, 8).text).toBe(text);
+  const nested = edit(text, 'indent', at, text.length, undefined, false, 'tabs');
+  expect(nested.text).toBe('• Root\n\t• A\n\t\t\t1. Existing\n\t\t\t2. B\n\t\t\t3. C');
+  expect(edit(nested.text, 'outdent', nested.range.start, nested.range.end, undefined, false, 'tabs').text).toBe(text);
 });
 
-test('removing a parent marker after increasing the setting keeps literal continuation markers literal', () => {
-  const text = '• Parent\n     1. literal';
-  expect(edit(text, 'backspace', 2, 2, undefined, false, 8).text).toBe('Parent\n 1. literal');
+test('removing indentation keeps a literal continuation marker literal', () => {
+  const text = projectListIndents({ text: '• Parent\n     1. literal' }).contents.text;
+  expect(text).toBe('• Parent\n\t 1. literal');
+  expect(edit(text, 'backspace', 2, 2, undefined, false, 'tabs').text).toBe('Parent\n 1. literal');
   const at = text.indexOf('1.');
-  expect(edit(text, 'backspace', at, at, undefined, false, 8).text).toBe('• Parent\n 1. literal');
+  expect(edit(text, 'backspace', at, at, undefined, false, 'tabs').text).toBe('• Parent\n 1. literal');
+});
+
+test('legacy projection preserves marker order, formats, literal text and source offsets', () => {
+  const text = '• Root\n    1. One\n        continuation\n  ☑ Two\n\n    ordinary spaces\n```\n    • code\n```';
+  const start = text.indexOf('Two');
+  const source = { text, formats: [{ start, end: start + 3, bold: true as const }] };
+  const projection = projectListIndents(source);
+  const projected = '• Root\n\t\t1. One\n\t\t\tcontinuation\n\t☑ Two\n\n    ordinary spaces\n```\n    • code\n```';
+  expect(projection.contents).toEqual({ text: projected,
+    formats: [{ start: projected.indexOf('Two'), end: projected.indexOf('Two') + 3, bold: true }] });
+  expect(projection.map(projected.indexOf('☑'), 'after', 'after')).toBe(text.indexOf('☑'));
+  expect(projectListIndents(projection.contents).contents).toEqual(projection.contents);
 });
 
 test('indent size settings only accept the four supported choices', () => {

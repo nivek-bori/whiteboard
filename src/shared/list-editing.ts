@@ -38,6 +38,8 @@ type Line = TextRange & {
 };
 
 const indent = '  ';
+const completeIndent = /^(?:  |\t)*$/;
+const leadingIndent = /^[ \t]*/;
 export const indentSizes = [2, 4, 6, 8] as const;
 export type IndentSize = typeof indentSizes[number];
 const defaultIndentSize: IndentSize = 4;
@@ -46,11 +48,15 @@ export function readIndentSize(value: string | null): IndentSize {
   return indentSizes.find(size => String(size) === value) ?? defaultIndentSize;
 }
 
-const canonical = /^((?:  )*)(•|☐|☑|[1-9]\d*\.) /;
-const markdown = /^((?:  )*)(?:[-*+] (\[[ xX]?\]) |(\[[ xX]?\]|[-*+]) )/;
-const typed = /^((?:  )*)(?:(?:[-*+•] )?(\[[ xX]?\])|([-*+]|1\.))$/;
+const canonical = /^((?:  |\t)*)(•|☐|☑|[1-9]\d*\.) /;
+const markdown = /^((?:  |\t)*)(?:[-*+] (\[[ xX]?\]) |(\[[ xX]?\]|[-*+]) )/;
+const typed = /^((?:  |\t)*)(?:(?:[-*+•] )?(\[[ xX]?\])|([-*+]|1\.))$/;
 const fenceMarker = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
 const maxLength = boardSchema.$defs.box.properties.text.maxLength;
+
+function indentDepth(prefix: string) {
+  return (prefix.match(/  |\t/g) ?? []).length;
+}
 
 function readLines(text: string, markdownFragment = false): Line[] {
   const lines: Line[] = [];
@@ -63,8 +69,8 @@ function readLines(text: string, markdownFragment = false): Line[] {
     const value = text.slice(start, end);
     const line: Line = { start, end, text: value, fenced: false, owner: -1, parent: -1, previous: -1, first: -1 };
     const delimiter = fenceMarker.exec(value);
-    const continuation = owner >= 0 && value.startsWith(indent.repeat(lines[owner].item!.depth + 1));
-    if (fence || (delimiter && (markdownFragment || !continuation || delimiter[1].length % indent.length === 0))) {
+    const continuation = owner >= 0 && indentDepth(leadingIndent.exec(value)![0]) > lines[owner].item!.depth;
+    if (fence || (delimiter && (markdownFragment || !continuation || completeIndent.test(delimiter[1])))) {
       line.fenced = true;
       if (!fence) fence = delimiter![2];
       else if (delimiter && delimiter[2][0] === fence[0] && delimiter[2].length >= fence.length && !delimiter[3].trim()) fence = undefined;
@@ -72,7 +78,7 @@ function readLines(text: string, markdownFragment = false): Line[] {
       const match = canonical.exec(value);
       if (match) {
         const [, spaces, marker] = match;
-        const depth = spaces.length / indent.length;
+        const depth = indentDepth(spaces);
         const kind = marker === '•' ? 'bullet' : marker.endsWith('.') ? 'number' : 'todo';
         const item: ListItem = { kind, depth, start, end, markerStart: start + spaces.length, contentStart: start + match[0].length };
         if (kind === 'number') item.number = marker.slice(0, -1);
@@ -214,6 +220,40 @@ function applyPatches(source: Contents, patches: readonly Patch[]) {
   return { contents: { text: parts.join(''), formats: formats.length ? formats : undefined }, map };
 }
 
+export function projectListIndents(source: Contents): { contents: Contents; map: ReturnType<typeof applyPatches>['map'] } {
+  const lines = readLines(source.text);
+  const patches: Patch[] = [];
+  for (let first = 0; first < lines.length;) {
+    if (!lines[first].item) { first++; continue; }
+    let last = first + 1;
+    while (last < lines.length && (lines[last].item || lines[last].owner >= 0)) last++;
+    const group = lines.slice(first, last);
+    const hasTabs = group.some(line => leadingIndent.exec(line.text)![0].includes('\t'));
+    const depths = [...new Set([0, ...group.flatMap(line => line.item ? [line.item.depth] : [])])].sort((a, b) => a - b);
+    const displayDepth = new Map(depths.map((depth, index) => [depth, hasTabs ? depth : index]));
+    for (const line of group) {
+      const item = line.item ?? lines[line.owner].item!;
+      const width = item.markerStart - item.start;
+      const depth = displayDepth.get(item.depth)!;
+      const before = line.item ? line.text.slice(0, width) : leadingIndent.exec(line.text)![0];
+      let after = '\t'.repeat(depth);
+      if (!line.item) {
+        if (before.includes('\t')) {
+          const tabs = /^\t*/.exec(before)![0].length;
+          if (tabs && !before.slice(tabs).includes('\t')) after += '\t'.repeat(Math.max(1, tabs - item.depth)) + before.slice(tabs);
+          else after += '\t'.repeat(Math.max(1, indentDepth(before) - item.depth)) + before.replace(/  |\t/g, '');
+        } else {
+          const extra = before.length - width;
+          after += '\t' + before.slice(width + Math.min(defaultIndentSize, extra - extra % indent.length));
+        }
+      }
+      if (before !== after) patches.push({ start: line.start, end: line.start + before.length, text: after, inherit: true });
+    }
+    first = last;
+  }
+  return patches.length ? applyPatches(source, patches) : { contents: source, map: (offset: number) => offset };
+}
+
 function todoMarker(value: string) {
   return /x/i.test(value) ? '☑' : '☐';
 }
@@ -231,8 +271,10 @@ export function normalizeListMarkers(source: Contents): Output {
   return applyPatches(source, patches).contents;
 }
 
-function shiftLine(line: Line, delta: number): Patch {
-  return { start: line.start, end: line.start + Math.max(0, -delta) * indent.length, text: indent.repeat(Math.max(0, delta)) };
+function shiftLine(line: Line, delta: number, unit: string): Patch {
+  const tokens = leadingIndent.exec(line.text)![0].match(/  |\t/g) ?? [];
+  const removed = tokens.slice(0, Math.max(0, -delta)).join('').length;
+  return { start: line.start, end: line.start + removed, text: unit.repeat(Math.max(0, delta)) };
 }
 
 function subtreeEnd(lines: readonly Line[], index: number) {
@@ -271,7 +313,7 @@ function indentLevels(lines: readonly Line[], previous: number, index: number, s
 }
 
 function continuationIndentWidth(line: Line) {
-  const width = /^ */.exec(line.text)![0].length;
+  const width = leadingIndent.exec(line.text)![0].length;
   return canonical.test(line.text.slice(width)) ? width - 1 : width;
 }
 
@@ -323,7 +365,7 @@ function validOffset(text: string, offset: number) {
 }
 
 export function editList(source: Contents & { range: TextRange; backward?: boolean; composing?: boolean }, action: ListAction,
-  indentSize: IndentSize = defaultIndentSize): ListEdit | null {
+  indentation: 'legacy' | 'tabs' = 'legacy'): ListEdit | null {
   const { text, range } = source;
   const { start, end } = range;
   if (source.composing || end < start || !validOffset(text, start) || !validOffset(text, end)) return null;
@@ -334,8 +376,9 @@ export function editList(source: Contents & { range: TextRange; backward?: boole
   const owner = line.item ? index : line.owner;
   const item = lines[owner]?.item;
   const collapsed = start === end;
-  const indentStep = indentSize / indent.length;
-  const contentStart = line.item?.contentStart ?? line.start + /^ */.exec(line.text)![0].length;
+  const unit = indentation === 'tabs' ? '\t' : indent;
+  const indentStep = indentation === 'tabs' ? 1 : defaultIndentSize / indent.length;
+  const contentStart = line.item?.contentStart ?? line.start + leadingIndent.exec(line.text)![0].length;
   let patches: Patch[] = [];
   let caret: { offset: number; inserted: number } | undefined;
   let numberSiblings = false;
@@ -370,7 +413,7 @@ export function editList(source: Contents & { range: TextRange; backward?: boole
         levels = -outdentLevels(lines, root, indentStep);
       }
       const next = subtreeEnd(lines, root);
-      patches.push(...lines.slice(root, next).map(row => shiftLine(row, levels)));
+      patches.push(...lines.slice(root, next).map(row => shiftLine(row, levels, unit)));
       previousRoot = root;
       i = next;
     }
@@ -390,19 +433,19 @@ export function editList(source: Contents & { range: TextRange; backward?: boole
     } else if (action === 'backspace' || (action === 'enter' && empty && collapsed)) {
       if (item.depth > 0) {
         const levels = outdentLevels(lines, owner, indentStep);
-        patches = lines.slice(owner, afterSubtree).map(row => shiftLine(row, -levels));
+        patches = lines.slice(owner, afterSubtree).map(row => shiftLine(row, -levels, unit));
       } else {
         patches = [{ start: item.start, end: empty ? item.end : item.contentStart, text: '' }];
         for (let i = owner + 1; i < afterSubtree;) {
           const row = lines[i];
           if (row.owner === owner) {
-            const width = Math.min(indentSize, continuationIndentWidth(row));
+            const width = Math.min(unit.length * indentStep, continuationIndentWidth(row));
             patches.push({ start: row.start, end: empty ? row.end : row.start + width, text: '' });
             i++;
           } else {
             const next = subtreeEnd(lines, i);
             const levels = row.item!.depth;
-            patches.push(...lines.slice(i, next).map(child => shiftLine(child, -levels)));
+            patches.push(...lines.slice(i, next).map(child => shiftLine(child, -levels, unit)));
             i = next;
           }
         }
@@ -410,10 +453,10 @@ export function editList(source: Contents & { range: TextRange; backward?: boole
       numberSiblings = true;
     } else {
       const soft = action === 'soft-enter';
-      const spaces = indent.repeat(item.depth + (soft ? indentStep : 0));
+      const spaces = text.slice(item.start, item.markerStart) + (soft ? unit.repeat(indentStep) : '');
       const nextLine = spaces + text.slice(end, line.end);
       const delimiter = soft ? fenceMarker.exec(nextLine) : null;
-      const ambiguous = soft && (canonical.test(nextLine) || (delimiter && delimiter[1].length % indent.length === 0));
+      const ambiguous = soft && (canonical.test(nextLine) || (delimiter && completeIndent.test(delimiter[1])));
       const marker = soft ? (ambiguous ? ' ' : '') :
         item.kind === 'number' ? '1. ' : item.kind === 'todo' ? '☐ ' : '• ';
       const replacement = `\n${spaces}${marker}`;

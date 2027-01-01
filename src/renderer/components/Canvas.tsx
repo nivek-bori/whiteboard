@@ -19,7 +19,7 @@ import { convertMarkdown, insertMarkdown, type FormattedText } from '../../share
 import { substituteEmDashes } from '../../shared/text-substitution';
 import { preservesText, typewriterAllowsInput } from '../../shared/typewriter';
 import { getTextWidthState, type SpellingContext, type TextWidthState } from '../../shared/workspace-shell';
-import { editDeletion, editList, listItems, normalizeListMarkers, normalizeListPrefixRange, type IndentSize, type ListAction, type ListEdit } from '../../shared/list-editing';
+import { editDeletion, editList, listItems, normalizeListMarkers, normalizeListPrefixRange, projectListIndents, type IndentSize, type ListAction, type ListEdit } from '../../shared/list-editing';
 import type { PaneViewState } from '../../shared/workspace-session';
 import { applyListInput, moveListMarkerCaret, snapListPrefixSelection } from '../editor/list-input';
 import type { BoardStyle } from '../../shared/board-style';
@@ -51,7 +51,7 @@ import { DraftOverlay, type DraftOverlayHandle } from './DraftOverlay';
 import { localGraph } from '../../shared/local-graph';
 import { SelectionInspector } from './SelectionInspector';
 import { RichLabel } from './RichLabel';
-import { noteNativeLineBreak, observeCheckedTodos, observeListSelection, readRichText, selectRichRange, writeEditorText, writeRichText, type EditorRange } from '../editor/rich-text';
+import { listDisplayBox, noteNativeLineBreak, observeCheckedTodos, observeListSelection, readRichText, selectRichRange, writeEditorText, writeRichText, type EditorRange } from '../editor/rich-text';
 import { observeSpelling, type SpellingHit, type SpellingObserver } from '../editor/spelling';
 import { extendSelectionByParagraph, sameFormats, type Mark } from '../../shared/inline-format';
 import './canvas.css';
@@ -402,7 +402,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     if (next && !draftRef.current) {
       stopCameraAnimation();
       clipboardVersion.current += 1;
-      next = { ...next, session: crypto.randomUUID(), original: next.isNew ? undefined : boardRef.current.boxes[next.id] };
+      const box = listDisplayBox(next.box);
+      next = { ...next, box, session: crypto.randomUUID(), original: next.isNew ? undefined : boardRef.current.boxes[next.id],
+        originalDisplay: box === next.box ? undefined : box };
     }
     if (!next) {
       savedRichSelection.current = null;
@@ -442,9 +444,12 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     if (!isValidDraftLength(editing.box.text)) return true;
     if (!editing.box.text.trim()) return true;
     const previous = boardRef.current;
+    const display = editing.originalDisplay;
+    const content = display && editing.box.text === display.text && sameFormats(editing.box.formats, display.formats)
+      ? editing.original ?? editing.box : editing.box;
     try {
       const next = Object.hasOwn(previous.boxes, editing.id)
-        ? updateBox(previous, editing.id, { text: editing.box.text, formats: editing.box.formats,
+        ? updateBox(previous, editing.id, { text: content.text, formats: content.formats,
           color: editing.box.color, font: editing.box.font, width: editing.box.width })
         : editing.isNew ? addBox(previous, editing.id, editing.box) : previous;
       return commit(next, editing.session);
@@ -613,13 +618,15 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
       ? normalizeListMarkers({ text: before + source }).text.slice(normalizeListMarkers({ text: before }).text.length)
       : source;
     const formatted = substituteEmDashes(original ?? convertMarkdown(normalized));
-    const inserted = insertMarkdown(contents, range, source, formatted, mode);
+    const projected = startsParagraph ? projectListIndents(formatted).contents : formatted;
+    const portable = { text: projected.text, formats: projected.formats?.slice() };
+    const inserted = insertMarkdown(contents, range, source, portable, mode);
     if (!inserted) {
       showOperationError('This paste exceeds the text limit or has an invalid selection.');
       return;
     }
     setOperationError(null);
-    if (rich) pasteRichMarkdown(rich, source, range, formatted, mode);
+    if (rich) pasteRichMarkdown(rich, source, range, portable, mode);
   }
 
   function copyEditor(event: ReactClipboardEvent<HTMLElement>): boolean {
@@ -697,7 +704,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     const contents = readRichText(rich);
     if (!contents.range) return false;
     const backward = editorSelectionIsBackward();
-    const next = editList({ ...contents, range: contents.range, backward }, action, indentSize);
+    const next = editList({ ...contents, range: contents.range, backward }, action, 'tabs');
     return !!next && applyList(rich, contents, contents.range, next, backward);
   }
 
@@ -744,7 +751,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
 
   useLayoutEffect(() => {
     if (fontReady) refreshLayout(scene, board);
-  }, [fontReady, scene, board]);
+  }, [fontReady, scene, board, indentSize]);
 
   useLayoutEffect(() => {
     const rich = richEditor.current;
@@ -899,7 +906,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
 
   function measure(measuredBoard: Board): PositionedBox[] {
     if (!mirrorRef.current) return [];
-    return measureBoxes(measuredBoard, mirrorRef.current, cache.current);
+    return measureBoxes(measuredBoard, mirrorRef.current, cache.current, indentSize);
   }
 
   function publishLayout(next: PositionedBox[]) {
@@ -1365,8 +1372,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     const mirror = mirrorRef.current;
     if (protectedObjects && (!fontReady || !mirror)) return false;
     const measuredBounds = protectedObjects && mirror ? {
-      before: boxBounds(measureBoxes(before, mirror, cache.current)),
-      after: boxBounds(measureBoxes(next, mirror, cache.current)),
+      before: boxBounds(measureBoxes(before, mirror, cache.current, indentSize)),
+      after: boxBounds(measureBoxes(next, mirror, cache.current, indentSize)),
       scale: cameraRef.current.scale,
     } : undefined;
     try {
@@ -2154,7 +2161,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
                 onInput={event => syncRichText(event.nativeEvent as InputEvent)}
                 onBlur={event => {
                   const target = event.relatedTarget;
-                  if (!(target instanceof Element)) return;
+                  if (!(target instanceof Element) || target.closest('.wb-settings')) return;
                   const samePane = target.closest('[data-pane-id]')?.getAttribute('data-pane-id') === paneId;
                   if (samePane && target.closest('[data-canvas-editor], [data-selection-inspector], [data-file-status], [data-canvas-context-menu]')) return;
                   finishDraft(false);
@@ -2174,7 +2181,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
           })}
         </div>
         {fontReady && codexDraft && (
-          <DraftOverlay onAffected={setAffected} key={codexDraft.id} visible={draftVisible} draft={codexDraft} live={board} camera={camera}
+          <DraftOverlay onAffected={setAffected} key={codexDraft.id} visible={draftVisible} draft={codexDraft} live={board} camera={camera} indentSize={indentSize}
             selectedIds={selectedIds} ref={codexPreview} />
         )}
         {renamedBox && (

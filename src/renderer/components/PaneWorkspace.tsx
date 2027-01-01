@@ -264,10 +264,10 @@ export function PaneWorkspace(props: WorkspaceProps) {
             <div className="pane-body">
               {tool==='chat' ? <ChatPane hub={hub} connection={props.connection} token={token}
                 targetPath={binding.targetPath} visible={!!box}/>
-                : tool==='graph' ? <GraphPane hub={hub} binding={binding}
+                : tool==='graph' ? <GraphPane hub={hub} binding={binding} indentSize={props.indentSize}
                   blocked={blocked} ref={handle=>{if(handle) {viewHandles.set(id,handle);hub.restorePaneView(id,handle);}else viewHandles.delete(id);}}/>
                 : snapshot ? <VersionPreview ref={handle=>{if(handle) {viewHandles.set(id,handle);hub.restorePaneView(id,handle);}else viewHandles.delete(id);}}
-                  board={snapshot.board} versionTitle={snapshot.name}
+                  board={snapshot.board} versionTitle={snapshot.name} indentSize={props.indentSize}
                   onExit={()=>props.returnToBoard(id)} onRestore={()=>props.restore(id)} busy={props.busy}/>
                 : path ? <BoardView key={JSON.stringify([token,path])} {...props} id={id} token={token} path={path}/>
                 : <div className="wb-subwindow-empty" tabIndex={0} role="status">Select an object to open its subwindow.</div>}

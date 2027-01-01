@@ -8,12 +8,12 @@ const words = 'alpha bravo charlie delta echo foxtrot golf hotel india juliet ki
 const lines: [prefix: string, content: string][] = [
   ['', words],
   ['• ', words],
-  ['  1. ', words],
-  ['    10. ', words],
-  ['      100. ', words],
-  ['    ☐ ', words],
-  ['  ☑ ', words],
-  ['    ', words],
+  ['\t1. ', words],
+  ['\t\t10. ', words],
+  ['\t\t\t100. ', words],
+  ['\t\t☐ ', words],
+  ['\t☑ ', words],
+  ['\t\t', words],
   ['• ', 'supercalifragilisticexpialidocious'.repeat(3)],
   ['', words],
 ];
@@ -58,7 +58,7 @@ function measure(element: Locator, prefixes: string[]) {
         let row = rows.at(-1);
         if (!row || rect.top > row.top + rect.height / 2) rows.push(row = { top: rect.top, left: Infinity, text: '' });
         row.text += value;
-        if (value !== ' ') row.left = Math.min(row.left, (rect.left - edge) / scale);
+        if (!/[ \t]/.test(value)) row.left = Math.min(row.left, (rect.left - edge) / scale);
       }
       return { expected, rows: rows.map(({ left, text }) => ({ left, text })) };
     });
@@ -69,7 +69,8 @@ function measure(element: Locator, prefixes: string[]) {
 function assertAligned(result: Awaited<ReturnType<typeof measure>>) {
   result.lines.forEach((line, index) => {
     expect(line.rows.length, 'line ' + index + ' wraps').toBeGreaterThan(1);
-    expect(line.rows[0].left).toBeLessThan(lines[index][0].length ? line.expected : 1);
+    if (lines[index][0].trim()) expect(line.rows[0].left).toBeLessThan(line.expected);
+    else expect(Math.abs(line.rows[0].left - line.expected)).toBeLessThan(1.5);
     for (const row of line.rows.slice(1)) {
       expect(Math.abs(row.left - line.expected), 'line ' + index + ' row ' + row.text).toBeLessThan(1.5);
     }
@@ -94,8 +95,8 @@ test('wrapped list rows hang under the first word in the label and the editor', 
   await desk.page.screenshot({ path: info.outputPath('editor.png') });
 
   const numbered = edited.lines[2];
-  const rowStart = text.indexOf('  1. ') + numbered.rows[0].text.length;
-  const content = text.indexOf('  1. ') + 5;
+  const rowStart = text.indexOf('\t1. ') + numbered.rows[0].text.length;
+  const content = text.indexOf('\t1. ') + 4;
   await setEditorRange(desk.draft, content, content);
   await desk.draft.press('ArrowDown');
   await expect.poll(async () => (await readEditorSelection(desk.draft)).start).toBe(rowStart);
@@ -137,7 +138,7 @@ test('wrapped list rows hang under the first word in the label and the editor', 
 });
 
 test('a narrow box widens so wrapped rows still hang under the first word', async ({ desk }) => {
-  const prefixes = ['      100. ', '    ☐ '];
+  const prefixes = ['\t\t\t100. ', '\t\t☐ '];
   const narrow = prefixes[0] + 'W👨‍👩‍👧日本 mm wide words\n' + prefixes[1] + 'WWWW alpha';
   const file = path.join(desk.dir, 'Narrow.whiteboard');
   await writeFile(file, JSON.stringify({ schemaVersion: 1, boxes: {
@@ -188,7 +189,7 @@ test('IME composition on a list line commits in place and keeps the hang', async
   await label.dblclick();
   await expect(desk.draft).toBeFocused();
   const prefixes = lines.map(([prefix]) => prefix);
-  const content = text.indexOf('  1. ') + 5;
+  const content = text.indexOf('\t1. ') + 4;
   await setEditorRange(desk.draft, content, content);
   const session = await desk.page.context().newCDPSession(desk.page);
   await desk.draft.evaluate(element => {
@@ -210,7 +211,7 @@ test('IME composition on a list line commits in place and keeps the hang', async
 });
 
 test('triple-click on a one-line item selects the words without the marker', async ({ desk }) => {
-  const one = '  • only line';
+  const one = '\t• only line';
   const file = path.join(desk.dir, 'One.whiteboard');
   await writeFile(file, JSON.stringify({ schemaVersion: 1, boxes: { label: { x: 120, y: 140, text: one, width: 400 } }, arrows: {} }));
   await desk.open(file);
@@ -220,7 +221,7 @@ test('triple-click on a one-line item selects the words without the marker', asy
   const bounds = (await desk.draft.boundingBox())!;
   await desk.page.mouse.click(bounds.x + 60, bounds.y + 16, { clickCount: 3 });
   const selection = () => readEditorSelection(desk.draft).then(({ start, end }) => [start, end]);
-  await expect.poll(selection).toEqual([4, one.length]);
+  await expect.poll(selection).toEqual([3, one.length]);
   await desk.draft.press('Meta+a');
   await expect.poll(selection).toEqual([0, one.length]);
   const copied = await desk.draft.evaluate(element => {

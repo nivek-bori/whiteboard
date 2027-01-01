@@ -110,7 +110,7 @@
   text-align: left;
   white-space: pre;
   overflow-wrap: normal;
-  tab-size: 4;
+  tab-size: var(--wb-indent-size, 4);
 }
 
 .wb-text-fixed {

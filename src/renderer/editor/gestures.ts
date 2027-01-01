@@ -13,6 +13,7 @@ export type Draft = {
   isNew: boolean;
   session?: string;
   original?: Box;
+  originalDisplay?: Box;
 };
 
 

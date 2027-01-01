@@ -3,6 +3,7 @@ import { boardViewPath, type Binding, type Documents } from '../documents';
 import type { WorkspaceChatState } from '../../shared/workspace-session';
 import { localGraph } from '../../shared/local-graph';
 import { boardAtPath } from '../../shared/subboard';
+import type { IndentSize } from '../../shared/list-editing';
 import { measureBoxes, type BoxLayoutCache, type PositionedBox } from '../editor/layout';
 import { LocalGraph, type LocalGraphHandle } from './LocalGraph';
 import { CodexSidebar } from './CodexSidebar';
@@ -11,8 +12,8 @@ import type { CodexConnectionControls } from './useCodexConnection';
 const emptySelection: readonly string[] = [];
 const rootPath: string[] = [];
 
-export function GraphPane({hub, binding, blocked, ref}: {
-  hub: Documents; binding: Binding; blocked: boolean; ref: Ref<LocalGraphHandle>;
+export function GraphPane({hub, binding, blocked, ref, indentSize}: {
+  hub: Documents; binding: Binding; blocked: boolean; ref: Ref<LocalGraphHandle>; indentSize: IndentSize;
 }) {
   const root = hub.docs.get(binding.token)!.local.board;
   const origin = binding.source ? hub.bindings.get(binding.source) : undefined;
@@ -27,14 +28,14 @@ export function GraphPane({hub, binding, blocked, ref}: {
     if (!graph || !mirror.current) return;
     let active = true;
     const measure = () => {
-      if (active && mirror.current) setMeasured(measureBoxes(graph,mirror.current,cache.current));
+      if (active && mirror.current) setMeasured(measureBoxes(graph,mirror.current,cache.current,indentSize));
     };
     measure();
     if (document.fonts.status === 'loading') void document.fonts.ready.then(()=>{
       if (active) { cache.current.clear(); measure(); }
     });
     return ()=>{active=false;};
-  },[graph]);
+  },[graph,indentSize]);
   return <>
     <div className="wb-text wb-measure" aria-hidden="true" ref={mirror}/>
     <LocalGraph ref={ref} graph={graph} measured={measured}

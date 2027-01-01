@@ -1,4 +1,4 @@
-import { writeRichText } from './rich-text';
+import { listDisplayBox, writeRichText } from './rich-text';
 import { hangingIndent, hangProperties, type HangStyle } from './hanging-indent';
 import type { Board, Box } from '../../shared/board';
 import { defaultFont, type BoardFont } from '../../shared/board-style';
@@ -12,7 +12,7 @@ export const MAX_BOX_WIDTH = 16_384;
 export const MAX_TEXT_LENGTH = 32_768;
 
 export type PositionedBox = { id: string; box: Box; rect: Rect; hang?: HangStyle; minWidth?: number };
-type Measurement = { text: string; formats?: Box['formats']; font: BoardFont; fixedWidth?: number; w: number; h: number; hang?: HangStyle; minWidth?: number };
+type Measurement = { text: string; formats?: Box['formats']; font: BoardFont; tabSize: number; fixedWidth?: number; w: number; h: number; hang?: HangStyle; minWidth?: number };
 export type BoxLayoutCache = Map<string, Measurement>;
 
 export function clamp(value: number, min: number, max: number): number {
@@ -28,6 +28,7 @@ export function measureBoxes(
   board: Board,
   mirror: HTMLDivElement,
   cache: BoxLayoutCache,
+  tabSize = 4,
 ): PositionedBox[] {
   for (const id of cache.keys()) {
     if (!Object.hasOwn(board.boxes, id)) cache.delete(id);
@@ -38,18 +39,20 @@ export function measureBoxes(
     if (image) return { id, box, rect: { x: box.x, y: box.y, ...image } };
     let size = cache.get(id);
     const font = box.font ?? defaultFont;
-    if (!size || size.text !== box.text || size.fixedWidth !== box.width || size.font !== font || size.formats !== box.formats) {
+    if (!size || size.text !== box.text || size.fixedWidth !== box.width || size.font !== font || size.formats !== box.formats || size.tabSize !== tabSize) {
       mirror.classList.toggle('wb-text-fixed', box.width !== undefined);
       mirror.style.maxWidth = '';
       mirror.style.minWidth = '';
       mirror.dataset.boardFont = font;
       mirror.style.width = box.width === undefined ? 'max-content' : `${box.width}px`;
-      const hang = hangingIndent(mirror, box);
+      mirror.style.tabSize = String(tabSize);
+      const display = listDisplayBox(box);
+      const hang = hangingIndent(mirror, display);
       for (const name of hangProperties) mirror.style.setProperty(name, hang?.style?.[name] ?? '');
-      if (box.formats?.length) writeRichText(mirror, box, true);
-      else mirror.textContent = displayText(box.text);
+      if (display.formats?.length) writeRichText(mirror, display, true);
+      else mirror.textContent = displayText(display.text);
       const bounds = mirror.getBoundingClientRect();
-      size = { text: box.text, formats: box.formats, font, fixedWidth: box.width, w: hang?.width ?? box.width ?? bounds.width, h: bounds.height, hang: hang?.style, minWidth: hang && Math.max(MIN_BOX_WIDTH, hang.minWidth) };
+      size = { text: box.text, formats: box.formats, font, tabSize, fixedWidth: box.width, w: hang?.width ?? box.width ?? bounds.width, h: bounds.height, hang: hang?.style, minWidth: hang && Math.max(MIN_BOX_WIDTH, hang.minWidth) };
       cache.set(id, size);
     }
     return { id, box, rect: { x: box.x, y: box.y, w: size.w, h: size.h }, hang: size.hang, minWidth: size.minWidth };

@@ -26,7 +26,7 @@ test('pasting nested Markdown lists keeps marks, checkboxes, one-step undo and s
   const file = await open(desk, 'Seed');
   await setEditorRange(desk.draft, 0, 4);
   await paste(desk, '- **Parent**\n  - [ ] Child\n1. First\n2. Second');
-  const expected = '• Parent\n  ☐ Child\n1. First\n2. Second';
+  const expected = '• Parent\n\t☐ Child\n1. First\n2. Second';
   await expect.poll(() => editorText(desk.draft)).toBe(expected);
   await expect(desk.draft.locator('b,strong')).toHaveText('Parent');
   await desk.draft.press('Meta+z');

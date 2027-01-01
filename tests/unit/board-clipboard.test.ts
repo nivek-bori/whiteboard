@@ -30,7 +30,7 @@ it('turns newly pasted dash pairs into em dashes without adding substitution met
 it('creates a list label from Markdown while preserving literal fences and inline marks', () => {
   const result = pasteText(emptyBoard(), '- **Parent**\n  - [ ] Child\n```\n- literal\n```', { x: 0, y: 0 });
   expect(result.board.boxes[result.ids[0]]).toMatchObject({
-    text: '• Parent\n  ☐ Child\n```\n- literal\n```', formats: [{ start: 2, end: 8, bold: true }],
+    text: '• Parent\n\t☐ Child\n```\n- literal\n```', formats: [{ start: 2, end: 8, bold: true }],
   });
   expect(() => validateBoard(result.board)).not.toThrow();
 });

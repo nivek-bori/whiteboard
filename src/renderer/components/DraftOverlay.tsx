@@ -8,6 +8,7 @@ import { measureBoxes, type BoxLayoutCache, type PositionedBox } from '../editor
 import { arrowPath, arrowStrokeWidth, getArrowRoutes } from '../editor/viewport';
 import { RichLabel } from './RichLabel';
 import { sameFormats } from '../../shared/inline-format';
+import type { IndentSize } from '../../shared/list-editing';
 import './DraftOverlay.css';
 
 interface DraftOverlayProps {
@@ -16,6 +17,7 @@ interface DraftOverlayProps {
   draft: CodexDraft;
   live: Board;
   camera: Camera;
+  indentSize: IndentSize;
   selectedIds?: ReadonlySet<string>;
 }
 
@@ -68,7 +70,7 @@ function routeChanges(before: Board, after: Board, beforeBoxes: PositionedBox[],
 }
 
 export const DraftOverlay = forwardRef<DraftOverlayHandle, DraftOverlayProps>(function DraftOverlay(
-  { draft, live, camera, onAffected, visible, selectedIds }, ref,
+  { draft, live, camera, onAffected, visible, selectedIds, indentSize }, ref,
 ) {
   const mirror = useRef<HTMLDivElement>(null);
   const drawing = useRef<SVGGElement>(null);
@@ -91,10 +93,10 @@ export const DraftOverlay = forwardRef<DraftOverlayHandle, DraftOverlayProps>(fu
     const { before, after } = comparison;
     setMeasured({
       comparison,
-      before: measureBoxes(before, element, beforeCache.current),
-      after: measureBoxes(after, element, afterCache.current),
+      before: measureBoxes(before, element, beforeCache.current, indentSize),
+      after: measureBoxes(after, element, afterCache.current, indentSize),
     });
-  }, [comparison]);
+  }, [comparison, indentSize]);
 
   const { before, after } = comparison;
   const layouts = measured?.comparison === comparison ? measured : null;

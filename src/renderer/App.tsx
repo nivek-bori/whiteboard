@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type CSSProperties } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import type { ChatContextInsertion } from '../shared/chat-context';
 import { closeLeaf, leafIds, movePane, replaceLeaf, replacePane, splitPane } from '../shared/pane-layout';
@@ -189,7 +189,7 @@ export default function App() {
     if (placement) return;
     if (target==='settings') {
       if (settings) closeSettings();
-      else if (!drag && (navigation || modelPicker || naming || !hub.editor() || hub.editor()?.finish())) {
+      else if (!drag) {
         previousFocus.current = document.activeElement; setSettings(true);
       }
       return;
@@ -556,7 +556,8 @@ export default function App() {
   const headerBinding = headerPane ? hub.bindings.get(headerPane) : undefined;
   const headerDoc = headerBinding && hub.docs.get(headerBinding.token);
   const title = headerDoc && headerBinding ? paneTitle(headerBinding,headerDoc.state,headerDoc.local.board) : '';
-  return <main className="workspace-root" data-split={hub.root.kind === 'split'} data-zen={zen ? '' : undefined} inert={capturingWorkspace}>
+  return <main className="workspace-root" data-split={hub.root.kind === 'split'} data-zen={zen ? '' : undefined} inert={capturingWorkspace}
+    style={{ '--wb-indent-size': indentSize } as CSSProperties}>
     <div className="workspace-header-layer" data-workspace-controls inert={(blocked && !navigation) || settings || !!drag}
       onKeyDown={e=>{if(navigation && e.key==='Escape'){e.preventDefault();dismissNavigation();}}}>
       <WorkspaceHeader filename={title} titleKey={headerPane && `${headerPane}-${headerBinding?.token}`}
