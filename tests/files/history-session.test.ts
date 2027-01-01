@@ -282,6 +282,42 @@ it('catches up when another window has journaled a newer edit before its autosav
   }
 });
 
+it.each(['copy', 'use-disk'])('can resolve an edit made while another process was ahead in shared history via %s', async choice => {
+  const reader = doc.history!;
+  reader.flush();
+  const writer = new HistorySession(join(dir, 'profile'), file, doc.snapshot().board);
+  try {
+    writer.flush();
+    writer.record(graph('Intermediate'), false);
+    writer.record(graph('Latest'), false);
+    writeFileSync(file, serializeBoard(graph('Intermediate')));
+    await doc.observe();
+    doc.acknowledgeReload({ ...doc.snapshot(), accepted: true, active: false });
+    commit('My draft');
+    writeFileSync(file, serializeBoard(graph('Latest')));
+    await doc.observe();
+    expect(doc.hasConflict).toBe(true);
+    expect(await doc.save()).toBe('blocked');
+    if (choice === 'copy') {
+      const path = join(dir, 'Preserved.whiteboard');
+      expect(await doc.saveTo(await captureDestination(path))).toBe('saved');
+      expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual(graph('My draft'));
+      expect(undoTarget()).toEqual(graph('Intermediate'));
+    } else {
+      expect(await doc.useDisk()).toBe(true);
+      expect(doc.snapshot().board).toEqual(graph('Latest'));
+      expect(reader.frame).toBe(writer.frame);
+    }
+    expect(reader.error).toBeNull();
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(graph('Latest'));
+    expect(writer.flush().currentBoard).toEqual(graph('Latest'));
+    commit('Following edit');
+    expect(await doc.save()).toBe('saved');
+  } finally {
+    writer.close();
+  }
+});
+
 it('records accepted external reloads, and fences rejected external offers', async () => {
   doc.history!.flush();
   writeFileSync(file, JSON.stringify(graph('Outside')));

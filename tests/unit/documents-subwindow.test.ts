@@ -182,6 +182,17 @@ describe('subwindow board routing', () => {
     expect(bridge.update).toHaveBeenLastCalledWith(expect.objectContaining({ revision: state.revision }));
   });
 
+  it('keeps editing the original file when main confirms it restored the declined board', () => {
+    const { hub, state, bridge, parent } = fixture();
+    hub.activity('main', state.token, true);
+    const offer = { ...state, sequence: 2, revision: 2, loadKind: 'external' as const, board: emptyBoard() };
+    hub.receive(offer);
+    hub.receive({ ...offer, sequence: 3, board, diskIssue: { kind: 'conflict', message: 'Local edit in progress' } });
+    expect(parent.editor.load).not.toHaveBeenCalled();
+    hub.commit('main', state.token, { ...board, boxes: { ...board.boxes, note: { x: 1, y: 2, text: 'Local' } } });
+    expect(bridge.update).toHaveBeenLastCalledWith(expect.objectContaining({ revision: offer.revision }));
+  });
+
   it('catches up when an active editor finishes after another window already accepted the reload', () => {
     const { hub, state, parent } = fixture();
     hub.activity('main', state.token, true);

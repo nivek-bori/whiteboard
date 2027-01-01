@@ -161,15 +161,23 @@ export async function captureDestination(path: string): Promise<Destination> {
 interface Written { digest: string; stamp?: FileStamp; section?: ImageSection }
 type Fill = (temp: string) => Promise<Written>;
 
-async function withCurrentFile(path: string, stamp: FileStamp, publish: () => void) {
+async function lockCurrentFile(path: string, stamp: FileStamp) {
   const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
-  const lock = await open(path, process.platform === 'darwin' ? flags | DARWIN_O_EXLOCK : flags).catch(async error => {
-    if (isErrorCode(error, 'ENOENT')) throw new TargetChanged(path);
-    if (!isErrorCode(error, 'EAGAIN')) throw error;
-    await new Promise(resolve => setTimeout(resolve, WATCH_DEBOUNCE_MS));
-    if (!await stampMatches(path, stamp)) throw new TargetChanged(path);
-    throw new Error('Another app is using this file. Retry the save when it finishes.');
-  });
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await open(path, process.platform === 'darwin' ? flags | DARWIN_O_EXLOCK : flags);
+    } catch (error) {
+      if (isErrorCode(error, 'ENOENT')) throw new TargetChanged(path);
+      if (!isErrorCode(error, 'EAGAIN')) throw error;
+      if (attempt === 3) throw new Error('Another app is using this file. Retry the save when it finishes.');
+      await new Promise(resolve => setTimeout(resolve, 50 * (attempt + 1)));
+      if (!await stampMatches(path, stamp)) throw new TargetChanged(path);
+    }
+  }
+}
+
+async function withCurrentFile(path: string, stamp: FileStamp, publish: () => void) {
+  const lock = await lockCurrentFile(path, stamp);
   try {
     if (!sameStamp(fstatSync(lock.fd, { bigint: true }), stamp) ||
         !sameStamp(lstatSync(path, { bigint: true, throwIfNoEntry: false }), stamp)) throw new TargetChanged(path);
@@ -677,7 +685,7 @@ export class BoardFile {
       : null;
     if (loadKind === 'use-disk') {
       this.pendingTextEdit = null;
-      this.history?.record(revision.board, true);
+      this.history?.record(revision.board, 'use-disk');
     }
     this.accepted = revision;
     this.board = revision.board;
@@ -820,7 +828,7 @@ export class BoardFile {
     const generation = this.generation;
     const board = this.board;
     let wroteDestination = false;
-    try { this.history?.flush(); } catch (error) {
+    try { this.history?.flush(switchPath); } catch (error) {
       this.failedDestination = switchPath ? destination : null;
       this.reportSaveError(error);
       return 'failed';

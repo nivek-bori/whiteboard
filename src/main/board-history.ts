@@ -87,7 +87,7 @@ function canonicalPath(path: string) {
 interface Track { id: string; cursor: number; edits: number; checkpoint: number; time: number; checkpoint_marker: number | null; }
 interface Frame { id: number; parent: number | null; distance: number; data: Uint8Array; }
 type Marker = BoardVersion & { pose: Uint8Array | null };
-export class DivergedExternalFrame extends Error {}
+export class DivergedHistory extends Error {}
 
 export interface Traversal { from: number; to: number; direction: HistoryStep; board: Board; }
 
@@ -183,9 +183,10 @@ export class BoardHistory {
         const stale = 'History changed in another window. Reopen the board before editing its history.';
         if (!row || row.path !== this.path) throw new Error(stale);
         if (row.cursor !== this.track.cursor || !row.same_pose) {
-          if (!external || this.path === null) throw new Error(stale);
+          if (this.path === null) throw new Error(stale);
+          if (!external) throw new DivergedHistory(stale);
           this.setCursorBoards(Number(row.cursor));
-          if (!sameFrame(this.lastBoard, external)) throw new DivergedExternalFrame(stale);
+          if (!sameFrame(this.lastBoard, external)) throw new DivergedHistory(stale);
           this.track.cursor = Number(row.cursor);
         }
         const { edits, checkpoint, time, checkpoint_marker } = row as unknown as Track;

@@ -376,6 +376,7 @@ export class Documents {
 
   private receiveSharedBoard(doc: DocumentRecord, next: WindowState) {
     const current = doc.local;
+    if (next.revision > current.revision && sameBoard(next.board, current.board)) current.revision = next.revision;
     if (current.active || next.revision < current.revision) return;
     if (next.revision === current.revision) {
       if (next.generation < current.generation) return;

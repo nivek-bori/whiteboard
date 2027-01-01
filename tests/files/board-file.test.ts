@@ -127,6 +127,20 @@ describe('board file lifecycle', () => {
     expect(await readdir(directory)).toEqual(['original.whiteboard']);
   });
 
+  it.runIf(process.platform === 'darwin')('continues autosaving after a short-lived file lock', async () => {
+    const source = await openDocument();
+    const lock = await open(original, constants.O_RDONLY | constants.O_NONBLOCK | 0x20);
+    edit(source, 'During a brief lock');
+    await new Promise(resolve => setTimeout(resolve, 75));
+    await lock.close();
+    await vi.waitFor(() => expect(source.dirty).toBe(false));
+    expect(await readFile(original, 'utf8')).toBe(bytes('During a brief lock'));
+    edit(source, 'After the lock');
+    await source.observe();
+    expect(source.snapshot().saveError).toBeNull();
+    expect(await readFile(original, 'utf8')).toBe(bytes('After the lock'));
+  });
+
   it.runIf(process.platform === 'darwin')('leaves a locked file untouched with a retryable error instead of an autosave loop', async () => {
     const source = await openDocument();
     const lock = await open(original, constants.O_RDONLY | constants.O_NONBLOCK | 0x20);
