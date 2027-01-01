@@ -157,6 +157,7 @@ export class BoardHistory {
           this.setCursorBoards(old.cursor);
           if (cursorAtOpen !== undefined && old.cursor !== cursorAtOpen && !sameFrame(this.lastBoard, board)) {
             this.awaitingDisk = true;
+            this.lastBoard = board;
             return;
           }
           if (this.path !== null) this.append(board, true);

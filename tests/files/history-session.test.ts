@@ -400,6 +400,25 @@ it('does not rewind a shared subboard journal when the first observed save is al
   }
 });
 
+it('seeds subboard undo in a saved copy from the local board while another writer is ahead', async () => {
+  const nested = (text: string) => setSubboard(graph('Parent'), 'x', graph(text));
+  await reopen(nested('Original'));
+  const writer = new HistorySession(join(dir, 'profile'), file, doc.snapshot().board);
+  try {
+    writer.flush();
+    writer.record(nested('Other draft'), false);
+    const copy = join(dir, 'Copy.whiteboard');
+    expect(await doc.saveTo(await captureDestination(copy))).toBe('saved');
+    const state = doc.snapshot();
+    doc.applyEditorUpdate({ ...state, generation: state.generation + 1, active: false, board: nested('Copy edit') });
+    expect(await doc.save()).toBe('saved');
+    expect(doc.history!.scope(['x']).prepare('undo')).toEqual(graph('Original'));
+    expect(writer.scope(['x']).flush().currentBoard).toEqual(graph('Other draft'));
+  } finally {
+    writer.close();
+  }
+});
+
 it('retains the first undo step for a subboard changed while the file was closed', async () => {
   const nested = (text: string) => setSubboard(graph('Parent'), 'x', graph(text));
   await reopen(nested('Before closing'));
