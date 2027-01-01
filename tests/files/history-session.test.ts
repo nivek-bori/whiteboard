@@ -318,6 +318,62 @@ it.each(['copy', 'use-disk'])('can resolve an edit made while another process wa
   }
 });
 
+it.each(['copy', 'use-disk'])('resolves an undo crossed by another writer via %s without changing their history', async choice => {
+  const writer = new HistorySession(join(dir, 'profile'), file, doc.snapshot().board);
+  try {
+    doc.history!.flush();
+    writer.flush();
+    writer.record(graph('Shared'), false);
+    writeFileSync(file, serializeBoard(graph('Shared')));
+    await doc.observe();
+    doc.acknowledgeReload({ ...doc.snapshot(), accepted: true, active: false });
+    const undo = doc.history!.prepare('undo')!;
+    writer.record(graph('Later'), false);
+    const before = doc.snapshot();
+    doc.applyEditorUpdate({ ...before, generation: before.generation + 1, active: false, board: undo });
+    writeFileSync(file, serializeBoard(graph('Later')));
+    await doc.observe();
+    expect(doc.hasConflict).toBe(true);
+    if (choice === 'copy') {
+      const copy = join(dir, 'Undo copy.whiteboard');
+      expect(await doc.saveTo(await captureDestination(copy))).toBe('saved');
+      expect(JSON.parse(readFileSync(copy, 'utf8'))).toEqual(graph('Original'));
+      expect(undoTarget()).toEqual(graph('Shared'));
+    } else {
+      expect(await doc.useDisk()).toBe(true);
+      expect(doc.history!.frame).toBe(writer.frame);
+    }
+    expect(writer.flush().currentBoard).toEqual(graph('Later'));
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(graph('Later'));
+    expect(doc.history!.error).toBeNull();
+  } finally {
+    writer.close();
+  }
+});
+
+it.each(['Whiteboard', 'external editor'])('tracks successive subboard saves from %s without rewriting shared history', async author => {
+  const nested = (text: string) => setSubboard(graph('Parent'), 'x', graph(text));
+  await reopen(nested('Original'));
+  const writer = new HistorySession(join(dir, 'profile'), file, doc.snapshot().board);
+  try {
+    writer.flush();
+    for (const text of ['First', 'Second']) {
+      if (author === 'Whiteboard') writer.record(nested(text), false);
+      expect(writer.error).toBeNull();
+      writeFileSync(file, serializeBoard(nested(text)));
+      await doc.observe();
+      doc.acknowledgeReload({ ...doc.snapshot(), accepted: true, active: false });
+      expect(doc.history!.error).toBeNull();
+      const child = doc.history!.scope(['x']);
+      if (author === 'Whiteboard') expect(child.frame).toBe(writer.scope(['x']).frame);
+      expect(child.prepare('undo')).toEqual(graph(text === 'First' ? 'Original' : 'First'));
+      child.cancelPlan();
+    }
+  } finally {
+    writer.close();
+  }
+});
+
 it('records accepted external reloads, and fences rejected external offers', async () => {
   doc.history!.flush();
   writeFileSync(file, JSON.stringify(graph('Outside')));

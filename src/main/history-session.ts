@@ -48,7 +48,11 @@ export class HistorySession {
 
   flush(forCopy = false) {
     try {
-      this.store ??= new BoardHistory(this.directory, this.initialPath, this.initial, undefined, this.recovered, this.boardPath);
+      if (!this.store) {
+        const first = this.pending[0];
+        const incoming = first?.type === 'record' && first.external ? first.board : undefined;
+        this.store = new BoardHistory(this.directory, this.initialPath, this.initial, undefined, this.recovered, this.boardPath, incoming);
+      }
       while (this.pending.length) {
         const op = this.pending[0];
         try {
@@ -58,6 +62,10 @@ export class HistorySession {
           else this.store.bind(op.destination);
         } catch (error) {
           if (!(error instanceof DivergedHistory)) throw error;
+          if (op.type === 'move') {
+            this.pending[0] = { type: 'record', board: op.step.board, external: false };
+            continue;
+          }
           const boundary = this.pending.find(change => change.type !== 'record');
           if (boundary?.type === 'bind') {
             const original: BoardHistory = this.store;

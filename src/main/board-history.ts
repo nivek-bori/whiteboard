@@ -103,7 +103,8 @@ export class BoardHistory {
   private retainedDocument?: string;
 
   constructor(directory: string, path: string | null, board: Board,
-    private now: () => number = () => Date.now(), recovered?: UntitledHistoryIdentity, private readonly boardPath?: readonly string[]) {
+    private now: () => number = () => Date.now(), recovered?: UntitledHistoryIdentity, private readonly boardPath?: readonly string[],
+    incoming?: Board) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(join(directory, 'board-history.sqlite'));
     this.path = path && this.trackKey(path);
@@ -149,7 +150,7 @@ export class BoardHistory {
         if (old) {
           this.track = old;
           this.setCursorBoards(old.cursor);
-          if (this.path !== null) {
+          if (this.path !== null && (!incoming || !sameFrame(this.lastBoard, incoming))) {
             this.append(board, true);
           }
           this.checkpoint();
