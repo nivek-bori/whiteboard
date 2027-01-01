@@ -1,9 +1,9 @@
 import type { HistorySession } from './history-session';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID, type Hash } from 'node:crypto';
-import { constants, linkSync, lstatSync, readdirSync, unlinkSync, watch } from 'node:fs';
+import { constants, fstatSync, linkSync, lstatSync, readdirSync, renameSync, unlinkSync, unwatchFile, watch, watchFile } from 'node:fs';
 import type { BigIntStats, FSWatcher } from 'node:fs';
-import { access, link, lstat, open, readFile, rename, unlink, type FileHandle } from 'node:fs/promises';
+import { access, link, lstat, open, readFile, unlink, type FileHandle } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { emptyBoard, parseBoard, parseBoardFile, serializeBoard } from '../shared/board';
 import type { Board } from '../shared/board';
@@ -13,8 +13,10 @@ import type { DocumentState, EditorUpdate, ReloadResponse } from '../shared/ipc'
 import type { UntitledHistoryIdentity } from '../shared/workspace-session';
 
 export const WATCH_DEBOUNCE_MS = 100;
+const STAT_INTERVAL_MS = 1000;
+const DARWIN_O_EXLOCK = 0x20;
 
-export interface FileStamp { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint }
+export interface FileStamp { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint }
 interface ImageSection { length: number; hash: Hash; finished: Map<string, boolean> }
 export type TargetExpectation = { digest: string; stamp?: FileStamp } | { digest: null };
 export interface Destination {
@@ -68,12 +70,12 @@ const sectionOpening = Buffer.from('{\n  "images": {\n');
 const sectionClosing = Buffer.from('\n  },\n');
 
 function toStamp(stats: BigIntStats): FileStamp {
-  return { dev: stats.dev, ino: stats.ino, size: stats.size, mtimeNs: stats.mtimeNs };
+  return { dev: stats.dev, ino: stats.ino, size: stats.size, mtimeNs: stats.mtimeNs, ctimeNs: stats.ctimeNs };
 }
 
 function sameStamp(stats: BigIntStats | FileStamp | undefined, stamp: FileStamp | undefined) {
   return !!stats && !!stamp && stats.dev === stamp.dev && stats.ino === stamp.ino &&
-    stats.size === stamp.size && stats.mtimeNs === stamp.mtimeNs;
+    stats.size === stamp.size && stats.mtimeNs === stamp.mtimeNs && stats.ctimeNs === stamp.ctimeNs;
 }
 
 async function stampMatches(path: string, stamp: FileStamp | undefined) {
@@ -82,12 +84,14 @@ async function stampMatches(path: string, stamp: FileStamp | undefined) {
 }
 
 async function readStamped(path: string) {
-  const handle = await open(path, 'r');
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const before = await handle.stat({ bigint: true });
+    if (!before.isFile()) throw new Error('Choose a whiteboard file.');
     const bytes = await handle.readFile();
     const after = await handle.stat({ bigint: true });
-    return { bytes, stamp: sameStamp(before, toStamp(after)) ? toStamp(after) : undefined };
+    if (!sameStamp(before, toStamp(after)) || BigInt(bytes.length) !== after.size) throw new TargetChanged(path);
+    return { bytes, stamp: toStamp(after) };
   } finally {
     await handle.close();
   }
@@ -105,17 +109,29 @@ function findSection(bytes: Buffer, canonical: string, finished: Map<string, boo
 
 export async function readBoardFile(path: string, known?: Revision): Promise<OpenFile> {
   const absolute = resolve(path);
-  if (known?.section && await stampMatches(absolute, known.stamp)) return { path: absolute, revision: known };
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const revision = await readRevision(absolute, known);
+      if (sameStamp(lstatSync(absolute, { bigint: true }), revision.stamp)) return { path: absolute, revision };
+      throw new TargetChanged(absolute);
+    } catch (error) {
+      if (!(error instanceof TargetChanged) || attempt >= 2) throw error;
+    }
+  }
+}
+
+async function readRevision(absolute: string, known?: Revision): Promise<Revision> {
+  if (known?.section && await stampMatches(absolute, known.stamp)) return known;
   const { bytes, stamp } = await readStamped(absolute);
   const fileDigest = digest(bytes);
-  if (known && fileDigest === known.digest) return { path: absolute, revision: { ...known, stamp } };
+  if (known && fileDigest === known.digest) return { ...known, stamp };
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   const { board, images } = parseBoardFile(text);
   const finished = await decodeImages(images);
   for (const id of imageIds(board)) if (!finished.has(id)) lookup(id);
   const canonical = serializeBoard(board);
   const section = finished.size ? findSection(bytes, canonical, finished) : undefined;
-  return { path: absolute, revision: { digest: fileDigest, canonical, board, stamp, section } };
+  return { digest: fileDigest, canonical, board, stamp, section };
 }
 
 export function needsImageRewrite(revision: Revision, ids: readonly string[]): boolean {
@@ -144,6 +160,45 @@ export async function captureDestination(path: string): Promise<Destination> {
 
 interface Written { digest: string; stamp?: FileStamp; section?: ImageSection }
 type Fill = (temp: string) => Promise<Written>;
+
+async function lockCurrentFile(path: string, stamp: FileStamp) {
+  const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await open(path, process.platform === 'darwin' ? flags | DARWIN_O_EXLOCK : flags);
+    } catch (error) {
+      if (isErrorCode(error, 'ENOENT')) throw new TargetChanged(path);
+      if (!isErrorCode(error, 'EAGAIN')) throw error;
+      if (attempt === 3) throw new Error('Another app is using this file. Retry the save when it finishes.');
+      await new Promise(resolve => setTimeout(resolve, 50 * (attempt + 1)));
+      if (!await stampMatches(path, stamp)) throw new TargetChanged(path);
+    }
+  }
+}
+
+async function withCurrentFile(path: string, stamp: FileStamp, publish: () => void) {
+  const lock = await lockCurrentFile(path, stamp);
+  try {
+    if (!sameStamp(fstatSync(lock.fd, { bigint: true }), stamp) ||
+        !sameStamp(lstatSync(path, { bigint: true, throwIfNoEntry: false }), stamp)) throw new TargetChanged(path);
+    publish();
+  } finally {
+    await lock.close();
+  }
+}
+
+async function publishReplacement(path: string, temp: string, expected: { digest: string; stamp?: FileStamp }) {
+  let stamp = expected.stamp;
+  if (!stamp || !await stampMatches(path, stamp)) {
+    const current = await readStamped(path).catch(error => {
+      if (isErrorCode(error, 'ENOENT')) throw new TargetChanged(path);
+      throw error;
+    });
+    if (digest(current.bytes) !== expected.digest) throw new TargetChanged(path);
+    stamp = current.stamp;
+  }
+  await withCurrentFile(path, stamp, () => renameSync(temp, path));
+}
 
 export async function replaceBoardFile(destination: Destination, content: Buffer | Fill): Promise<Written> {
   const { path, expected } = destination;
@@ -174,12 +229,13 @@ export async function replaceBoardFile(destination: Destination, content: Buffer
         throw error;
       }
     } else {
-      if (!await stampMatches(path, expected.stamp)) {
-        const current = await captureDestination(path);
-        if (current.expected.digest !== expected.digest) throw new TargetChanged(path);
-      }
-      await rename(temp, path);
+      await publishReplacement(path, temp, expected);
       ownsTemp = false;
+    }
+    if (written.stamp) {
+      const current = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      if (current && sameInode(current, written.stamp) && current.size === written.stamp.size &&
+          current.mtimeNs === written.stamp.mtimeNs) written.stamp = toStamp(current);
     }
     return written;
   } finally {
@@ -272,7 +328,7 @@ function nameTaken(path: string) {
   return new Error(`A file named “${basename(path)}” already exists.`);
 }
 
-function sameInode(left: BigIntStats | undefined, right: BigIntStats) {
+function sameInode(left: BigIntStats | undefined, right: FileStamp) {
   return left?.dev === right.dev && left.ino === right.ino;
 }
 
@@ -288,9 +344,12 @@ function checkRenameDestination(from: string, to: string) {
 }
 
 async function moveBoardFile(from: string, to: string, expected: string) {
-  const original = await lstat(from, { bigint: true });
-  if (!original.isFile() || digest(await readFile(from)) !== expected) throw new TargetChanged(from);
+  const { bytes, stamp } = await readStamped(from);
+  if (digest(bytes) !== expected) throw new TargetChanged(from);
+  await withCurrentFile(from, stamp, () => moveCurrentFile(from, to, stamp));
+}
 
+function moveCurrentFile(from: string, to: string, original: FileStamp) {
   const sameFile = (path: string) => {
     const current = lstatSync(path, { bigint: true, throwIfNoEntry: false });
     return current && sameInode(current, original) && current.size === original.size && current.mtimeNs === original.mtimeNs;
@@ -319,7 +378,6 @@ async function moveBoardFile(from: string, to: string, expected: string) {
   }
 
   const recasing = checkRenameDestination(from, to);
-  if (lstatSync(from, { bigint: true }).ctimeNs !== original.ctimeNs) throw new TargetChanged(from);
   if (!recasing) { move(from, to); return; }
 
   const intermediate = join(dirname(from), `.whiteboard-rename-${randomUUID()}.whiteboard`);
@@ -342,7 +400,7 @@ export class BoardFile {
   private board: Board;
   private revision = 0;
   private generation = 0;
-  private savedGeneration = 0;
+  private savedGeneration: number | null = 0;
   private activityVersion = 0;
   private active = false;
   private loadKind: DocumentState['loadKind'] = 'initial';
@@ -351,8 +409,7 @@ export class BoardFile {
   private failedDestination: Destination | null = null;
   private saving = false;
   private closed = false;
-  private watcher: FSWatcher | null = null;
-  private watchTimer: ReturnType<typeof setTimeout> | undefined;
+  private stopWatch?: () => void;
   private autosavePauses = 0;
   private autosaveQueued = false;
   private io: Promise<unknown> = Promise.resolve();
@@ -421,27 +478,47 @@ export class BoardFile {
     this.stopWatching();
     const path = this.path;
     if (!path || this.closed) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let watcher: FSWatcher | undefined;
+    let checking = false;
+    let pending = false;
+    const schedule = () => {
+      if (this.stopWatch !== stop) return;
+      if (checking) { pending = true; return; }
+      if (timer) return;
+      timer = setTimeout(async () => {
+        timer = undefined;
+        checking = true;
+        try {
+          if (this.diskIssue || !await stampMatches(path, this.accepted?.stamp)) await this.observe(path);
+        } finally {
+          checking = false;
+          if (pending) { pending = false; schedule(); }
+        }
+      }, WATCH_DEBOUNCE_MS);
+    };
+    const stop = () => {
+      clearTimeout(timer);
+      watcher?.close();
+      unwatchFile(path, schedule);
+    };
+    this.stopWatch = stop;
+    watchFile(path, { interval: STAT_INTERVAL_MS, persistent: false }, schedule);
     try {
-      const watcher = watch(dirname(path), (_event, filename) => {
-        if (this.watcher !== watcher || (filename && filename !== basename(path))) return;
-        clearTimeout(this.watchTimer);
-        this.watchTimer = setTimeout(() => { void this.observe(path); }, WATCH_DEBOUNCE_MS);
+      const name = basename(path).normalize('NFC');
+      watcher = watch(dirname(path), (_event, filename) => {
+        if (!filename || filename.normalize('NFC') === name) schedule();
       });
-      watcher.on('error', () => {
-        if (this.watcher !== watcher) return;
-        this.stopWatching();
-        void this.observe(path);
-      });
-      this.watcher = watcher;
+      watcher.on('error', () => { watcher?.close(); schedule(); });
     } catch {
-      // Open, focus, and save still reconcile through the same read path.
+      watcher = undefined;
     }
+    schedule();
   }
 
   private stopWatching() {
-    this.watcher?.close();
-    this.watcher = null;
-    clearTimeout(this.watchTimer);
+    this.stopWatch?.();
+    this.stopWatch = undefined;
   }
 
   close() {
@@ -511,6 +588,7 @@ export class BoardFile {
   }
 
   private localConflict() {
+    this.savedGeneration = null;
     this.diskIssue = {
       kind: 'conflict',
       message: 'This file changed on disk while you were editing.',
@@ -607,7 +685,7 @@ export class BoardFile {
       : null;
     if (loadKind === 'use-disk') {
       this.pendingTextEdit = null;
-      this.history?.record(revision.board, true);
+      this.history?.record(revision.board, 'use-disk');
     }
     this.accepted = revision;
     this.board = revision.board;
@@ -624,19 +702,21 @@ export class BoardFile {
     return this.serialize(async () => {
       if (!observedPath || observedPath !== this.path || this.closed) return;
       await this.reconcile();
-      if (!this.watcher) this.startWatching();
+      if (!this.stopWatch) this.startWatching();
     });
   }
 
-  private async reconcile(useDisk = false): Promise<boolean> {
+  private async reconcile(confirmed?: DocumentState): Promise<boolean> {
     const path = this.path;
     if (this.closed || !path || !this.accepted) return false;
 
     try {
-      const read = await readBoardFile(path, useDisk ? undefined : this.accepted);
+      const read = await readBoardFile(path, confirmed ? undefined : this.accepted);
       if (this.closed) return false;
       const incoming = read.revision;
-      if (useDisk) {
+      if (confirmed) {
+        if (confirmed.revision !== this.revision || confirmed.generation !== this.generation ||
+            confirmed.activityVersion !== this.activityVersion) return false;
         this.active = false;
         this.installRevision(incoming, 'use-disk');
       } else if (incoming.digest === this.accepted.digest || incoming.canonical === this.accepted.canonical) {
@@ -656,6 +736,7 @@ export class BoardFile {
       return true;
     } catch (error) {
       if (this.closed) return false;
+      if (this.active || this.pendingTextEdit !== null) this.savedGeneration = null;
       this.diskIssue = {
         kind: 'unavailable',
         message: isErrorCode(error, 'ENOENT') ? 'The file is missing.' : errorMessage(error),
@@ -665,8 +746,8 @@ export class BoardFile {
     }
   }
 
-  useDisk() {
-    return this.serialize(() => this.reconcile(true));
+  useDisk(confirmed = this.snapshot()) {
+    return this.serialize(() => this.reconcile(confirmed));
   }
 
   reportSaveError(error: unknown) {
@@ -747,7 +828,7 @@ export class BoardFile {
     const generation = this.generation;
     const board = this.board;
     let wroteDestination = false;
-    try { this.history?.flush(); } catch (error) {
+    try { this.history?.flush(switchPath); } catch (error) {
       this.failedDestination = switchPath ? destination : null;
       this.reportSaveError(error);
       return 'failed';

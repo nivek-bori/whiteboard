@@ -363,6 +363,11 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
     const target = window;
     if (!target || target.isDestroyed() || !source.hasConflict ||
         !await requestEditor(source, 'allow-use-disk')) return;
+    if (options.editors.active(source, target.id)) {
+      await dialog.showMessageBox(target, { message: 'Finish editing this board in the other window first.' });
+      return;
+    }
+    const confirmed = source.snapshot();
     const choice = await dialog.showMessageBox(target, {
       type: 'warning',
       message: 'Use the version on disk?',
@@ -373,7 +378,7 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
       noLink: true,
     });
     if (choice.response === 0 && await requestEditor(source, 'allow-use-disk')) {
-      await source.useDisk();
+      await source.useDisk(confirmed);
     }
   }
 
