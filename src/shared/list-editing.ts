@@ -30,6 +30,7 @@ export type ListEdit = Output & {
 type Line = TextRange & {
   text: string;
   fenced: boolean;
+  tabbed?: boolean;
   item?: ListItem;
   owner: number;
   parent: number;
@@ -69,7 +70,9 @@ function readLines(text: string, markdownFragment = false): Line[] {
     const value = text.slice(start, end);
     const line: Line = { start, end, text: value, fenced: false, owner: -1, parent: -1, previous: -1, first: -1 };
     const delimiter = fenceMarker.exec(value);
-    const continuation = owner >= 0 && indentDepth(leadingIndent.exec(value)![0]) > lines[owner].item!.depth;
+    const prefix = leadingIndent.exec(value)![0];
+    const continuation = owner >= 0 && (!lines[owner].tabbed || prefix.includes('\t')) &&
+      indentDepth(prefix) > lines[owner].item!.depth;
     if (fence || (delimiter && (markdownFragment || !continuation || completeIndent.test(delimiter[1])))) {
       line.fenced = true;
       if (!fence) fence = delimiter![2];
@@ -90,6 +93,7 @@ function readLines(text: string, markdownFragment = false): Line[] {
           line.previous = previous;
         }
         line.first = line.previous < 0 ? lines.length : lines[line.previous].first;
+        line.tabbed = spaces.includes('\t');
         owner = lines.length;
         line.item = item;
         ancestors.push(owner);
@@ -114,6 +118,10 @@ function readLines(text: string, markdownFragment = false): Line[] {
 
 export function listItems(text: string): ListItem[] {
   return readLines(text).flatMap(line => line.item ? [line.item] : []);
+}
+
+export function isInsideListFence(before: string) {
+  return readLines(before).at(-1)!.fenced;
 }
 
 export function listLines(source: Contents) {
@@ -228,9 +236,11 @@ export function projectListIndents(source: Contents): { contents: Contents; map:
     let last = first + 1;
     while (last < lines.length && (lines[last].item || lines[last].owner >= 0)) last++;
     const group = lines.slice(first, last);
-    const hasTabs = group.some(line => leadingIndent.exec(line.text)![0].includes('\t'));
+    const hasTabs = group.some(line => line.tabbed);
     const depths = [...new Set([0, ...group.flatMap(line => line.item ? [line.item.depth] : [])])].sort((a, b) => a - b);
-    const displayDepth = new Map(depths.map((depth, index) => [depth, hasTabs ? depth : index]));
+    const legacyStep = defaultIndentSize / indent.length;
+    const fourSpaceLevels = depths.every(depth => depth % legacyStep === 0);
+    const displayDepth = new Map(depths.map((depth, index) => [depth, hasTabs ? depth : fourSpaceLevels ? depth / legacyStep : index]));
     for (const line of group) {
       const item = line.item ?? lines[line.owner].item!;
       const width = item.markerStart - item.start;
@@ -246,6 +256,9 @@ export function projectListIndents(source: Contents): { contents: Contents; map:
           const extra = before.length - width;
           after += '\t' + before.slice(width + Math.min(defaultIndentSize, extra - extra % indent.length));
         }
+        const body = line.text.slice(before.length);
+        if (!completeIndent.test(before) && completeIndent.test(after) &&
+            (canonical.test(body) || fenceMarker.test(body))) after += ' ';
       }
       if (before !== after) patches.push({ start: line.start, end: line.start + before.length, text: after, inherit: true });
     }
@@ -272,7 +285,7 @@ export function normalizeListMarkers(source: Contents): Output {
 }
 
 function shiftLine(line: Line, delta: number, unit: string): Patch {
-  const tokens = leadingIndent.exec(line.text)![0].match(/  |\t/g) ?? [];
+  const tokens = /^(?:  |\t)*/.exec(line.text)![0].match(/  |\t/g) ?? [];
   const removed = tokens.slice(0, Math.max(0, -delta)).join('').length;
   return { start: line.start, end: line.start + removed, text: unit.repeat(Math.max(0, delta)) };
 }
@@ -394,6 +407,13 @@ export function editList(source: Contents & { range: TextRange; backward?: boole
     const replacement = task ? `${todoMarker(task)} ` : raw === '1.' ? ' ' : '• ';
     const offset = raw === '1.' ? start : line.start + spaces.length;
     patches = [{ start: offset, end: start, text: replacement, inherit: true }];
+    if (indentation === 'tabs' && spaces.includes(' ')) {
+      const typedText = text.slice(0, offset) + replacement + text.slice(start);
+      const display = projectListIndents({ text: typedText });
+      const position = display.map(line.start, 'before');
+      const prefix = leadingIndent.exec(display.contents.text.slice(position))![0];
+      if (prefix !== spaces) patches.unshift({ start: line.start, end: line.start + spaces.length, text: prefix, inherit: true });
+    }
     caret = { offset, inserted: replacement.length };
     numberSiblings = true;
   } else if (action === 'indent' || action === 'outdent') {

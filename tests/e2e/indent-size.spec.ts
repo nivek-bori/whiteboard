@@ -154,4 +154,17 @@ test('existing lists reflow live in an editor and a read-only label while keepin
   expect(await editorText(editor)).toBe(nested);
   expect((await disk(file)).boxes.label.text).toBe(nested);
   await settings.getByRole('button', { name: 'Done' }).click();
+
+  const closed = desk.app.waitForEvent('close');
+  await desk.app.evaluate(({ app }) => { setImmediate(() => app.quit()); });
+  await closed;
+  await withRelaunchedProfile(desk, async reopened => {
+    await reopened.open(file);
+    const reopenedLabel = reopened.page.locator('[data-box-id="label"]');
+    await expect(reopenedLabel).toHaveCSS('tab-size', '2');
+    expect(await tabWidth(reopenedLabel)).toBeCloseTo(editorFour / 2, 1);
+    await reopenedLabel.dblclick();
+    await expect.poll(() => editorText(reopened.draft)).toBe(nested);
+    expect((await disk(file)).boxes.label.text).toBe(nested);
+  });
 });

@@ -85,12 +85,12 @@ test('typewriter prevents Cut and replacing paste but permits a paste at the car
 });
 
 test('typewriter preserves typed markers and permits additive list changes', async ({ desk }) => {
-  await start(desk, '• Parent\n  • Child');
+  await start(desk, '• Parent\n\t• Child');
   await desk.draft.press('Shift+Tab');
-  await expect.poll(() => editorText(desk.draft)).toBe('• Parent\n  • Child');
+  await expect.poll(() => editorText(desk.draft)).toBe('• Parent\n\t• Child');
   await desk.draft.press('Enter');
   await desk.draft.pressSequentially('Next--');
-  await expect.poll(() => editorText(desk.draft)).toBe('• Parent\n  • Child\n  • Next--');
+  await expect.poll(() => editorText(desk.draft)).toBe('• Parent\n\t• Child\n\t• Next--');
   await desk.draft.press('Enter');
   await desk.draft.press('Tab');
   await desk.draft.pressSequentially('Nested');

@@ -55,6 +55,9 @@ test('escaped markers and fenced text remain literal through paste and list keys
   await desk.draft.press('Enter');
   await desk.draft.pressSequentially('Next');
   await expect.poll(() => editorText(desk.draft)).toBe('```\n- Kept literal\nNext');
+  await desk.draft.press('Enter');
+  await paste(desk, '• sample\n    • literal spaces');
+  await expect.poll(() => editorText(desk.draft)).toBe('```\n- Kept literal\nNext\n• sample\n    • literal spaces');
 });
 
 test('list prefix conversion defers to an active input method composition', async ({ desk }) => {

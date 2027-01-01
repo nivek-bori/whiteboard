@@ -19,7 +19,7 @@ import { convertMarkdown, insertMarkdown, type FormattedText } from '../../share
 import { substituteEmDashes } from '../../shared/text-substitution';
 import { preservesText, typewriterAllowsInput } from '../../shared/typewriter';
 import { getTextWidthState, type SpellingContext, type TextWidthState } from '../../shared/workspace-shell';
-import { editDeletion, editList, listItems, normalizeListMarkers, normalizeListPrefixRange, projectListIndents, type IndentSize, type ListAction, type ListEdit } from '../../shared/list-editing';
+import { editDeletion, editList, isInsideListFence, listItems, normalizeListMarkers, normalizeListPrefixRange, projectListIndents, type IndentSize, type ListAction, type ListEdit } from '../../shared/list-editing';
 import type { PaneViewState } from '../../shared/workspace-session';
 import { applyListInput, moveListMarkerCaret, snapListPrefixSelection } from '../editor/list-input';
 import type { BoardStyle } from '../../shared/board-style';
@@ -612,7 +612,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     if (!range) return;
     if (typewriter && range.start !== range.end) { blockedTyping(); return; }
     const before = contents.text.slice(0, range.start);
-    const startsParagraph = range.start === 0 || /\n[\t ]*$/.test(before);
+    const startsParagraph = (range.start === 0 || /\n[\t ]*$/.test(before)) && !isInsideListFence(before);
     // Include destination context so a paste inside a fenced block stays literal.
     const normalized = startsParagraph && !original
       ? normalizeListMarkers({ text: before + source }).text.slice(normalizeListMarkers({ text: before }).text.length)
@@ -1916,6 +1916,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     if (!viewportRef.current?.contains(target) || event.button !== 0 || event.shiftKey) lastBoxClick.current = null;
     const samePane = target.closest('[data-pane-id]')?.getAttribute('data-pane-id') === paneId;
     if (samePane && target.closest('[data-canvas-context-menu]')) return;
+    if (target.closest('.wb-settings, [data-workspace-settings-button]')) return;
     dismissMenu(false);
     if (event.button !== 0) return;
     if ((samePane && target.closest('[data-file-status], [data-selection-inspector]')) || (target.closest('[data-canvas-editor]') && rootRef.current?.contains(target))) {
@@ -2161,7 +2162,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
                 onInput={event => syncRichText(event.nativeEvent as InputEvent)}
                 onBlur={event => {
                   const target = event.relatedTarget;
-                  if (!(target instanceof Element) || target.closest('.wb-settings')) return;
+                  if (!(target instanceof Element) || target.closest('.wb-settings, [data-workspace-settings-button]')) return;
                   const samePane = target.closest('[data-pane-id]')?.getAttribute('data-pane-id') === paneId;
                   if (samePane && target.closest('[data-canvas-editor], [data-selection-inspector], [data-file-status], [data-canvas-context-menu]')) return;
                   finishDraft(false);

@@ -118,7 +118,9 @@
   overflow-wrap: anywhere;
 }
 
-.wb-text::before {
+.wb-hang-row { display: flow-root; }
+
+.wb-text::before, .wb-hang-row::before {
   content: var(--wb-hang-content, none);
   float: left;
   width: var(--wb-hang-width);

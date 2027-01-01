@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Locator } from 'playwright';
 import { disk, drag, expect, test, type Desktop } from './desktop';
+import { selectSettingsCategory } from './settings-helpers';
 import { editorText, readEditorSelection, setEditorRange } from './text-editor-helpers';
 
 const words = 'alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima';
@@ -93,6 +94,17 @@ test('wrapped list rows hang under the first word in the label and the editor', 
   expect(edited.height).toBe(shown.height);
   expect(await editorText(desk.draft)).toBe(text);
   await desk.page.screenshot({ path: info.outputPath('editor.png') });
+
+  await desk.page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  const settings = desk.page.getByRole('dialog', { name: 'Settings', exact: true });
+  await selectSettingsCategory(settings, 'Editing');
+  const size = settings.getByRole('combobox', { name: 'Indent size' });
+  await size.selectOption('8');
+  await expect(desk.draft).toHaveCSS('tab-size', '8');
+  assertAligned(await measure(desk.draft, prefixes));
+  await size.selectOption('4');
+  await settings.getByRole('button', { name: 'Done' }).click();
+  await expect(desk.draft).toBeFocused();
 
   const numbered = edited.lines[2];
   const rowStart = text.indexOf('\t1. ') + numbered.rows[0].text.length;

@@ -56,6 +56,7 @@ export default function App() {
   const [navigation, setNavigation] = useState<View|null>(null);
   const lastView = useRef<View>('switcher');
   const previousFocus = useRef<Element|null>(null);
+  const previousEditorSelection = useRef<{ anchor: Node; anchorOffset: number; focus: Node; focusOffset: number } | null>(null);
   const [placement,setPlacement] = useState<Placement|null>(null);
   const [naming,setNaming] = useState(false);
   const views = useRef(new Map<string,VersionHandle>());
@@ -134,11 +135,16 @@ export default function App() {
   }
   function restoreFocus() {
     const old = previousFocus.current;
+    const selection = previousEditorSelection.current;
     previousFocus.current = null;
+    previousEditorSelection.current = null;
     requestAnimationFrame(()=>{
       if (document.activeElement?.closest('[data-canvas-editor]')) return;
       if (old instanceof HTMLElement && old.isConnected && !old.closest('[inert],[hidden]')) {
         old.focus({preventScroll:true});
+        if (selection && old.contains(selection.anchor) && old.contains(selection.focus)) {
+          document.getSelection()?.setBaseAndExtent(selection.anchor, selection.anchorOffset, selection.focus, selection.focusOffset);
+        }
       } else if (!navigation) focusView();
     });
   }
@@ -190,7 +196,14 @@ export default function App() {
     if (target==='settings') {
       if (settings) closeSettings();
       else if (!drag) {
-        previousFocus.current = document.activeElement; setSettings(true);
+        previousFocus.current = document.activeElement;
+        const selection = document.getSelection();
+        if (selection?.anchorNode && selection.focusNode && previousFocus.current?.matches('.wb-editor') &&
+            previousFocus.current.contains(selection.anchorNode) && previousFocus.current.contains(selection.focusNode)) {
+          previousEditorSelection.current = { anchor: selection.anchorNode, anchorOffset: selection.anchorOffset,
+            focus: selection.focusNode, focusOffset: selection.focusOffset };
+        }
+        setSettings(true);
       }
       return;
     }
