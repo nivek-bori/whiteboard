@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import type { BoardVersion } from '../../shared/board-history';
 import { searchBoardCatalog, type BoardCatalog, type BoardCatalogEntry } from '../../shared/board-library';
 import {
-  aimAir, airArc, boundIndex, selectedAirIndex, spinAir, stepAir, stillAir, wheelAir, type AirMotion,
+  aimAir, airArc, boundIndex, selectedAirIndex, spinAir, spinStopIndex, stepAir, stillAir, wheelAir, type AirMotion,
 } from './air-motion';
 import { airPresentation, airRowGeometry, keepsAirMotion, sameAirPresentation } from './air-frame';
 import './air-navigator.css';
@@ -281,7 +281,7 @@ export function AirNavigator(props: AirNavigatorProps) {
   }, [paint, stopAnimation]);
 
   const stopSpin = useCallback(() => {
-    if (motion.current.spin) selectImmediately(selectedAirIndex(motion.current));
+    if (motion.current.spin) selectImmediately(spinStopIndex(motion.current));
   }, [selectImmediately]);
 
   useLayoutEffect(() => {

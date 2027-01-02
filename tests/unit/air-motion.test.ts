@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { aimAir, airArc, airEmphasis, selectedAirIndex, spinAir, stepAir, stillAir, visibleAirRows, wheelAir } from '../../src/renderer/components/air-motion';
+import { aimAir, airArc, airEmphasis, selectedAirIndex, spinAir, spinStopIndex, stepAir, stillAir, visibleAirRows, wheelAir } from '../../src/renderer/components/air-motion';
 
 describe('Air navigation motion', () => {
+  it('stops a brief hold on the row the first press asked for', () => {
+    const tapped = stepAir(aimAir(stillAir(2), 3), .05, 10);
+    expect(spinStopIndex(spinAir(tapped, 1))).toBe(3);
+    expect(spinStopIndex(spinAir(stepAir(aimAir(stillAir(2), 1), .05, 10), -1))).toBe(1);
+  });
+
   it.each([1, -1] as const)('spins a held arrow quickly and stops at the list end, direction %i', direction => {
     const run = (frames: number) => {
       let motion = spinAir(stillAir(100), direction);
