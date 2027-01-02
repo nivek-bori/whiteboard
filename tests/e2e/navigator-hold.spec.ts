@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { expect, test, type Desktop } from './desktop';
+import { disk, expect, test, type Desktop } from './desktop';
 import { nativeKey } from './settings-helpers';
 
 const nav = (d: Desktop) => d.page.locator('.air-navigator');
@@ -83,4 +83,58 @@ test('a tap moves one row and a held arrow spins until release, blur, close or a
   await arrow(d, 'keyUp', 'Up');
   await openSwitcher(d, 120);
   await expect(nav(d)).toHaveAttribute('data-air-moving', 'false');
+});
+
+test('clicking away dismisses without opening while a clicked row opens', async ({ desk: d }) => {
+  await library(d, 5);
+  const file = join(d.dir, 'b000.whiteboard');
+  const original = await disk(file);
+  const row = (label: string) => nav(d).getByRole('option', { name: new RegExp(label) });
+
+  for (const spot of ['right', 'left', 'footer'] as const) {
+    await openSwitcher(d, 5);
+    await arrow(d, 'keyDown', 'Down');
+    await arrow(d, 'keyUp', 'Down');
+    await expect(selected(d)).toHaveAttribute('aria-posinset', '2');
+    const box = (await nav(d).boundingBox())!;
+    const point = spot === 'right' ? { x: box.x + box.width * .9, y: box.y + box.height * .5 }
+      : spot === 'left' ? { x: box.x + 5, y: box.y + box.height * .3 }
+      : { x: box.x + box.width * .5, y: box.y + box.height - 8 };
+    await d.page.mouse.click(point.x, point.y);
+    await expect(nav(d)).toHaveCount(0);
+    await expect(d.boxes).toHaveText('Board 0');
+  }
+  expect(await disk(file)).toEqual(original);
+
+  await openSwitcher(d, 5);
+  await row('b002').click();
+  await expect(selected(d)).toHaveAttribute('aria-posinset', '3');
+  await expect(nav(d)).toHaveAttribute('data-air-moving', 'false');
+  await nav(d).getByRole('combobox').click();
+  await nav(d).getByRole('button', { name: 'Version History' }).click();
+  await expect(nav(d)).toHaveAccessibleName('Version History');
+  await nav(d).getByRole('button', { name: 'Whiteboards' }).click();
+  await row('b002').click();
+  await expect(nav(d)).toHaveCount(0);
+  await expect(d.boxes).toHaveText('Board 2');
+
+  await d.create('Added', 180, 200);
+  await expect(d.boxes).toHaveCount(2);
+  await nativeKey(d, 'H', true);
+  await expect(nav(d)).toHaveAccessibleName('Version History');
+  await expect(nav(d).getByRole('option').first()).toBeVisible();
+  const box = (await nav(d).boundingBox())!;
+  await arrow(d, 'keyDown', 'Down');
+  await arrow(d, 'keyUp', 'Down');
+  await d.page.mouse.click(box.x + box.width * .9, box.y + box.height * .5);
+  await expect(nav(d)).toHaveCount(0);
+  await expect(d.boxes).toHaveCount(2);
+
+  await nativeKey(d, 'K');
+  await expect(nav(d)).toBeVisible();
+  await nav(d).getByRole('button', { name: 'Whiteboards' }).click();
+  await nav(d).getByRole('combobox').fill('b003');
+  await nav(d).getByRole('combobox').press('Enter');
+  await expect(d.boxes).toHaveCount(1);
+  await expect(d.boxes).toHaveText('Board 3');
 });

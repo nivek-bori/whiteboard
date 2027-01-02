@@ -48,12 +48,6 @@
     rgb(var(--air-scrim) / 0) calc(var(--air-confirm-from) + var(--air-fade)));
 }
 
-.air-navigator-confirm-area {
-  position: absolute;
-  inset: 0 0 0 var(--air-confirm-from);
-  cursor: pointer;
-}
-
 .air-navigator button, .air-navigator input {
   appearance: none;
   box-sizing: border-box;

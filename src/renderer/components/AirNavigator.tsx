@@ -105,6 +105,7 @@ export function AirNavigator(props: AirNavigatorProps) {
   const mounted = useRef(false);
   const pending = useRef(false);
   const gesture = useRef<AirGesture | null>(null);
+  const clickedAway = useRef(false);
   const listId = useId();
   const [catalog, setCatalog] = useState<BoardCatalog>();
   const [catalogError, setCatalogError] = useState('');
@@ -415,6 +416,11 @@ export function AirNavigator(props: AirNavigatorProps) {
     animate();
   }
 
+  function escape() {
+    if (gesture.current) gesture.current.cancel();
+    else if (!pending.current) onDismiss();
+  }
+
   async function perform(action: () => Promise<boolean>, fallback: string, notifyRejected: boolean) {
     if (pending.current) return;
     pending.current = true;
@@ -537,8 +543,7 @@ export function AirNavigator(props: AirNavigatorProps) {
     const consume = () => { event.preventDefault(); event.stopPropagation(); };
     if (key === 'Escape') {
       consume();
-      if (gesture.current) gesture.current.cancel();
-      else if (!pending.current) onDismiss();
+      escape();
       return;
     }
     if (event.metaKey || event.ctrlKey || event.altKey || gesture.current || pending.current) return;
@@ -587,10 +592,15 @@ export function AirNavigator(props: AirNavigatorProps) {
 
   return <section ref={dialog} role="dialog" aria-label={isFiles ? 'Whiteboards' : 'Version History'}
     className={`air-navigator${dragging ? ' air-navigator--dragging' : ''}`} style={variables} inert={inactive}
-    data-workspace-controls data-air-moving={presentation.moving} onKeyDown={handleKey}>
+    data-workspace-controls data-air-moving={presentation.moving} onKeyDown={handleKey}
+    onPointerDown={event => {
+      clickedAway.current = event.button === 0 && !(event.target as Element).closest('button, label, .air-navigator-modes');
+    }}
+    onClick={() => {
+      if (clickedAway.current) escape();
+      clickedAway.current = false;
+    }}>
     <div className="air-navigator-backdrop" aria-hidden="true" />
-    {activeIndex >= 0 && <div className="air-navigator-confirm-area" aria-hidden="true"
-      onClick={() => activate(selectedAirIndex(motion.current))} />}
     <header className="air-navigator-tools">
       <div className="air-navigator-modes" role="group" aria-label="Navigation">
         <button type="button" className="air-navigator-mode" aria-pressed={isFiles}
