@@ -47,6 +47,73 @@ async function split(desk: Desktop, name: string) {
   await expect(desk.page.locator('[data-pane-id]')).toHaveCount(2);
 }
 
+async function pressClose(desk: Desktop, shift = false) {
+  const window = await desk.app.browserWindow(desk.page);
+  await window.evaluate((window, shift) => {
+    const modifiers: ('meta' | 'shift')[] = shift ? ['meta', 'shift'] : ['meta'];
+    window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'W', modifiers });
+    window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'W', modifiers });
+  }, shift);
+}
+
+test('Cmd+Shift+W closes the current native window and Cmd+W closes a pane', async ({ desk }) => {
+  const second = await open(desk, await file(desk, 'Split board'));
+  await split(second, 'Split board');
+  await pressClose(second);
+  await expect(second.page.locator('[data-pane-id]')).toHaveCount(1);
+  expect(desk.app.windows()).toHaveLength(2);
+  await split(second, 'Split board');
+
+  const closed = second.page.waitForEvent('close');
+  await pressClose(second, true);
+  await closed;
+  expect(desk.app.windows()).toEqual([desk.page]);
+  await expect(desk.page.getByTestId('canvas')).toBeVisible();
+
+  await focus(desk);
+  expect(await desk.app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.items
+    .find(item => item.label === 'File')?.submenu?.items
+    .find(item => item.label === 'Close Window')?.accelerator)).toBe('CommandOrControl+Shift+W');
+  const lastClosed = desk.page.waitForEvent('close');
+  await desk.menu('Close Window');
+  await lastClosed;
+  expect(await desk.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(0);
+});
+
+test('Cmd+Shift+W from the editor uses the native Cancel and Save flow', async ({ desk }) => {
+  const second = await open(desk, await file(desk, 'Other window'));
+  await desk.create('Untitled board', 200, 160);
+  await split(desk, 'Untitled');
+  await desk.box('Untitled board').first().dblclick();
+  await desk.draft.fill('Keep this edit');
+  await expect(desk.draft).toBeFocused();
+  const prompts = await desk.app.evaluateHandle(({ dialog }) => {
+    const prompts: string[] = [];
+    dialog.showMessageBox = async (_target: Electron.BaseWindow | Electron.MessageBoxOptions, options?: Electron.MessageBoxOptions) => {
+      if (options) prompts.push(options.message);
+      return { response: 2, checkboxChecked: false };
+    };
+    return prompts;
+  });
+
+  await pressClose(desk, true);
+  await expect.poll(() => prompts.jsonValue()).toEqual(['Save changes to “Untitled”?']);
+  await expect(desk.page.locator('[data-pane-id]')).toHaveCount(2);
+  await expect(desk.box('Keep this edit').first()).toBeVisible();
+  await expect(second.box('Other window')).toBeVisible();
+
+  const path = join(desk.dir, 'Saved on window close.whiteboard');
+  await desk.chooseSave(path);
+  await desk.app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false });
+  });
+  const closed = desk.page.waitForEvent('close');
+  await pressClose(desk, true);
+  await closed;
+  expect(Object.values((await disk(path)).boxes)).toContainEqual(expect.objectContaining({ text: 'Keep this edit' }));
+  expect(desk.app.windows()).toEqual([second.page]);
+});
+
 test('Open and Finder create independent windows; repeated paths focus their existing window', async ({ desk }, info) => {
   await desk.create('Original unsaved', 200, 160);
   await expect.poll(async () => (await desk.page.evaluate(() => window.boards.startWorkspace())).layout.panes[0].selection?.length).toBe(1);

@@ -3,7 +3,7 @@ import type { KeyboardEvent } from 'react';
 import { maxChatInstructionsLength } from '../../shared/chat-instructions';
 import { chatProviderNames, type ChatProvider } from '../../shared/chat-provider';
 import {
-  defaultShortcuts, formatWorkspaceShortcut, matchesSettingsQuery, settingsShortcut, shortcutFromKey, shortcutGroups,
+  closeWindowShortcut, defaultShortcuts, formatWorkspaceShortcut, matchesSettingsQuery, settingsShortcut, shortcutFromKey, shortcutGroups,
   shortcutNames, validateShortcut, type ShortcutAction,
 } from '../../shared/workspace-shell';
 import type { CodexConnectionControls } from './useCodexConnection';
@@ -17,6 +17,7 @@ const fixedShortcuts = [
   ['Save', 'CommandOrControl+S'],
   ['Save As', 'CommandOrControl+Shift+S'],
   ['Close Pane', 'CommandOrControl+W'],
+  ['Close Window', closeWindowShortcut],
   ['Fit selected objects', 'Control+Z'],
   ['Undo', 'CommandOrControl+Z'],
   ['Redo', 'CommandOrControl+Shift+Z'],

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { ipcMain, webContents } from 'electron';
 import type { BrowserWindow, BrowserWindowConstructorOptions, IpcMainInvokeEvent, MenuItemConstructorOptions, WebContents } from 'electron';
 import {
-  clipboardActions, defaultWorkspaceShortcuts, isClipboardAction, isNativeEditAction, isPaneShortcut, matchesShortcut, nativeEditForChord,
+  clipboardActions, closeWindowShortcut, defaultWorkspaceShortcuts, isClipboardAction, isNativeEditAction, isPaneShortcut, matchesShortcut, nativeEditForChord,
   settingsShortcut, shortcutActions, shortcutFromKey, shortcutNames, validateShortcut, workspaceShellChannels,
 } from '../shared/workspace-shell';
 import type { ChatShortcutResult, NativeEditAction, ShortcutAction, TextWidthState, WorkspaceShortcuts, WorkspaceToggle } from '../shared/workspace-shell';
@@ -37,9 +37,8 @@ function readShortcuts(userData: string): WorkspaceShortcuts {
       if (typeof value !== 'string') return defaults;
       candidate[action] = value;
     }
-    // Pane numbers are now fixed commands; migrate only the bindings they displace.
     const displaced = shortcutActions.filter(action => candidate[action] === 'CommandOrControl+Shift+N' ||
-      (isMac && isPaneShortcut(candidate[action])));
+      candidate[action] === closeWindowShortcut || (isMac && isPaneShortcut(candidate[action])));
     for (const action of displaced) {
       const alternatives = [defaults[action], ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(key => `CommandOrControl+Alt+Shift+${key}`)];
       const replacement = alternatives.find(value => validateShortcut(action, value, candidate, isMac).ok);
@@ -292,6 +291,7 @@ export function initWorkspaceShell({ ipc = ipcMain, userData, window, trusted, r
         if (isMac && isPaneShortcut(chord)) return;
         const nativeEdit = nativeEditForChord(chord);
         const command = chord === 'CommandOrControl+W' ? 'close-pane'
+          : chord === closeWindowShortcut ? 'close-window'
           : chord === settingsShortcut ? 'settings'
           : shortcutActions.find((action) => matchesShortcut(action, shortcuts[action], chord));
         if (!command && !nativeEdit && !pageZoomShortcuts.has(chord)) return;
@@ -304,6 +304,7 @@ export function initWorkspaceShell({ ipc = ipcMain, userData, window, trusted, r
         }
         if (key.isAutoRepeat) return;
         if (command === 'new') newBoard();
+        else if (command === 'close-window') target.close();
         else if (command) toggle(command, isClipboardAction(command) ? nativeEdit : undefined);
         else if (nativeEdit) toggle('native-edit', nativeEdit);
       });
