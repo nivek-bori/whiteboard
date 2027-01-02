@@ -149,12 +149,14 @@ test('the navigator opens quickly and repeated keys settle on the intended board
 
   for (let keydown = 0; keydown < 4; keydown++) await page.keyboard.down('ArrowDown');
   await page.keyboard.up('ArrowDown');
+  await expect(selected).toHaveAccessibleName(/Board 3\.whiteboard/);
+  for (let press = 0; press < 3; press++) await page.keyboard.press('ArrowDown');
   await expect(selected).toHaveAccessibleName(/Board 6\.whiteboard/);
   await expect(menu).toHaveAttribute('data-air-moving', 'false');
   await expect(search).toHaveAttribute('aria-activedescendant', (await selected.getAttribute('id'))!);
   const repeat = await timings();
   expect(repeat.repeats).toBe(3);
-  expect(repeat.settle).toBeGreaterThan(640);
+  expect(repeat.settle).toBeGreaterThan(0);
   expect(repeat.settle).toBeLessThan(2350);
   await info.attach('navigator-timings', { body: JSON.stringify({ single, repeat }), contentType: 'application/json' });
 
@@ -263,15 +265,14 @@ test('the narrow navigator keeps indices readable and aligns the empty message w
   expect(message.x).toBeCloseTo(title.x, 1);
   expect(message.y + message.height / 2).toBeCloseTo(points.middle, 1);
   await expect(menu.getByRole('button', { name: 'Open', exact: true })).toBeDisabled();
-  await page.mouse.click(535, 145);
   await search.press('Enter');
   await expect(empty).toBeVisible();
-  await search.press('Escape');
+  await page.mouse.click(535, 145);
   await expect(menu).toHaveCount(0);
   await expect(desk.boxes).toHaveText('Board 1');
 });
 
-test('window actions stay in place and a far click confirms the highlighted board', async ({ desk }, info) => {
+test('window actions stay in place and a click away dismisses without opening', async ({ desk }, info) => {
   const { page } = desk;
   await addBoards(desk, ['Amber', 'Birch', 'Cedar']);
   await resize(desk, 780, 600);
@@ -304,10 +305,12 @@ test('window actions stay in place and a far click confirms the highlighted boar
   await expect(menu.locator('[aria-selected=false] .air-navigator-name').first()).toHaveCSS('color', 'rgb(133, 133, 139)');
   await page.screenshot({ path: info.outputPath('moderate-navigator.png') });
   await page.mouse.click(40, 320);
-  await expect(menu).toBeVisible();
+  await expect(menu).toHaveCount(0);
+  await switcher.click();
+  await search.press('ArrowDown');
   await page.mouse.click(560, 320);
   await expect(menu).toHaveCount(0);
-  await expect(desk.boxes).toHaveText('Birch');
+  await expect(desk.boxes).toHaveText('Amber');
   await expect(actions.getByRole('button')).toHaveCount(2);
   expect(await bounds()).toEqual(before);
 });

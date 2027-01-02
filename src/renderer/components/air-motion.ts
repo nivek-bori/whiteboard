@@ -1,13 +1,17 @@
 export interface AirMotion {
   position: number;
   target: number;
-  phase: 'idle' | 'wheel' | 'selection';
+  phase: 'idle' | 'wheel' | 'selection' | 'spin';
+  spin?: { direction: -1 | 1; elapsed: number; from: number };
   segment?: { start: number; velocity: number; elapsed: number; duration: number };
 }
 
 const wheelLagSeconds = .059;
 const wheelEpsilon = .002;
 const wheelMaxSpeed = 13.2;
+const spinStartSpeed = 8;
+const spinMaxSpeed = 24;
+const spinRampSeconds = .6;
 const radiusWiden = .14;
 const arcScale = .92;
 
@@ -52,6 +56,17 @@ export function aimAir(motion: AirMotion, index: number): AirMotion {
   return { position: start, target: index, phase: 'selection', segment: { start, velocity, elapsed: 0, duration } };
 }
 
+export function spinAir(motion: AirMotion, direction: -1 | 1): AirMotion {
+  if (motion.spin?.direction === direction) return motion;
+  const from = selectedAirIndex(motion);
+  return { position: motion.position, target: motion.position, phase: 'spin', spin: { direction, elapsed: 0, from } };
+}
+
+export function spinStopIndex(motion: AirMotion) {
+  const { direction, from } = motion.spin!;
+  return direction > 0 ? Math.max(from, Math.round(motion.position)) : Math.min(from, Math.round(motion.position));
+}
+
 export function wheelAir(motion: AirMotion, delta: number, count: number, instant = false): AirMotion {
   const start = boundIndex(motion.position, count);
   const origin = motion.phase === 'selection' ? start : motion.target;
@@ -79,6 +94,14 @@ export function stepAir(motion: AirMotion, seconds: number, count: number): AirM
     return stillAir(motion.phase === 'selection' ? target : position);
   }
   const dt = Math.max(0, seconds);
+  if (motion.spin) {
+    const { direction, from } = motion.spin;
+    const elapsed = motion.spin.elapsed + dt;
+    const speed = spinStartSpeed + (spinMaxSpeed - spinStartSpeed) * Math.min(1, elapsed / spinRampSeconds);
+    const next = position + direction * speed * Math.min(dt, .05);
+    if (next <= 0 || next >= count - 1) return stillAir(boundIndex(next, count));
+    return { position: next, target: next, phase: 'spin', spin: { direction, elapsed, from } };
+  }
   if (motion.phase === 'wheel') {
     const next = followWheel(position, target, dt);
     if (Math.abs(target - next) <= wheelEpsilon) return stillAir(target);
