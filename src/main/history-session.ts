@@ -63,7 +63,7 @@ export class HistorySession {
             this.pending[0] = { type: 'record', board: op.step.board, external: false };
             continue;
           }
-          if (op.type !== 'bind' && op.type !== 'record') throw error;
+          if (op.type === 'move-path') this.pending[0] = { type: 'bind', destination: op.destination };
           const original: BoardHistory = this.store;
           this.store = new BoardHistory(this.directory, null, original.currentBoard, undefined, undefined, this.boardPath);
           original.close();

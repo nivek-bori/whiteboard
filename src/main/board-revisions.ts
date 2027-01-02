@@ -50,7 +50,7 @@ export class BoardRevisions {
   }
 
   get outside() {
-    const ids = new Set(this.inherited);
+    const ids = new Set([...this.inherited].filter(id => !id.startsWith('@')));
     for (const [path, author] of this.deletions) {
       if (author === 'file') ids.add(pathId(path));
       else ids.delete(pathId(path));
@@ -104,7 +104,9 @@ export class BoardRevisions {
   }
 
   base(accepted: Revision, incoming: Revision) {
-    const marker = incoming.marker;
+    const parent = !needsRevision(incoming) && incoming.outside
+      ? [...incoming.outside].find(id => /^@[as][0-9a-f]{24}$/.test(id))?.slice(1) : undefined;
+    const marker = parent ?? incoming.marker;
     if (marker) {
       const key = 'a' + marker.slice(1);
       if (key === revisionId(incoming.canonical) || key === revisionId(accepted.canonical)) return accepted.board;

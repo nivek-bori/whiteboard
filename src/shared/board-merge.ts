@@ -71,8 +71,6 @@ function mergeBox(base: Box | undefined, ours: Box, theirs: Box, policy: MergePo
   let written: { text: string; formats?: FormatRun[] };
   if (sameText(ours, theirs) || sameText(theirs, base)) written = ours;
   else if (sameText(ours, base)) written = theirs;
-  else if (ours.text !== theirs.text && !ours.formats && !theirs.formats && theirs.text.includes(ours.text)) written = theirs;
-  else if (ours.text !== theirs.text && !ours.formats && !theirs.formats && ours.text.includes(theirs.text)) written = ours;
   else {
     written = mergeText({ text: base?.text ?? '', formats: base?.formats }, ours, theirs);
     if (!/\S/.test(written.text)) written = policy.prefer === 'ours' ? ours : theirs;
@@ -186,6 +184,10 @@ export function mergeBoards(base: Board, ours: Board, theirs: Board, policy: Mer
     const primary = (policy.prefer === 'ours' ? ours : theirs).boxes[id];
     const extra = (policy.prefer === 'ours' ? theirs : ours).boxes[id];
     boxes[id] = { ...box, text: primary.text, formats: primary.formats };
+    if (Object.entries(boxes).some(([key, candidate]) => {
+      const suffix = key.match(/_\d+$/)?.[0];
+      return suffix && key === id.slice(0, 64 - suffix.length) + suffix && sameText(candidate, extra);
+    })) continue;
     const copy = freshId(id, candidate => [boxes, arrows, ours.detached, theirs.detached, ours.trees, theirs.trees]
       .some(records => records && hasOwn(records, candidate)));
     const offset = (box.width ?? 400) + 64;

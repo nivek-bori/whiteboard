@@ -89,7 +89,7 @@ interface Frame { id: number; parent: number | null; distance: number; data: Uin
 type Marker = BoardVersion & { pose: Uint8Array | null };
 export class DivergedHistory extends Error {}
 
-export interface Traversal { from: number; to: number; direction: HistoryStep; board: Board; }
+export interface Traversal { from: number; redoFrom?: number; to: number; direction: HistoryStep; board: Board; }
 
 /** Revision data is immutable. Save As can fork the chain without duplicating old board snapshots. */
 export class BoardHistory {
@@ -366,9 +366,11 @@ export class BoardHistory {
 
   plan(direction: HistoryStep, visible = this.lastBoard): Traversal | null {
     const { id, cursor } = this.track;
+    let redoFrom = cursor;
     const candidate = (target: number): Traversal | undefined => {
       const board = this.posedFrame(target, this.framePose(target));
-      if (!this.boardPath || !sameFrame(visible, board)) return { from: cursor, to: target, direction, board };
+      if (!this.boardPath || !sameFrame(visible, board)) return { from: cursor, redoFrom, to: target, direction, board };
+      redoFrom = target;
     };
     if (direction === 'undo') {
       const previous = this.db.prepare('SELECT parent FROM frame WHERE id=?');
@@ -392,7 +394,7 @@ export class BoardHistory {
     this.atomic(() => {
       if (this.track.cursor !== step.from) throw new Error('The board changed during undo or redo.');
       const { id } = this.track;
-      if (step.direction === 'undo') this.run('INSERT INTO redo(track,frame) VALUES(?,?)', id, step.from);
+      if (step.direction === 'undo') this.run('INSERT INTO redo(track,frame) VALUES(?,?)', id, step.redoFrom ?? step.from);
       else this.run('DELETE FROM redo WHERE track=? AND id >= (SELECT max(id) FROM redo WHERE track=? AND frame=?)', id, id, step.to);
       this.run('UPDATE track SET cursor=? WHERE id=?', step.to, id);
       this.track.cursor = step.to;
@@ -473,11 +475,13 @@ export class BoardHistory {
   movePath(destination: string) {
     const path = this.trackKey(destination);
     if (path === this.path) return;
+    const visible = this.lastBoard;
     this.atomic(() => {
+      if (!sameFrame(this.lastBoard, visible)) this.append(visible, true);
       this.run('DELETE FROM recovery WHERE track=?', this.track.id);
       this.run('UPDATE track SET path=NULL WHERE path=?', path);
       this.run('UPDATE track SET path=? WHERE id=?', path, this.track.id);
-    });
+    }, undefined, true);
     this.path = path;
   }
 

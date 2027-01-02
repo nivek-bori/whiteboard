@@ -140,6 +140,7 @@ describe('three-way board merge', () => {
     expect(merged.boxes.note.text).toBe(ours.boxes.note.text);
     expect(merged.boxes.note_2.text).toBe(theirs.boxes.note.text);
     expect(merged.boxes.note_2.x).toBeGreaterThan(merged.boxes.note.x);
+    expect(mergeBoards(base, merged, theirs, appOverFile)).toEqual(merged);
     validateBoard(merged);
   });
 

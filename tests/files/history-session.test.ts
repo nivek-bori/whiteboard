@@ -389,7 +389,24 @@ it('skips an already-visible undo target when a peer stops before publishing its
   writeFileSync(file, serializeBoard(graph('Visible')));
   await doc.observe();
   expect(doc.snapshot().board).toEqual(graph('Visible'));
+  const target = doc.history!.prepare('undo')!;
+  expect(target).toEqual(graph('Original'));
+  commit(target.boxes.x.text);
+  expect(doc.history!.prepare('redo')).toEqual(graph('Visible'));
+});
+
+it('renames a shared history while another writer is ahead without wedging further saves', async () => {
+  const writer = new HistorySession(join(dir, 'profile'), file, doc.snapshot().board);
+  doc.history!.flush();
+  writer.flush();
+  writer.record(graph('Pending'), false);
+  await doc.renameTo('Renamed');
+  expect(doc.history!.error).toBeNull();
+  commit('Continued edit');
+  expect(await doc.save()).toBe('saved');
+  expect(parseBoard(readFileSync(join(dir, 'Renamed.whiteboard'), 'utf8'))).toEqual(graph('Continued edit'));
   expect(undoTarget()).toEqual(graph('Original'));
+  writer.close();
 });
 
 it('preserves a recovery copy after another instance moves the history track', async () => {

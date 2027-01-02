@@ -1,5 +1,5 @@
 import { renameSync, writeFileSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -7,7 +7,7 @@ import { BoardFile, readBoardFile } from '../../src/main/board-file';
 import { macFile } from '../../src/main/mac-file';
 import { HistorySession } from '../../src/main/history-session';
 import { WindowEditors } from '../../src/main/window-editors';
-import { stampBoard } from '../../src/main/board-revisions';
+import { revisionId, stampBoard } from '../../src/main/board-revisions';
 import { parseBoardFile, serializeBoard, type Board } from '../../src/shared/board';
 
 let dir: string, file: string;
@@ -198,6 +198,57 @@ it('keeps a hand deletion even when the unmarked file predates the addition', as
   await writeFile(file, JSON.stringify(copy));
   await doc.save();
   expect((await snapshot()).boxes.added).toBeUndefined();
+});
+
+it.runIf(macFile)('retains the raw base when an idle app refreshes a stale marker before the editing app sees it', async () => {
+  const first = await instance();
+  const second = await instance('other');
+  const raw = await snapshot();
+  edit(first, board => { board.boxes.note.text = 'safe'; });
+  await first.save();
+  raw.boxes.note.text = 'unsafe';
+  await writeFile(file, JSON.stringify(raw));
+  await second.save();
+  expect((await snapshot()).revision).not.toBe(raw.revision);
+  await first.save();
+  await second.observe();
+  expect((await snapshot()).boxes.note.text).toBe('safe\nunsafe');
+  expect(second.snapshot().board).toEqual(first.snapshot().board);
+  await writeFile(file, JSON.stringify(raw));
+  await first.save();
+  expect((await snapshot()).boxes.note.text).toBe('safe\nunsafe');
+});
+
+it('allows a writer to create an ID absent from its freshly read base', async () => {
+  const doc = await instance();
+  edit(doc, board => { delete board.boxes.note; });
+  await doc.save();
+  const board = (await readBoardFile(file)).revision.board;
+  board.boxes.note = { x: 100, y: 120, text: 'Deliberately new' };
+  const text = serializeBoard(board);
+  await writeFile(file, stampBoard(text, revisionId(text, 'skill')));
+  await doc.observe();
+  expect(doc.snapshot().board.boxes.note.text).toBe('Deliberately new');
+});
+
+it.runIf(macFile)('preserves a second raw rename arriving at the rollback boundary', async () => {
+  const doc = await instance();
+  const resume = doc.pauseAutosave();
+  const exchange = macFile!.exchange;
+  const replace = (text: string) => (from: string, to: string) => {
+    writeFileSync(join(dir, 'raw'), text);
+    renameSync(join(dir, 'raw'), file);
+    exchange(from, to);
+  };
+  vi.spyOn(macFile!, 'exchange').mockImplementationOnce(replace('first')).mockImplementationOnce(replace('second'));
+  edit(doc, board => { board.boxes.note.text = 'Hand change'; });
+  expect(await doc.save()).toBe('failed');
+  expect(await readFile(file, 'utf8')).toBe('first');
+  const retained = (await readdir(dir)).find(name => name.endsWith('.tmp'))!;
+  expect(doc.snapshot().saveError).toContain(retained);
+  expect(await readFile(join(dir, retained), 'utf8')).toBe('second');
+  expect(doc.snapshot().board.boxes.note.text).toBe('Hand change');
+  resume();
 });
 
 it('a deletion in another app beats a pending edit and a new attachment', async () => {

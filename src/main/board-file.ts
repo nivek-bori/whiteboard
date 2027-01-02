@@ -224,6 +224,10 @@ async function publishReplacement(path: string, temp: string, expected: { digest
       throw new Error(`Several programs replaced this board at once. Another version is preserved at ${temp}.`);
     }
     exchange(temp, path);
+    const restored = lstatSync(temp, { bigint: true });
+    if (!sameInode(restored, replacement) || restored.size !== replacement.size || restored.mtimeNs !== replacement.mtimeNs) {
+      throw new Error(`Another write arrived during recovery. Its contents are preserved at ${temp}.`);
+    }
     unlinkSync(temp);
     throw new TargetChanged(path);
   }));
@@ -653,9 +657,9 @@ export class BoardFile {
   private acceptIncoming(incoming: Revision) {
     const accepted = this.accepted!;
     const peer = incoming.marker === revisionId(incoming.canonical);
-    const base = peer ? accepted.board : this.versions.base(accepted, incoming);
+    const base = this.versions.base(accepted, incoming);
     const policy = peer ? { ...laterWindow, prefer: 'ours' as const, editing: this.versions.protectedIds(incoming.outside ?? new Set()) }
-      : { ...appOverFile, editing: this.versions.protectedIds(), deletions: this.deletions };
+      : { ...appOverFile, editing: this.versions.protectedIds(), deletions: incoming.marker ? undefined : this.deletions };
     const merged = mergeBoards(base, this.board, incoming.board, policy);
     this.versions.remember(accepted);
     if (!peer) this.versions.observed(incoming);
@@ -778,9 +782,10 @@ export class BoardFile {
       }
       this.path = destination;
       this.history?.movePath(destination);
+      this.startWatching();
+      this.history?.flush();
       this.failedDestination = null;
       this.saveError = null;
-      this.startWatching();
       this.changed();
     }).finally(resume);
   }
@@ -811,6 +816,7 @@ export class BoardFile {
       const restamp = !switchPath && this.accepted?.canonical === canonical && needsRevision(this.accepted);
       const marker = revisionId(canonical, restamp ? 'skill' : 'app');
       const outside = switchPath ? undefined : this.versions.outside;
+      if (outside && this.accepted && needsRevision(this.accepted)) outside.add('@' + this.accepted.marker);
       const { digest, stamp, section } = await writeBoardFile({ ...destination, outside }, stampBoard(canonical, marker), ids, switchPath ? undefined : this.accepted ?? undefined, this.path);
       if (this.closed) return 'blocked';
       if (this.accepted && !switchPath) this.versions.remember(this.accepted);
