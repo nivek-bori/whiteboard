@@ -66,23 +66,24 @@ export function DropHint({drag}:{drag:Drag}) {
   </div>;
 }
 
-export function PanePlacement({hub,tool,token,source,cancel,place}: {
-  hub:Documents; tool:ToolKind; token:string; source:string; cancel():void; place(target:Target):void;
+export function PanePlacement({hub,tool,token,source,dragPointerId,cancel,place}: {
+  hub:Documents; tool:ToolKind; token:string; source:string; dragPointerId?:number; cancel():void; place(target:Target):void;
 }) {
   const [hover,setHover] = useState<Drag|null>(null);
   const name=tool==='chat'?'Chat':tool==='graph'?'Local graph':'Subwindow';
   const overlay = useRef<HTMLDivElement>(null);
   const pressed = useRef(false);
+  const dragPointer = useRef(dragPointerId);
   useEffect(()=>{
     overlay.current?.focus({preventScroll:true});
     const releaseCommand=(event:KeyboardEvent)=>{ if (event.key==='Meta' && !event.metaKey) cancel(); };
-    if (tool==='subwindow') window.addEventListener('keyup',releaseCommand);
+    if (dragPointerId!==undefined) window.addEventListener('keyup',releaseCommand);
     window.addEventListener('blur',cancel);
     return ()=>{
       window.removeEventListener('keyup',releaseCommand);
       window.removeEventListener('blur',cancel);
     };
-  },[cancel,tool]);
+  },[cancel,dragPointerId]);
   function aim(x:number,y:number) {
     const target=targetAt(hub,x,y,{tool:{token,source}});
     setHover(target ? {x,y,target,name:'Place '+name} : null);
@@ -95,10 +96,20 @@ export function PanePlacement({hub,tool,token,source,cancel,place}: {
   return <div className="pane-placement" data-workspace-controls tabIndex={-1} ref={overlay}
     role="dialog" aria-label={'Place '+name} onPointerMove={e=>aim(e.clientX,e.clientY)}
     onContextMenu={e=>{e.preventDefault();cancel();}}
-    onClick={e=>placeAt(e.clientX,e.clientY)}
-    onPointerDown={()=>{pressed.current=true;}}
+    onClick={e=>{
+      if (tool==='subwindow' && !pressed.current) return;
+      pressed.current=false;
+      placeAt(e.clientX,e.clientY);
+    }}
+    onPointerDown={e=>{
+      if (!e.isPrimary || e.button!==0) return;
+      pressed.current=true;
+      dragPointer.current=undefined;
+    }}
     onPointerUp={e=>{
-      if (tool==='subwindow' && !pressed.current && hover?.target && e.button===0 && e.metaKey) placeAt(e.clientX,e.clientY);
+      if (e.pointerId!==dragPointer.current || e.button!==0) return;
+      dragPointer.current=undefined;
+      if (hover?.target && e.metaKey) placeAt(e.clientX,e.clientY);
     }}
     onKeyDown={e=>{
       if (e.key==='Escape') { e.preventDefault();cancel();return; }
