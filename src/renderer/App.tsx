@@ -18,7 +18,7 @@ import { DropHint, PanePlacement, targetAt, type Drag, type Target } from './com
 import './workspace.css';
 
 type View = 'switcher' | 'history';
-interface Placement { kind:ToolKind; source:string; token:string; ownerPath?:string[]; boardPath?:string[]; mentions?:ChatContextInsertion['mentions'] }
+interface Placement { kind:ToolKind; source:string; token:string; ownerPath?:string[]; boardPath?:string[]; dragPointerId?:number; mentions?:ChatContextInsertion['mentions'] }
 function message(error:unknown) {
   return String(error instanceof Error ? error.message : error).replace(/^Error invoking remote method .*?: Error: /,'');
 }
@@ -89,7 +89,7 @@ export default function App() {
     setPlacement(null);
     focusView();
   },[focusView]);
-  function beginPlacement(kind:ToolKind, source=hub.active, owner?:string) {
+  function beginPlacement(kind:ToolKind, source=hub.active, owner?:string, dragPointerId?:number) {
     const view=hub.bindings.get(source);
     if (!view || view.snapshot || blocked || pending.current) return;
     const graphSource = view.tool === 'graph' && view.source ? hub.bindings.get(view.source) : undefined;
@@ -110,7 +110,7 @@ export default function App() {
     }
     if (!scopedBoard) return;
     setPlacement({ kind, source, token: view.token, ...(kind === 'subwindow' && owner
-      ? { ownerPath: [...parentPath, owner] } : { boardPath: [...parentPath] }) });
+      ? { ownerPath: [...parentPath, owner], dragPointerId } : { boardPath: [...parentPath] }) });
   }
   function dismissNavigation() {
     setDrag(null);
@@ -551,7 +551,7 @@ export default function App() {
         typewriter={typewriter} onTextWidthState={reportTextWidth}
         focusPaneShortcut={focusPaneShortcut}
         action={action} rename={rename} showChat={id=>beginPlacement('chat',id)} showGraph={id=>beginPlacement('graph',id)}
-        showSubwindow={(id,owner)=>beginPlacement('subwindow',id,owner)}
+        showSubwindow={(id,owner,dragPointerId)=>beginPlacement('subwindow',id,owner,dragPointerId)}
         viewHandles={views.current} restore={restore} returnToBoard={returnToBoard} reportError={reportError} movePane={movePaneTo}/>
     </div>
     {navigation && state && <AirNavigator view={navigation} token={state.token} ownerPath={boardPath} sequence={state.sequence}
@@ -559,7 +559,8 @@ export default function App() {
       onActivate={activate} onCancelDrag={()=>setDrag(null)} onDrop={drop}
       onDrag={(item,x,y)=>setDrag({x,y,name:item.kind==='file'?item.entry.filename:item.entry.name,target:targetAt(hub,x,y)})}/>}
     {drag && <DropHint drag={drag}/>}
-    {placement && <PanePlacement hub={hub} tool={placement.kind} token={placement.token} source={placement.source} cancel={cancelPlacement}
+    {placement && <PanePlacement hub={hub} tool={placement.kind} token={placement.token} source={placement.source}
+      dragPointerId={placement.dragPointerId} cancel={cancelPlacement}
       place={target=>void addPane(placement,target).catch(e=>{setPlacement(null);reportError(e);})}/>}
     {modelPicker && dialogOwner && createPortal(<ModelPicker onDismiss={()=>setModelPicker(false)}/>,dialogOwner)}
     {naming && state && dialogOwner && createPortal(<NamedVersionDialog token={state.token} ownerPath={boardPath} onDismiss={()=>{setNaming(false);restoreFocus();}}/>,dialogOwner)}

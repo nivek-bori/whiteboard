@@ -65,7 +65,7 @@ export type CanvasProps = {
   graphOpen: boolean;
   onGraph?(): void;
   onSelection?(ids: readonly string[]): void;
-  onOpenSubwindow?(owner: string): void;
+  onOpenSubwindow?(owner: string, dragPointerId?: number): void;
   subwindow?: boolean;
   children?: React.ReactNode;
   blocked?: boolean;
@@ -1591,7 +1591,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
       lastBoxClick.current = null;
       clearGesture();
       select([current.id]);
-      onOpenSubwindow?.(current.id);
+      onOpenSubwindow?.(current.id, takeCapture ? event.pointerId : undefined);
       return null;
     }
     if (!current.dragging && takeCapture) capturePointer(viewportRef.current, event.pointerId);

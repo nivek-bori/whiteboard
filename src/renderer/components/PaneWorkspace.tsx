@@ -89,7 +89,7 @@ interface WorkspaceProps {
   blocked:boolean;
   busy:boolean;
   showGraph(id:string):void;
-  showSubwindow(id:string,owner:string):void;
+  showSubwindow(id:string,owner:string,dragPointerId?:number):void;
   reportError(error:unknown):void;
   returnToBoard(id:string):void;
   action(id:string,operation:FileAction):void;
@@ -115,7 +115,7 @@ function BoardView({hub,id,token,blocked,busy,action,showChat,showGraph,showSubw
     typewriter={typewriter} onTextWidthState={state=>onTextWidthState(id,state)}
     savingStatus={doc.state.saving ? 'saving' : doc.state.dirty ? 'unsaved' : undefined}
     graphOpen={!!hub.toolId(token,'graph',path)} onGraph={()=>showGraph(id)} onSelection={ids=>hub.select(id,ids)}
-    onOpenSubwindow={owner=>showSubwindow(id,owner)}
+    onOpenSubwindow={(owner,dragPointerId)=>showSubwindow(id,owner,dragPointerId)}
     blocked={blocked} codexDraft={chat?.draft ?? null} draftVisible={!!chat?.draft && !chat.hidden}
     onCommit={(board,textEdit)=>{
       try {
