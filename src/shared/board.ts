@@ -313,19 +313,32 @@ function finishBoard(value: unknown): Board {
   return nullPrototypeBoard(value);
 }
 
-export function parseBoard(text: string): Board {
-  return finishBoard(parseJson(text));
+function takeRevision(value: unknown): string | undefined {
+  if (!isRecord(value) || !hasOwn(value, 'revision')) return;
+  const revision = value.revision;
+  if (typeof revision !== 'string' || !/^[as][0-9a-f]{24}$/.test(revision)) {
+    throw new Error('revision: keep the original Whiteboard revision or remove the field');
+  }
+  delete value.revision;
+  return revision;
 }
 
-export function parseBoardFile(text: string): { board: Board; images: Record<string, unknown> } {
+export function parseBoard(text: string): Board {
   const value = parseJson(text);
+  takeRevision(value);
+  return finishBoard(value);
+}
+
+export function parseBoardFile(text: string): { board: Board; images: Record<string, unknown>; revision?: string } {
+  const value = parseJson(text);
+  const revision = takeRevision(value);
   let images: Record<string, unknown> = Object.create(null);
   if (isRecord(value) && hasOwn(value, 'images')) {
     if (!isRecord(value.images)) throw new Error('images: expected an object of image data');
     images = Object.assign(Object.create(null), value.images);
     delete value.images;
   }
-  return { board: finishBoard(value), images };
+  return { board: finishBoard(value), images, revision };
 }
 
 type StoredBoxes = Record<string, Omit<Box, 'subboard'> & { subboardRef?: string }>;

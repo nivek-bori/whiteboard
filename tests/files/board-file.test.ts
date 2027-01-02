@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BoardFile, captureDestination, readBoardFile, replaceBoardFile, TargetChanged } from '../../src/main/board-file';
+import { stampBoard } from '../../src/main/board-revisions';
 import { HistorySession } from '../../src/main/history-session';
 import { BoardHistory } from '../../src/main/board-history';
 import { parseBoard, parseBoardFile, serializeBoard } from '../../src/shared/board';
@@ -37,7 +38,7 @@ function board(text: string): Board {
 }
 
 function bytes(text: string) {
-  return serializeBoard(board(text));
+  return stampBoard(serializeBoard(board(text)));
 }
 
 describe('board file lifecycle', () => {
@@ -183,7 +184,6 @@ describe('board file lifecycle', () => {
         const state = source.snapshot();
         expect(state.revision).toBe(index + 1);
         expect(state.board.boxes.claim.text).toBe(text);
-        source.acknowledgeReload({ ...state, active: false, accepted: true });
       }, { timeout: 3000 });
       expect(source.dirty).toBe(false);
       expect(await readFile(original, 'utf8')).toBe(external);
@@ -278,7 +278,7 @@ describe('board file lifecycle', () => {
     expect(reused.history.flush().list().map(version => version.name)).toEqual(['Initial version']);
   });
 
-  it('does not move a board to a taken or invalid filename or abandon a local edit in conflict', async () => {
+  it('refuses invalid rename targets and merges overlapping edits before renaming', async () => {
     const source = await openDocument();
     const taken = join(directory, 'taken.whiteboard');
     await writeFile(taken, bytes('Keep existing destination'));
@@ -291,11 +291,11 @@ describe('board file lifecycle', () => {
     expect(await readFile(taken, 'utf8')).toBe(bytes('Keep existing destination'));
     expect(await readFile(original, 'utf8')).toBe(bytes('Initial'));
     await replaceExternally(original, bytes('External changes'));
-    await expect(source.renameTo('other')).rejects.toThrow(/resolve the file issue/);
-    expect(source.currentPath).toBe(original);
-    expect(source.snapshot()).toMatchObject({ dirty: true, diskIssue: { kind: 'conflict' } });
-    expect(await readFile(original, 'utf8')).toBe(bytes('External changes'));
-    await expect(readFile(join(directory, 'other.whiteboard'))).rejects.toMatchObject({ code: 'ENOENT' });
+    await source.renameTo('other');
+    const renamed = join(directory, 'other.whiteboard');
+    expect(source.currentPath).toBe(renamed);
+    expect(source.snapshot()).toMatchObject({ dirty: false, diskIssue: null });
+    expect(await readFile(renamed, 'utf8')).toBe(bytes('Local changes\nExternal changes'));
     resume();
   });
 
@@ -358,93 +358,33 @@ describe('board file lifecycle', () => {
     expect(await readFile(original, 'utf8')).toBe(bytes('Committed edit'));
   });
 
-  it('keeps a draft during a semantic conflict and writes only its finalized copy', async () => {
+  it('merges a simultaneous draft in place and keeps the same document', async () => {
     const source = await openDocument();
-    const start = source.snapshot();
-    source.applyEditorUpdate({ ...start, active: true, activityVersion: 1, board: undefined });
+    const resume = source.pauseAutosave();
+    edit(source, 'Local preview', true, { id: 'typing', phase: 'update' });
     await replaceExternally(original, bytes('External'));
     await source.observe();
-    expect(source.hasConflict).toBe(true);
-    expect(source.snapshot().board.boxes.claim.text).toBe('Initial');
-    expect(await source.save()).toBe('blocked');
-
-    edit(source, 'Finalized local draft');
-    const copy = join(directory, 'copy.whiteboard');
-    expect(await source.saveTo(await source.prepareDestination(copy))).toBe('saved');
-    expect(source.currentPath).toBe(copy);
-    expect(source.snapshot().diskIssue).toBeNull();
-    expect(await readFile(copy, 'utf8')).toBe(bytes('Finalized local draft'));
-    expect(await readFile(original, 'utf8')).toBe(bytes('External'));
+    expect(source.snapshot()).toMatchObject({ dirty: true, diskIssue: null, board: board('Local preview\nExternal') });
+    resume();
+    expect(await source.save()).toBe('saved');
+    expect(await readFile(original, 'utf8')).toBe(bytes('Local preview\nExternal'));
+    expect(source.currentPath).toBe(original);
   });
 
-  it('preserves an edit whose activity and commit cross a live reload notification', async () => {
-    const source = await openDocument();
-    const old = source.snapshot();
-    await replaceExternally(original, bytes('External'));
-    await source.observe();
-    const offered = source.snapshot();
-    expect(offered.revision).toBe(old.revision + 1);
-
-    source.applyEditorUpdate({ ...old, active: true, activityVersion: 1, board: undefined });
-    source.applyEditorUpdate({ ...old, generation: 1, active: true, activityVersion: 1, board: board('Late edit') });
-    source.acknowledgeReload({
-      ...offered, generation: 1, active: true, activityVersion: 1, board: board('Late edit'), accepted: false,
-    });
-
-    expect(source.hasConflict).toBe(true);
-    expect(source.snapshot().board.boxes.claim.text).toBe('Late edit');
-    expect(await source.save()).toBe('blocked');
-    expect(await readFile(original, 'utf8')).toBe(bytes('External'));
-  });
-
-  it('keeps a conflict through a partial replacement and never closes an overwritten preview as clean', async () => {
+  it('preserves a preview and later edits across an unreadable file, then merges the repair', async () => {
     const source = await openDocument();
     edit(source, 'Autosaved preview', true);
-    await source.observe();
-    expect(source.dirty).toBe(false);
-    await replaceExternally(original, bytes('First change'));
-    await source.observe();
-    source.applyEditorUpdate({ ...source.snapshot(), active: false, activityVersion: 2, board: undefined });
+    await source.save();
     await writeFile(original, '{');
     await source.observe();
     expect(source.snapshot().diskIssue?.kind).toBe('unavailable');
-    await writeFile(original, bytes('Complete change'));
-    await source.observe();
-    expect(source.snapshot()).toMatchObject({ dirty: true, diskIssue: { kind: 'conflict' }, board: board('Autosaved preview') });
+    edit(source, 'Newer preview', true);
     expect(await source.save()).toBe('blocked');
-    expect(await readFile(original, 'utf8')).toBe(bytes('Complete change'));
-  });
-
-  it('keeps edits made after the use-disk confirmation opened', async () => {
-    const source = await openDocument();
-    const resume = source.pauseAutosave();
-    edit(source, 'Local change');
-    await replaceExternally(original, bytes('Other window'));
-    await source.observe();
-    const confirmed = source.snapshot();
-    edit(source, 'Newer local change');
-    expect(await source.useDisk(confirmed)).toBe(false);
-    expect(source.hasConflict).toBe(true);
-    expect(source.snapshot().board).toEqual(board('Newer local change'));
-    resume();
-  });
-
-  it('uses the latest validated disk revision only when explicitly requested', async () => {
-    const source = await openDocument();
-    edit(source, 'Local changes', true);
-    await replaceExternally(original, bytes('First external'));
-    await source.observe();
-    expect(source.hasConflict).toBe(true);
-
-    await replaceExternally(original, '{"schemaVersion":');
-    expect(await source.useDisk()).toBe(false);
-    expect(source.snapshot().board.boxes.claim.text).toBe('Local changes');
-
-    await replaceExternally(original, bytes('Latest external'));
-    expect(await source.useDisk()).toBe(true);
-    expect(source.snapshot().loadKind).toBe('use-disk');
-    expect(source.snapshot().board.boxes.claim.text).toBe('Latest external');
-    expect(source.dirty).toBe(false);
+    expect(await readFile(original, 'utf8')).toBe('{');
+    await replaceExternally(original, JSON.stringify(board('Complete change')));
+    expect(await source.save()).toBe('saved');
+    expect(source.snapshot()).toMatchObject({ dirty: false, diskIssue: null, board: board('Newer preview\nComplete change') });
+    expect(await readFile(original, 'utf8')).toBe(bytes('Newer preview\nComplete change'));
   });
 
   it('rejects late work for a closed document and stale committed generations', async () => {
@@ -517,8 +457,8 @@ describe('board file lifecycle', () => {
 
     await writeFile(original, bytes('Recreated'));
     await source.observe();
-    expect(source.hasConflict).toBe(true);
-    expect(source.snapshot().board.boxes.claim.text).toBe('Local');
+    expect(source.snapshot().diskIssue).toBeNull();
+    expect(source.snapshot().board.boxes.claim.text).toBe('Local\nRecreated');
   });
 
   it('coalesces in-flight updates, keeping the newest generation dirty until its own write', async () => {
@@ -563,23 +503,23 @@ describe('board file lifecycle', () => {
     });
     edit(source, 'First text', true, marker);
     await source.observe();
-    expect(source.hasConflict).toBe(true);
-    expect(source.dirty).toBe(true);
-    expect(source.snapshot().board.boxes.claim.text).toBe('Newest text');
-    expect(await readFile(original, 'utf8')).toBe(bytes('External replacement'));
+    expect(await source.save()).toBe('saved');
+    expect(source.snapshot().diskIssue).toBeNull();
+    expect(source.snapshot().board.boxes.claim.text).toBe('Newest text\nExternal replacement');
+    expect(await readFile(original, 'utf8')).toBe(bytes('Newest text\nExternal replacement'));
   });
 
-  it('keeps autosaved text in conflict if the renderer is idle before its finish marker', async () => {
+  it('merges unmarked rewrites if the renderer is idle before its finish marker', async () => {
     const source = await openDocument();
     edit(source, 'Saved preview', true, { id: 'typing', phase: 'update' });
     await source.observe();
     expect(source.dirty).toBe(false);
     const state = source.snapshot();
     source.applyEditorUpdate({ ...state, active: false, activityVersion: state.activityVersion + 1, board: undefined });
-    await replaceExternally(original, bytes('External replacement'));
+    await replaceExternally(original, JSON.stringify(board('External replacement')));
     await source.observe();
-    expect(source.hasConflict).toBe(true);
-    expect(source.snapshot().board.boxes.claim.text).toBe('Saved preview');
+    expect(source.snapshot().diskIssue).toBeNull();
+    expect(source.snapshot().board.boxes.claim.text).toBe('Saved preview\nExternal replacement');
   });
 
   it('pauses queued writes during leave confirmation and resumes after both pauses release', async () => {
@@ -688,7 +628,7 @@ describe('board file subwindows', () => {
     expect(source.dirty).toBe(true);
     expect(await source.save()).toBe('saved');
     const text = await readFile(original, 'utf8');
-    expect(text).toBe(serializeBoard(owned('Edited inside the subwindow')));
+    expect(text).toBe(stampBoard(serializeBoard(owned('Edited inside the subwindow'))));
     expect(text).toContain('"subboardRef"');
     expect(text).toContain('"subboards"');
     const reopened = await readBoardFile(original);
@@ -775,7 +715,7 @@ describe('board files with images', () => {
   }
 
   async function expectedFile(board: Board) {
-    const canonical = serializeBoard(board);
+    const canonical = stampBoard(serializeBoard(board));
     const entries: string[] = [];
     for (const id of [...new Set(Object.values(board.boxes).flatMap(box => box.image ? [box.image.id] : []))].sort()) {
       const bytes = await readImage(id);
@@ -836,10 +776,10 @@ describe('board files with images', () => {
     await rm(directory, { recursive: true, force: true });
   });
 
-  it('writes images first and leaves boards without images byte for byte as before', async () => {
+  it('writes images first and stamps both plain boards and image tails', async () => {
     const text = await readFile(path, 'utf8');
     expect(text.startsWith('{\n  "images": {\n')).toBe(true);
-    expect(Object.keys(JSON.parse(text))).toEqual(['images', 'schemaVersion', 'boxes', 'arrows']);
+    expect(Object.keys(JSON.parse(text))).toEqual(['images', 'revision', 'schemaVersion', 'boxes', 'arrows']);
     expect(text).toBe(await expectedFile(imageBoard('Initial')));
     expect(parseBoardFile(text).images[photoId]).toBe(`data:image/png;base64,${photo.toString('base64')}`);
 
@@ -850,7 +790,7 @@ describe('board files with images', () => {
     documents.push(source);
     update(source, parseBoard(JSON.stringify({ schemaVersion: 1, boxes: { claim: { x: 5, y: 2, text: 'Still none' } }, arrows: {} })));
     expect(await source.save()).toBe('saved');
-    expect(await readFile(plain, 'utf8')).toBe(serializeBoard(source.snapshot().board));
+    expect(await readFile(plain, 'utf8')).toBe(stampBoard(serializeBoard(source.snapshot().board)));
     expect(await readFile(plain, 'utf8')).not.toContain('images');
   });
 
@@ -947,7 +887,9 @@ describe('board files with images', () => {
     update(source, imageBoard('Local'));
     expect(await source.save()).toBe('blocked');
     expect(await readFile(path, 'utf8')).toBe(external);
-    expect(source.hasConflict).toBe(true);
+    expect(source.snapshot().diskIssue).toBeNull();
+    expect(await source.save()).toBe('saved');
+    expect(await readFile(path, 'utf8')).toBe(await expectedFile(imageBoard('Local\nOutside')));
     expect(await temps()).toEqual([]);
     resume();
   });
@@ -961,9 +903,9 @@ describe('board files with images', () => {
     const at = Buffer.byteLength(text.slice(0, text.lastIndexOf('Initial')));
     await handle.write(Buffer.from('Inixial'), 0, 7, at);
     await handle.close();
-    expect(await source.save()).toBe('blocked');
-    expect(source.hasConflict).toBe(true);
-    expect(await readFile(path, 'utf8')).toContain('Inixial');
+    expect(await source.save()).toBe('saved');
+    expect(source.snapshot().diskIssue).toBeNull();
+    expect(await readFile(path, 'utf8')).toBe(await expectedFile(imageBoard('Local\nInixial')));
     resume();
   });
 

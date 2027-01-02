@@ -8,7 +8,7 @@ import { constants } from 'node:fs';
 import { access, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 import { fileActions, initialPaneId, ipc, isPaneId } from '../shared/ipc';
-import type { EditorCommand, EditorRequest, EditorResult, EditorUpdate, FileAction, NativeEdit, ReloadResponse, WindowState } from '../shared/ipc';
+import type { EditorCommand, EditorRequest, EditorResult, EditorUpdate, FileAction, NativeEdit, WindowState } from '../shared/ipc';
 import { initWorkspaceShell, workspaceWindowOptions } from './workspace-shell';
 import { initBoardLibrary } from './board-library';
 import { initCodexChat } from './codex-chat';
@@ -22,7 +22,6 @@ import { imageIds } from '../shared/board-image';
 import { persistImages } from './image-store';
 import { clampWorkspaceBounds, readWorkspace, reopenWorkspace } from './workspace-session';
 import type { WindowEditors } from './window-editors';
-import { parseBoard } from '../shared/board';
 import { closeWindowShortcut } from '../shared/workspace-shell';
 
 declare const MAIN_WINDOW_WEBPACK_ENTRY: string;
@@ -146,7 +145,7 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
 
   function requestRenderer(
     source: BoardFile,
-    command: EditorCommand | 'finish' | 'allow-use-disk' | 'capture-workspace',
+    command: EditorCommand | 'finish' | 'capture-workspace',
   ): Promise<EditorResult | null> {
     const target = window;
     if (!target || target.isDestroyed() || !rendererReady || documents.document(source.token) !== source) return Promise.resolve(null);
@@ -171,7 +170,7 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
     });
   }
 
-  async function requestEditor(source: BoardFile, command: EditorCommand | 'finish' | 'allow-use-disk') {
+  async function requestEditor(source: BoardFile, command: EditorCommand | 'finish') {
     if (command === 'finish' || (typeof command !== 'string' && command.action === 'finish')) {
       return options.finishDocument(source);
     }
@@ -360,29 +359,6 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
     });
   }
 
-  async function useDisk(source: BoardFile) {
-    const target = window;
-    if (!target || target.isDestroyed() || !source.hasConflict ||
-        !await requestEditor(source, 'allow-use-disk')) return;
-    if (options.editors.active(source, target.id)) {
-      await dialog.showMessageBox(target, { message: 'Finish editing this board in the other window first.' });
-      return;
-    }
-    const confirmed = source.snapshot();
-    const choice = await dialog.showMessageBox(target, {
-      type: 'warning',
-      message: 'Use the version on disk?',
-      detail: 'This will discard your local changes, including any draft text.',
-      buttons: ['Use Disk Version', 'Cancel'],
-      defaultId: 1,
-      cancelId: 1,
-      noLink: true,
-    });
-    if (choice.response === 0 && await requestEditor(source, 'allow-use-disk')) {
-      await source.useDisk(confirmed);
-    }
-  }
-
   async function perform(action: FileAction, source: BoardFile | undefined, pane: LivePane | undefined) {
     const target = window;
     if (!target || target.isDestroyed() || (source && documents.document(source.token) !== source)) return;
@@ -401,9 +377,6 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
         const choice = await dialog.showOpenDialog(target, { filters, properties: ['openFile'] });
         return !choice.canceled && Boolean(choice.filePaths[0]) && await options.openWindow(choice.filePaths[0]);
       }
-      case 'use-disk':
-        await useDisk(source);
-        break;
       case 'save':
       case 'save-as':
       case 'copy':
@@ -412,7 +385,7 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
         if (action === 'retry') {
           if (source.retryDestination) {
             if (await isOpenDestination(source, source.retryDestination.path) || await source.retry() === 'destination-changed') {
-              await chooseDestination(source, source.hasConflict);
+              await chooseDestination(source, !!source.snapshot().diskIssue);
             }
           } else if (source.currentPath) {
             await source.retry();
@@ -438,8 +411,16 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
 
   interface PreparedLeave {
     decision: LeaveDecision;
+    revision: number;
+    dirty: boolean;
     generation: number;
     activityVersion: number;
+  }
+
+  function stillPrepared(source: BoardFile, choice: PreparedLeave) {
+    const state = source.snapshot();
+    return choice.generation === state.generation && choice.activityVersion === state.activityVersion &&
+      choice.revision === state.revision && choice.dirty === state.dirty;
   }
 
   async function leaveDocuments(
@@ -455,9 +436,11 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
       for (const source of sources) {
         const decision = await prepareLeave(source, closingWorkspace);
         if (!decision) return false;
-        const { generation, activityVersion } = source.snapshot();
-        prepared.set(source, { decision, generation, activityVersion });
+        const { generation, activityVersion, revision, dirty } = source.snapshot();
+        prepared.set(source, { decision, generation, activityVersion, revision, dirty });
       }
+      for (const source of prepared.keys()) await source.observe();
+      if ([...prepared].some(([source, choice]) => !stillPrepared(source, choice))) return false;
       left = await onLeave(prepared);
       return left;
     } finally {
@@ -499,8 +482,8 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
         let entry = saved.get(document);
         if (!entry) {
           const choice = prepared.get(document);
-          const { generation, activityVersion, board } = document.snapshot();
-          if (choice?.generation !== generation || choice.activityVersion !== activityVersion) {
+          const { board } = document.snapshot();
+          if (!choice || !stillPrepared(document, choice)) {
             throw new Error('A board changed while closing the workspace. Close again to review its latest edits.');
           }
           if (document.currentPath) entry = { id: pane.id, path: document.currentPath };
@@ -516,10 +499,7 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
       }
       const { x, y, width: w, height: h } = target.getNormalBounds();
       const session: WorkspaceSession = { version: 1, layout, documents: [...saved.values()], bounds: { x, y, w, h } };
-      validateClose = () => [...prepared].every(([document, choice]) => {
-        const { generation, activityVersion } = document.snapshot();
-        return choice.generation === generation && choice.activityVersion === activityVersion;
-      });
+      validateClose = () => [...prepared].every(([document, choice]) => stillPrepared(document, choice));
       return close(session, () => {
         for (const { journal, history } of retained) journal.retainForWorkspace(history);
       });
@@ -784,7 +764,7 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
     if (!await requestEditor(source, 'finish') || !isValid()) return false;
     await source.observe();
     if (!isValid()) return false;
-    if (source.blocksCodexEdits) throw new Error('Finish the current action or resolve the file conflict first.');
+    if (source.blocksCodexEdits) throw new Error('Finish the current action or fix the unreadable file first.');
     const { board, generation, revision } = source.snapshot();
     const history = source.history.scope(path);
     const target = action === 'restore' ? history.flush().preview(id!) : history.prepare(action);
@@ -940,34 +920,12 @@ export function createWorkspaceWindow(options: WorkspaceWindowOptions) {
       if (!trusted(event) || !message || !Number.isSafeInteger(message.revision) || message.revision < 0) return;
       source = documents.document(message.token);
       if (!source) return;
-      if (!options.editors.update(source, target.id, message)) {
-        const id = (isPaneId(message.paneId) && documents.pane(message.paneId) === source ? message.paneId : undefined)
-          ?? [...documents.entries()].find(([id, entry]) => entry === source && id === documents.replacementPaneId)?.[0]
-          ?? [...documents.entries()].find(([, entry]) => entry === source)?.[0];
-        if (!id) return;
-        const copy = new BoardFile(null, options.publishDocument, parseBoard(JSON.stringify(message.board)));
-        options.editors.detach(source, target.id);
-        bindDocument(id, copy, true);
-        copy.reportSaveError('This board changed in another window. Your edit is preserved in this untitled copy.');
-        response = { ...state(copy), replacedPane: id, replacedState: state(source) };
-        return;
-      }
+      options.editors.update(source, target.id, message);
       response = state(source);
     } catch (error) {
       source?.reportSaveError(error);
     } finally {
       event.returnValue = response;
-    }
-  });
-  ipcMain.on(ipc.reload, (event, response: ReloadResponse) => {
-    if (!trusted(event) || !response || typeof response.accepted !== 'boolean' ||
-        typeof response.active !== 'boolean' || !Number.isSafeInteger(response.activityVersion) || response.activityVersion < 0 ||
-        !Number.isSafeInteger(response.generation) || response.generation < 0) return;
-    const source = documents.document(response.token);
-    try {
-      if (source) options.editors.acknowledgeReload(source, response);
-    } catch (error) {
-      source?.reportSaveError(error);
     }
   });
   ipcMain.on(ipc.editorResult, (event, result: EditorResult) => {

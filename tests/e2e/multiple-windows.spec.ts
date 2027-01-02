@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright';
 import { serializeBoard } from '../../src/shared/board';
 import { test, expect, Desktop, binary, disk, replaceFile } from './desktop';
+import { editorText, readEditorSelection, setEditorRange } from './text-editor-helpers';
 import { holdCurrentPaneSplit } from './pane-drop-helpers';
 
 async function ready(app: ElectronApplication, page: Page, dir: string) {
@@ -344,30 +345,30 @@ test('an external save reaches both windows without focus and remains undoable a
   await expect.poll(async () => Object.values((await disk(path)).boxes)[0].text).toBe('Replaced on disk');
 });
 
-test('Use Disk Version cannot discard an active draft from another window', async ({ desk }) => {
+test('merges an agent write into two open editors, retaining the caret and native undo', async ({ desk }) => {
   const { second, path } = await sharedWindows(desk);
+  const stale = JSON.parse(await readFile(path, 'utf8'));
+  const id = Object.keys(stale.boxes)[0];
+  await desk.box('Shared initial').dblclick();
   await second.box('Shared initial').dblclick();
-  await second.draft.fill('Draft in the second window');
-  await expect.poll(async () => Object.values((await disk(path)).boxes)[0].text).toBe('Draft in the second window');
-  const board = await disk(path);
-  Object.values(board.boxes)[0].text = 'External change';
-  await replaceFile(path, serializeBoard(board));
-  const useDisk = desk.page.getByRole('button', { name: 'Use Disk Version' });
-  await expect(useDisk).toBeVisible();
-  await desk.app.evaluate(({ dialog }) => {
-    dialog.showMessageBox = async (...args: unknown[]) => {
-      const options = args.at(-1);
-      if (options && typeof options === 'object' && 'message' in options) Object.assign(dialog, { testMessage: options.message });
-      return { response: 0, checkboxChecked: false };
-    };
-  });
-  await useDisk.click();
-  await expect.poll(() => desk.app.evaluate(({ dialog }) => Reflect.get(dialog, 'testMessage'))).toMatch(/other window/i);
-  await expect(second.draft).toBeVisible();
-  await second.page.keyboard.press('Meta+Enter');
-  await expect(second.draft).toHaveCount(0);
-  await useDisk.click();
-  for (const window of [desk, second]) await expect(window.box('External change')).toBeVisible();
+  await setEditorRange(second.draft, 14, 14);
+  await second.page.keyboard.insertText(' mine');
+  await expect.poll(() => editorText(desk.draft)).toBe('Shared initial mine');
+  await expect.poll(async () => (await disk(path)).boxes[id].text).toBe('Shared initial mine');
+  stale.boxes[id].text = 'Agent: Shared initial';
+  await writeFile(path, JSON.stringify(stale));
+  for (const view of [desk, second]) {
+    await expect.poll(() => editorText(view.draft)).toBe('Agent: Shared initial mine');
+    await expect(view.page.locator('[data-file-status]')).toHaveCount(0);
+  }
+  expect(await readEditorSelection(second.draft)).toMatchObject({ start: 26, end: 26 });
+  await second.draft.press('Meta+z');
+  await expect.poll(async () => (await disk(path)).boxes[id].text).toBe('Shared initial mine');
+  await second.draft.press('Meta+Shift+z');
+  await expect.poll(() => editorText(desk.draft)).toBe('Agent: Shared initial mine');
+  await setEditorRange(second.draft, 26, 26);
+  await second.page.keyboard.insertText('!');
+  await expect.poll(async () => (await disk(path)).boxes[id].text).toBe('Agent: Shared initial mine!');
 });
 
 test('separate app instances follow saves in both directions and protect an active edit', async ({ desk }) => {
@@ -392,18 +393,12 @@ test('separate app instances follow saves in both directions and protect an acti
     await desk.box('Other window still typing').dblclick();
     await desk.draft.fill('Concurrent save');
     await desk.page.keyboard.press('Meta+Enter');
-    const keep = other.page.getByRole('button', { name: /save (my |a )?copy/i });
-    await expect(keep).toBeVisible();
-    const copy = join(desk.dir, 'Preserved.whiteboard');
-    await other.chooseSave(copy);
-    await keep.click();
-    await expect.poll(async () => (await disk(copy).catch(() => null))?.boxes.a.text).toBe('Other window still typing');
-    expect((await disk(path)).boxes.a.text).toBe('Concurrent save');
-    const saved = await disk(copy);
-    saved.boxes.a.text = 'Only the copy';
-    await replaceFile(copy, serializeBoard(saved));
-    await expect(other.box('Only the copy')).toBeVisible();
-    await expect(desk.box('Concurrent save')).toBeVisible();
+    await expect.poll(() => editorText(other.draft)).toBe('Concurrent save');
+    await expect(other.page.locator('[data-file-status]')).toHaveCount(0);
+    await setEditorRange(other.draft, 15, 15);
+    await other.page.keyboard.insertText(' again');
+    await expect(desk.box('Concurrent save again')).toBeVisible();
+    expect((await disk(path)).boxes.a.text).toBe('Concurrent save again');
   } finally {
     await app.evaluate(({ app }) => { app.exit(); }).catch(() => {});
   }
@@ -460,26 +455,24 @@ test('two windows restore views of the same document and keep one live history',
   }
 });
 
-test('stale simultaneous edits are preserved in a copy without overwriting the other window', async ({ desk }) => {
+test('stale simultaneous rewrites converge in the same windows and file', async ({ desk }) => {
   const { second, path } = await sharedWindows(desk);
   const original = await desk.page.evaluate(() => window.boards.start());
   const id = Object.keys(original.board.boxes)[0];
   const message = { token: original.token, revision: original.revision, generation: original.generation + 1,
-    activityVersion: original.activityVersion, active: false, board: original.board };
+    activityVersion: original.activityVersion, active: false, board: original.board, base: structuredClone(original.board) };
   message.board.boxes[id].text = 'Winning edit';
   const accepted = await desk.page.evaluate(message => window.boards.update(message), message);
   expect(accepted?.token).toBe(original.token);
   expect(accepted?.generation).toBe(message.generation);
   message.board.boxes[id].text = 'Preserved competing edit';
   const preserved = await second.page.evaluate(message => window.boards.update(message), message);
-  expect(preserved?.token).not.toBe(original.token);
-  expect(preserved?.filename).toBeNull();
-  await expect(desk.box('Winning edit')).toBeVisible();
-  await expect(second.box('Preserved competing edit')).toBeVisible();
-  expect((await second.page.evaluate(() => window.boards.start())).filename).toBeNull();
-  await expect.poll(async () => (await disk(path)).boxes[id].text).toBe('Winning edit');
-  await focus(second);
-  const copy = await second.save('Preserved copy.whiteboard');
-  expect((await disk(copy)).boxes[id].text).toBe('Preserved competing edit');
-  expect((await disk(path)).boxes[id].text).toBe('Winning edit');
+  expect(preserved?.token).toBe(original.token);
+  const combined = 'Winning edit\nPreserved competing edit';
+  expect(preserved?.board.boxes[id].text).toBe(combined);
+  for (const view of [desk, second]) {
+    await expect(view.box('Winning edit')).toContainText('Preserved competing edit');
+    await expect(view.page.locator('[data-file-status]')).toHaveCount(0);
+  }
+  await expect.poll(async () => (await disk(path)).boxes[id].text).toBe(combined);
 });

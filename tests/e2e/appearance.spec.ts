@@ -116,35 +116,16 @@ test('renders the connected board and controls in dark mode at readable contrast
   await desk.draft.fill('My draft about the evidence');
   await expectContrast(desk.draft, shell, 4.5);
   await expect.poll(async () => (await disk(file)).boxes.claim.text).toBe('My draft about the evidence');
-  const changed = await disk(file);
-  changed.boxes.claim.text = 'An external edit';
-  const external = JSON.stringify(changed, null, 4) + '\n';
+  const external = '{"schemaVersion":';
   await replaceFile(file, external);
-  const conflict = page.locator('[data-file-status="conflict"]');
-  const useDisk = conflict.getByRole('button', { name: 'Use Disk Version' });
-  await expect(conflict).toHaveCSS('background-color', rgb(color.dark.panel));
-  await expect(useDisk).toHaveCSS('background-color', rgb(color.dark.panel));
-  await expectContrast(conflict.getByRole('alert'), conflict, 4.5);
-  await expectContrast(useDisk, useDisk, 4.5);
+  const unavailable = page.locator('[data-file-status="unavailable"]');
+  const retry = unavailable.getByRole('button', { name: 'Retry' });
+  await expect(unavailable).toHaveCSS('background-color', rgb(color.dark.panel));
+  await expect(retry).toHaveCSS('background-color', rgb(color.dark.panel));
+  await expectContrast(unavailable.getByRole('alert'), unavailable, 4.5);
+  await expectContrast(retry, retry, 4.5);
   await expect(desk.draft).toBeFocused();
-  await page.screenshot({ path: info.outputPath('appearance-dark-conflict.png') });
-
-  await desk.app.evaluate(({ dialog }) => {
-    const mock = dialog as typeof dialog & { cancelAppearanceTestDialog?: () => void };
-    dialog.showMessageBox = () => new Promise((resolve) => {
-      mock.cancelAppearanceTestDialog = () => resolve({ response: 1, checkboxChecked: false });
-    });
-  });
-  await useDisk.click();
-  await expect(useDisk).toBeDisabled();
-  await expect(useDisk).toHaveCSS('background-color', rgb('#252528'));
-  await expect(useDisk).not.toHaveCSS('color', rgb(color.dark.ink));
-  await expect.poll(() => desk.app.evaluate(({ dialog }) =>
-    'cancelAppearanceTestDialog' in dialog)).toBe(true);
-  await desk.app.evaluate(({ dialog }) => {
-    (dialog as typeof dialog & { cancelAppearanceTestDialog: () => void }).cancelAppearanceTestDialog();
-  });
-  await expect(useDisk).toBeEnabled();
+  await page.screenshot({ path: info.outputPath('appearance-dark-unavailable.png') });
 
   await desk.draft.fill('x'.repeat(32_769));
   const warning = page.locator('.wb-text-warning');
