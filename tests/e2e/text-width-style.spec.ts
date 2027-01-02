@@ -16,7 +16,7 @@ test('fixing text captures its measured width and survives undo, redo and reopen
   const id = (await box.getAttribute('data-box-id'))!;
   const secondId = (await second.getAttribute('data-box-id'))!;
   const menu = page.getByRole('menu', { name: 'Canvas actions' });
-  await expect(box).toHaveCSS('font-family', '"Whiteboard Serif", serif');
+  await expect(box).toHaveCSS('font-family', '"Times New Roman", "Whiteboard Serif", serif');
   const natural = await box.evaluate(el => parseFloat(getComputedStyle(el).width));
 
   await box.click({ button: 'right' });
@@ -167,7 +167,7 @@ test('creation inspector selects styles before drawing and updates active text w
   const {page} = desk;
   const picker = page.getByRole('complementary',{name:'Selection style'});
   await page.keyboard.press('t');
-  await expect(picker.getByRole('button',{name:'Serif',exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(picker.getByRole('button',{name:'Times New Roman',exact:true})).toHaveAttribute('aria-pressed','true');
   await picker.getByRole('button',{name:'Sans',exact:true}).click();
   await picker.getByRole('button',{name:'Green',exact:true}).click();
   await page.mouse.click(200,150);

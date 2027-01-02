@@ -59,8 +59,8 @@ export function SelectionInspector({ board, selection, creation, onStyle }: Insp
               aria-label={fonts[value]} title={`Font — ${fonts[value]}`} aria-pressed={font === value}
               onClick={(event) => onStyle({ font: value }, event.detail > 0)}>
               <svg className="wb-style-font-glyph" aria-hidden="true" viewBox="0 0 30 30">
-                {value === 'serif'
-                  ? <text x="0" y="23.5" fontSize="24.5" fontFamily="'Whiteboard Serif', serif">Aa</text>
+                {value === 'times' || value === 'serif'
+                  ? <text x="15" y="23.5" textAnchor="middle" fontSize="24.5" fontFamily="var(--wb-object-font)">Aa</text>
                   : <path d={fontGlyphs[value]} />}
               </svg>
             </button>

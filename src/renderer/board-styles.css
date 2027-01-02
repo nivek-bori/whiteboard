@@ -24,8 +24,13 @@
   --wb-object-font-variations: normal;
 }
 
-[data-board-font="serif"],
+:root,
 [data-board-font="times"] {
+  --wb-object-font: 'Times New Roman', 'Whiteboard Serif', serif;
+  --wb-object-font-variations: normal;
+}
+
+[data-board-font="serif"] {
   --wb-object-font: 'Whiteboard Serif', serif;
   --wb-object-font-variations: normal;
 }

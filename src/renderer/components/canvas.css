@@ -100,7 +100,7 @@
   margin: 0;
   background: transparent;
   color: var(--wb-object-color, var(--wb-ink));
-  font-family: var(--wb-object-font, 'Whiteboard Serif', serif);
+  font-family: var(--wb-object-font);
   font-size: 24px;
   font-style: normal;
   font-weight: 400;

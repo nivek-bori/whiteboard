@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { colors } from '../../src/shared/board-style';
 import { nativeAppearance } from './appearance-helper';
@@ -93,7 +93,7 @@ test('styles mixed canvas selections in one undo and renders saved styles in the
   });
 
   await page.getByRole('button', { name: 'Switch Whiteboard', exact: true }).click();
-  const card = page.getByRole('option', { name: /^Styled graph\.whiteboard,/ });
+  const card = page.getByRole('option', { name: /^Styled graph, .*\/Styled graph\.whiteboard$/ });
   await expect(card).toHaveAttribute('aria-selected', 'true');
   await card.click();
   await expect(page.getByRole('dialog', { name: 'Whiteboards', exact: true })).toHaveCount(0);
@@ -119,8 +119,8 @@ test('renders the compact swatch grid and Aa font row in the dark theme', async 
   const red = palette.getByRole('button', { name: 'Red', exact: true }).locator('circle');
   const salmon = palette.getByRole('button', { name: 'Light red', exact: true }).locator('circle');
   const serif = fontRow.getByRole('button', { name: 'Serif' });
-  await expect(inspector).toHaveText('Aa');
-  await expect(inspector.getByRole('button')).toHaveCount(16);
+  const times = fontRow.getByRole('button', { name: 'Times New Roman' });
+  await expect(inspector.getByRole('button')).toHaveCount(17);
   expect((await inspector.boundingBox())!.width).toBeCloseTo(148 * .98, 1);
   await expect(inspector).toHaveCSS('height', '153px');
   await expect(fontRow).toHaveCSS('border-top-width', '1px');
@@ -140,8 +140,8 @@ test('renders the compact swatch grid and Aa font row in the dark theme', async 
     const { x, y, width, height } = button.getBoundingClientRect();
     return { x, y, width, height, font: button.getAttribute('data-board-font') };
   }));
-  expect(row.map(({ font }) => font)).toEqual(['draw', 'sans', 'serif', 'mono']);
-  const columnWidth = (148 * .98 - 4) / 4;
+  expect(row.map(({ font }) => font)).toEqual(['times', 'draw', 'sans', 'serif', 'mono']);
+  const columnWidth = (148 * .98 - 4) / 5;
   row.forEach(({ x, y, width, height }, i) => {
     expect(x - row[0].x).toBeCloseTo(columnWidth * i, 1);
     expect(y).toBe(row[0].y);
@@ -149,8 +149,9 @@ test('renders the compact swatch grid and Aa font row in the dark theme', async 
     expect(height).toBe(36);
   });
   await expect(fontRow.locator('svg[aria-hidden="true"] path')).toHaveCount(3);
-  await expect(fontRow.getByRole('button', { name: 'Times New Roman' })).toHaveCount(0);
-  await expect(serif.locator('svg text')).toHaveAttribute('font-family', "'Whiteboard Serif', serif");
+  await expect(times).toHaveAttribute('title', 'Font — Times New Roman');
+  await expect(times.locator('svg text')).toHaveCSS('font-family', '"Times New Roman", "Whiteboard Serif", serif');
+  await expect(serif.locator('svg text')).toHaveCSS('font-family', '"Whiteboard Serif", serif');
 
   await nativeAppearance(desk.app);
   await expect(inspector).toHaveCSS('background-color', 'rgb(32, 33, 36)');
@@ -167,16 +168,16 @@ test('renders the compact swatch grid and Aa font row in the dark theme', async 
 
   await palette.getByRole('button', { name: 'Red', exact: true }).focus();
   await page.keyboard.press('Tab');
-  const draw = fontRow.getByRole('button', { name: 'Draw' });
-  await expect(draw).toBeFocused();
-  await expect(draw).toHaveCSS('outline-style', 'solid');
+  await expect(times).toBeFocused();
+  await expect(times).toHaveCSS('outline-style', 'solid');
   await page.keyboard.press('Space');
-  await expect(draw).toHaveAttribute('aria-pressed', 'true');
+  await expect(times).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => (await disk(file)).boxes.text.font).toBe('times');
 });
 
-test('offers four fonts and renders times, serif and unset labels with the bundled serif', async ({ desk }) => {
+test('renders unset and times labels in Times New Roman and keeps explicit Serif distinct', async ({ desk }) => {
   const { page } = desk;
-  const file = path.join(desk.dir, 'Serif aliases.whiteboard');
+  const file = path.join(desk.dir, 'Saved fonts.whiteboard');
   await writeFile(file, JSON.stringify({
     schemaVersion: 1,
     boxes: {
@@ -186,6 +187,7 @@ test('offers four fonts and renders times, serif and unset labels with the bundl
     },
     arrows: {},
   }));
+  const original = await readFile(file, 'utf8');
   await desk.open(file);
   await expect(desk.box('Plain')).toBeVisible();
   expect(await page.evaluate(() => [...document.fonts]
@@ -196,15 +198,17 @@ test('offers four fonts and renders times, serif and unset labels with the bundl
   const fontRow = inspector.getByRole('group', { name: 'Font', exact: true });
   for (const id of ['legacy', 'named', 'plain']) {
     const label = page.locator('[data-box-id="' + id + '"]');
-    await expect(label).toHaveCSS('font-family', '"Whiteboard Serif", serif');
+    const isSerif = id === 'named';
+    await expect(label).toHaveCSS('font-family', isSerif ? '"Whiteboard Serif", serif' : '"Times New Roman", "Whiteboard Serif", serif');
     await expect(label).toHaveCSS('font-weight', '400');
     await expect(label).toHaveCSS('line-height', '32.4px');
     await label.click();
     expect(await fontRow.getByRole('button').evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label'))))
-      .toEqual(['Draw', 'Sans', 'Serif', 'Mono']);
+      .toEqual(['Times New Roman', 'Draw', 'Sans', 'Serif', 'Mono']);
     await expect(fontRow.getByRole('button', { pressed: true })).toHaveCount(1);
-    await expect(fontRow.getByRole('button', { name: 'Serif', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(fontRow.getByRole('button', { name: isSerif ? 'Serif' : 'Times New Roman', exact: true })).toHaveAttribute('aria-pressed', 'true');
   }
+  expect(await readFile(file, 'utf8')).toBe(original);
   await page.locator('[data-box-id="legacy"]').click();
   await fontRow.getByRole('button', { name: 'Sans', exact: true }).click();
   await expect.poll(async () => (await disk(file)).boxes.legacy.font).toBe('sans');

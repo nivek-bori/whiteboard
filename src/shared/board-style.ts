@@ -21,7 +21,7 @@ export const fonts = {
   times: 'Times New Roman',
 } as const;
 
-export const selectableFonts = ['draw', 'sans', 'serif', 'mono'] as const satisfies readonly (keyof typeof fonts)[];
+export const selectableFonts = ['times', 'draw', 'sans', 'serif', 'mono'] as const satisfies readonly (keyof typeof fonts)[];
 
 export type BoardColor = keyof typeof colors;
 export type BoardFont = keyof typeof fonts;
@@ -31,8 +31,6 @@ export type BoardStyle = { color?: BoardColor; font?: BoardFont };
 export const defaultColor: BoardColor = 'black';
 export const defaultFont: BoardFont = 'times';
 
-/** `times` is a legacy alias of `serif`, and a box without a font renders as the default. */
 export function selectableFont(font: BoardFont | undefined): SelectableFont {
-  const resolved = font ?? defaultFont;
-  return resolved === 'times' ? 'serif' : resolved;
+  return font ?? defaultFont;
 }
