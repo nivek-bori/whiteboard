@@ -1,10 +1,11 @@
 import { parseBoard } from '../shared/board';
+import { laterWindow, mergeBoards } from '../shared/board-merge';
 import { sameBoard } from '../shared/subboard';
-import type { EditorUpdate, ReloadResponse } from '../shared/ipc';
+import type { EditorUpdate } from '../shared/ipc';
 import type { BoardFile } from './board-file';
 
 export class WindowEditors {
-  private readonly clients = new Map<BoardFile, Map<number, boolean>>();
+  private readonly clients = new Map<BoardFile, Map<number, string[]>>();
 
   update(source: BoardFile, client: number, update: EditorUpdate): boolean {
     const before = source.snapshot();
@@ -14,14 +15,21 @@ export class WindowEditors {
         !Number.isSafeInteger(update.activityVersion) || update.activityVersion < 0) {
       throw new Error('Invalid editor update.');
     }
-    const board = update.board === undefined ? undefined : parseBoard(JSON.stringify(update.board));
+    let board = update.board === undefined ? undefined : parseBoard(JSON.stringify(update.board));
     if (board && (update.generation <= before.generation || update.revision !== before.revision)) {
-      if (!sameBoard(board, before.board)) return false;
+      if (!update.base) throw new Error('Missing base for a concurrent edit.');
+      const base = parseBoard(JSON.stringify(update.base));
+      board = mergeBoards(base, before.board, board, { ...laterWindow, deletions: source.deletions });
     }
-    this.activity(source, client, update.active);
+    if (update.editing && (!Array.isArray(update.editing) || !update.editing.every(id => typeof id === 'string'))) {
+      throw new Error('Invalid editor selection.');
+    }
+    this.activity(source, client, update.active, update.editing);
     const current = source.snapshot();
+    const changed = board && !sameBoard(board, current.board);
     source.applyEditorUpdate({ ...update, board,
-      generation: board && update.generation > before.generation ? before.generation + 1 : before.generation,
+      revision: current.revision,
+      generation: current.generation + Number(!!changed),
       activityVersion: current.activityVersion,
       active: this.active(source),
     });
@@ -36,19 +44,17 @@ export class WindowEditors {
     if (!this.active(source)) source.detachEditor();
   }
 
-  acknowledgeReload(source: BoardFile, response: ReloadResponse) {
-    source.acknowledgeReload({ ...response, active: this.active(source), activityVersion: source.snapshot().activityVersion });
-  }
-
   active(source: BoardFile, except?: number) {
-    return [...(this.clients.get(source) ?? [])].some(([client, active]) => client !== except && active);
+    return [...(this.clients.get(source)?.keys() ?? [])].some(client => client !== except);
   }
 
-  private activity(source: BoardFile, client: number, active: boolean) {
+  private activity(source: BoardFile, client: number, active: boolean, editing?: string[]) {
     let clients = this.clients.get(source);
     if (!clients) { clients = new Map(); this.clients.set(source, clients); }
-    const previous = clients.get(client) ?? false;
-    clients.set(client, active);
+    const previous = clients.has(client);
+    if (active) clients.set(client, editing ?? clients.get(client) ?? []);
+    else clients.delete(client);
+    source.setEditing(new Set([...clients.values()].flat()));
     if (previous === active) return;
     const state = source.snapshot();
     source.applyEditorUpdate({ token: state.token, revision: state.revision, generation: state.generation,

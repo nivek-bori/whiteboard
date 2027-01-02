@@ -9,7 +9,11 @@ import { emptyBoard, parseBoard, parseBoardFile, serializeBoard } from '../share
 import type { Board } from '../shared/board';
 import { imageIds, imageInfo, MAX_EMBEDDED_BASE64 } from '../shared/board-image';
 import { dataUrlPrefix, decodeImages, embeddedSize, lookup, readImage } from './image-store';
-import type { DocumentState, EditorUpdate, ReloadResponse } from '../shared/ipc';
+import { appOverFile, laterWindow, mergeBoards } from '../shared/board-merge';
+import { sameBoard } from '../shared/subboard';
+import { macFile } from './mac-file';
+import { BoardRevisions, needsRevision, revisionId, stampBoard } from './board-revisions';
+import type { DocumentState, EditorUpdate } from '../shared/ipc';
 import type { UntitledHistoryIdentity } from '../shared/workspace-session';
 
 export const WATCH_DEBOUNCE_MS = 100;
@@ -20,6 +24,7 @@ export interface FileStamp { dev: bigint; ino: bigint; size: bigint; mtimeNs: bi
 interface ImageSection { length: number; hash: Hash; finished: Map<string, boolean> }
 export type TargetExpectation = { digest: string; stamp?: FileStamp } | { digest: null };
 export interface Destination {
+  outside?: ReadonlySet<string>;
   path: string;
   expected: TargetExpectation;
 }
@@ -32,6 +37,8 @@ export class TargetChanged extends Error {
 }
 
 export interface Revision {
+  marker?: string;
+  outside?: ReadonlySet<string>;
   digest: string;
   canonical: string;
   board: Board;
@@ -126,12 +133,13 @@ async function readRevision(absolute: string, known?: Revision): Promise<Revisio
   const fileDigest = digest(bytes);
   if (known && fileDigest === known.digest) return { ...known, stamp };
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-  const { board, images } = parseBoardFile(text);
+  const { board, images, revision: marker } = parseBoardFile(text);
   const finished = await decodeImages(images);
   for (const id of imageIds(board)) if (!finished.has(id)) lookup(id);
   const canonical = serializeBoard(board);
-  const section = finished.size ? findSection(bytes, canonical, finished) : undefined;
-  return { digest: fileDigest, canonical, board, stamp, section };
+  const section = finished.size ? findSection(bytes, marker ? stampBoard(canonical, marker) : canonical, finished) : undefined;
+  const outside = marker && macFile ? macFile.outsideDeletions(absolute) : undefined;
+  return { digest: fileDigest, canonical, board, stamp, section, marker, outside };
 }
 
 export function needsImageRewrite(revision: Revision, ids: readonly string[]): boolean {
@@ -176,18 +184,18 @@ async function lockCurrentFile(path: string, stamp: FileStamp) {
   }
 }
 
-async function withCurrentFile(path: string, stamp: FileStamp, publish: () => void) {
+async function withCurrentFile(path: string, stamp: FileStamp, publish: (lock: FileHandle) => void | Promise<void>) {
   const lock = await lockCurrentFile(path, stamp);
   try {
     if (!sameStamp(fstatSync(lock.fd, { bigint: true }), stamp) ||
         !sameStamp(lstatSync(path, { bigint: true, throwIfNoEntry: false }), stamp)) throw new TargetChanged(path);
-    publish();
+    await publish(lock);
   } finally {
     await lock.close();
   }
 }
 
-async function publishReplacement(path: string, temp: string, expected: { digest: string; stamp?: FileStamp }) {
+async function publishReplacement(path: string, temp: string, expected: { digest: string; stamp?: FileStamp }, release: () => void) {
   let stamp = expected.stamp;
   if (!stamp || !await stampMatches(path, stamp)) {
     const current = await readStamped(path).catch(error => {
@@ -197,7 +205,28 @@ async function publishReplacement(path: string, temp: string, expected: { digest
     if (digest(current.bytes) !== expected.digest) throw new TargetChanged(path);
     stamp = current.stamp;
   }
-  await withCurrentFile(path, stamp, () => renameSync(temp, path));
+  const original = stamp;
+  const exchange = macFile?.exchange;
+  if (!exchange) return withCurrentFile(path, original, () => renameSync(temp, path));
+  const replacement = toStamp(lstatSync(temp, { bigint: true }));
+  await withCurrentFile(temp, replacement, () => withCurrentFile(path, original, async lock => {
+    exchange(temp, path);
+    release();
+    const observed = await lock.stat({ bigint: true });
+    const displaced = lstatSync(temp, { bigint: true });
+    if (sameInode(displaced, original) && observed.size === original.size && observed.mtimeNs === original.mtimeNs &&
+        displaced.size === original.size && displaced.mtimeNs === original.mtimeNs) {
+      unlinkSync(temp);
+      return;
+    }
+    const current = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (!current || !sameInode(current, replacement) || current.size !== replacement.size || current.mtimeNs !== replacement.mtimeNs) {
+      throw new Error(`Several programs replaced this board at once. Another version is preserved at ${temp}.`);
+    }
+    exchange(temp, path);
+    unlinkSync(temp);
+    throw new TargetChanged(path);
+  }));
 }
 
 export async function replaceBoardFile(destination: Destination, content: Buffer | Fill): Promise<Written> {
@@ -221,6 +250,7 @@ export async function replaceBoardFile(destination: Destination, content: Buffer
       }
     }
 
+    if (destination.outside?.size) macFile?.storeDeletions(temp, destination.outside);
     if (expected.digest === null) {
       try {
         await link(temp, path);
@@ -229,7 +259,7 @@ export async function replaceBoardFile(destination: Destination, content: Buffer
         throw error;
       }
     } else {
-      await publishReplacement(path, temp, expected);
+      await publishReplacement(path, temp, expected, () => { ownsTemp = false; });
       ownsTemp = false;
     }
     if (written.stamp) {
@@ -414,12 +444,8 @@ export class BoardFile {
   private autosaveQueued = false;
   private io: Promise<unknown> = Promise.resolve();
 
-  // Track active typing for conflict fencing; every accepted input is journaled.
   private pendingTextEdit: string | null = null;
-
-  // Keep the pre-reload baseline until the editor acknowledges applying a live
-  // reload. A local gesture and the notification can cross in transit.
-  private pendingReload: { previous: Revision; fenced: boolean } | null = null;
+  private versions: BoardRevisions;
 
   constructor(
     initial: OpenFile | null,
@@ -429,6 +455,7 @@ export class BoardFile {
   ) {
     this.path = initial?.path ?? null;
     this.accepted = initial?.revision ?? null;
+    this.versions = new BoardRevisions(initial?.revision);
     this.board = initial?.revision.board ?? recovered ?? emptyBoard();
     if (!initial && recovered) this.generation = 1;
   }
@@ -444,9 +471,10 @@ export class BoardFile {
   get retryDestination() { return this.failedDestination; }
   get dirty() { return this.generation !== this.savedGeneration; }
   get blocksCodexEdits() {
-    return this.closed || this.active || this.pendingTextEdit !== null || !!this.pendingReload || !!this.diskIssue;
+    return this.closed || this.active || this.pendingTextEdit !== null || !!this.diskIssue;
   }
-  get hasConflict() { return this.diskIssue?.kind === 'conflict'; }
+  get deletions() { return this.versions.deletions; }
+  setEditing(paths: Set<string>) { this.versions.editing = paths; }
 
   snapshot(): DocumentState {
     return {
@@ -583,33 +611,13 @@ export class BoardFile {
   detachEditor() {
     this.active = false;
     this.finishTextEdit();
-    if (this.pendingReload && !this.pendingReload.fenced) this.history?.record(this.board, true);
-    this.pendingReload = null;
-  }
-
-  private localConflict() {
-    this.savedGeneration = null;
-    this.diskIssue = {
-      kind: 'conflict',
-      message: 'This file changed on disk while you were editing.',
-    };
-  }
-
-  private fenceReload() {
-    const pending = this.pendingReload;
-    if (!pending || pending.fenced) return;
-    this.accepted = pending.previous;
-    this.board = pending.previous.board;
-    pending.fenced = true;
-    this.localConflict();
   }
 
   applyEditorUpdate(update: EditorUpdate) {
-    if (this.closed || update.token !== this.token || update.revision > this.revision ||
+    if (this.closed || update.token !== this.token || update.revision !== this.revision ||
         !Number.isSafeInteger(update.generation) || update.generation < this.generation ||
         !Number.isSafeInteger(update.activityVersion) || update.activityVersion < this.activityVersion ||
         typeof update.active !== 'boolean') return;
-    if (update.revision < this.revision && !this.pendingReload) return;
 
     const newer = update.generation > this.generation;
     const textEdit = update.textEdit;
@@ -621,18 +629,11 @@ export class BoardFile {
     }
     if (newer && update.board === undefined) return;
     const board = newer ? parseBoard(JSON.stringify(update.board)) : undefined;
-    if (update.revision < this.revision && (update.active || update.generation > this.generation ||
-        update.activityVersion > this.activityVersion)) {
-      this.fenceReload();
-    }
 
     this.active = update.active;
     this.activityVersion = update.activityVersion;
     if (board) {
-      if (this.pendingReload && !this.pendingReload.fenced && update.revision === this.revision) {
-        this.history?.record(this.board, true);
-        this.pendingReload = null;
-      }
+      this.versions.edited(this.board, board);
       if (this.pendingTextEdit !== textEdit?.id) this.finishTextEdit();
       if (textEdit?.phase === 'update') {
         if (this.pendingTextEdit === null) this.history?.cancelPlan();
@@ -646,55 +647,30 @@ export class BoardFile {
     }
     if (textEdit?.phase === 'finish') this.finishTextEdit();
     if (board) this.scheduleSave();
-    if (board || textEdit?.phase === 'finish' || this.hasConflict) this.changed();
+    if (board || textEdit?.phase === 'finish') this.changed();
   }
 
-  acknowledgeReload(response: ReloadResponse) {
-    if (this.closed || response.token !== this.token || response.revision !== this.revision ||
-        !this.pendingReload) return;
-    if (response.accepted) {
-      this.history?.record(this.board, true);
-      this.pendingReload = null;
-      // The external revision becomes a history frame only after acceptance.
-      // Refresh snapshot titles and undo availability with the new cursor.
-      if (this.history) this.changed();
-      return;
+  private acceptIncoming(incoming: Revision) {
+    const accepted = this.accepted!;
+    const peer = incoming.marker === revisionId(incoming.canonical);
+    const base = peer ? accepted.board : this.versions.base(accepted, incoming);
+    const policy = peer ? { ...laterWindow, prefer: 'ours' as const, editing: this.versions.protectedIds(incoming.outside ?? new Set()) }
+      : { ...appOverFile, editing: this.versions.protectedIds(), deletions: this.deletions };
+    const merged = mergeBoards(base, this.board, incoming.board, policy);
+    this.versions.remember(accepted);
+    if (!peer) this.versions.observed(incoming);
+    this.accepted = incoming;
+    this.revision++;
+    if (!sameBoard(merged, this.board)) {
+      this.versions.trackDeletions(this.board, merged, peer ? 'app' : 'file', incoming.outside);
+      this.board = merged;
+      this.loadKind = 'external';
+      this.history?.record(merged, true);
     }
-    const board = response.board === undefined ? undefined : parseBoard(JSON.stringify(response.board));
-    this.fenceReload();
-    this.pendingReload = null;
-    if (board && Number.isSafeInteger(response.generation) && response.generation >= this.generation) {
-      // At the same generation this can echo a text preview already received.
-      if (response.generation > this.generation || this.pendingTextEdit === null) {
-        this.finishTextEdit();
-        this.history?.record(board, false);
-      }
-      this.board = board;
-      this.generation = response.generation;
-    }
-    if (response.activityVersion >= this.activityVersion) {
-      this.active = response.active;
-      this.activityVersion = response.activityVersion;
-    }
-    this.changed();
-  }
-
-  private installRevision(revision: Revision, loadKind: 'external' | 'use-disk') {
-    this.pendingReload = loadKind === 'external' && this.accepted
-      ? this.pendingReload ?? { previous: this.accepted, fenced: false }
-      : null;
-    if (loadKind === 'use-disk') {
-      this.pendingTextEdit = null;
-      this.history?.record(revision.board, 'use-disk');
-    }
-    this.accepted = revision;
-    this.board = revision.board;
-    this.savedGeneration = this.generation;
-    this.loadKind = loadKind;
-    this.revision += 1;
+    this.savedGeneration = sameBoard(merged, incoming.board) && !needsRevision(incoming) ? this.generation : null;
     this.diskIssue = null;
     this.saveError = null;
-    this.failedDestination = null;
+    this.scheduleSave();
     this.changed();
   }
 
@@ -706,33 +682,22 @@ export class BoardFile {
     });
   }
 
-  private async reconcile(confirmed?: DocumentState): Promise<boolean> {
+  private async reconcile(): Promise<boolean> {
     const path = this.path;
     if (this.closed || !path || !this.accepted) return false;
 
     try {
-      const read = await readBoardFile(path, confirmed ? undefined : this.accepted);
+      const read = await readBoardFile(path, this.accepted);
       if (this.closed) return false;
       const incoming = read.revision;
-      if (confirmed) {
-        if (confirmed.revision !== this.revision || confirmed.generation !== this.generation ||
-            confirmed.activityVersion !== this.activityVersion) return false;
-        this.active = false;
-        this.installRevision(incoming, 'use-disk');
-      } else if (incoming.digest === this.accepted.digest || incoming.canonical === this.accepted.canonical) {
+      if (incoming.digest === this.accepted.digest || incoming.canonical === this.accepted.canonical) {
         this.accepted = incoming;
         if (this.diskIssue) {
           this.diskIssue = null;
           this.scheduleSave();
           this.changed();
         }
-      } else if (this.dirty || this.active || this.pendingTextEdit !== null || this.hasConflict) {
-        this.localConflict();
-        this.changed();
-        return false;
-      } else {
-        this.installRevision(incoming, 'external');
-      }
+      } else this.acceptIncoming(incoming);
       return true;
     } catch (error) {
       if (this.closed) return false;
@@ -744,10 +709,6 @@ export class BoardFile {
       this.changed();
       return false;
     }
-  }
-
-  useDisk(confirmed = this.snapshot()) {
-    return this.serialize(() => this.reconcile(confirmed));
   }
 
   reportSaveError(error: unknown) {
@@ -828,14 +789,14 @@ export class BoardFile {
     const generation = this.generation;
     const board = this.board;
     let wroteDestination = false;
-    try { this.history?.flush(switchPath); } catch (error) {
+    try { this.history?.flush(); } catch (error) {
       this.failedDestination = switchPath ? destination : null;
       this.reportSaveError(error);
       return 'failed';
     }
     const canonical = serializeBoard(board);
     const ids = imageIds(board);
-    if (!switchPath && canonical === this.accepted?.canonical && !this.imageRewrite(board)) {
+    if (!switchPath && canonical === this.accepted?.canonical && !needsRevision(this.accepted) && !this.imageRewrite(board)) {
       this.savedGeneration = generation;
       this.saveError = null;
       this.failedDestination = null;
@@ -847,16 +808,20 @@ export class BoardFile {
     this.failedDestination = null;
     this.changed();
     try {
-      const { digest, stamp, section } = await writeBoardFile(destination, canonical, ids, switchPath ? undefined : this.accepted ?? undefined, this.path);
+      const restamp = !switchPath && this.accepted?.canonical === canonical && needsRevision(this.accepted);
+      const marker = revisionId(canonical, restamp ? 'skill' : 'app');
+      const outside = switchPath ? undefined : this.versions.outside;
+      const { digest, stamp, section } = await writeBoardFile({ ...destination, outside }, stampBoard(canonical, marker), ids, switchPath ? undefined : this.accepted ?? undefined, this.path);
       if (this.closed) return 'blocked';
-      this.accepted = { digest, canonical, board, stamp, section };
+      if (this.accepted && !switchPath) this.versions.remember(this.accepted);
+      this.accepted = { digest, canonical, board, stamp, section, marker, outside };
       wroteDestination = true;
       this.savedGeneration = generation;
       this.diskIssue = null;
       if (switchPath) {
         this.path = destination.path;
         this.history?.bind(destination.path);
-        this.pendingReload = null;
+        this.versions = new BoardRevisions(this.accepted);
         this.startWatching();
         // File bytes can be saved before SQLite binds the journal. Do not let Save-and-close discard it.
         this.history?.flush();

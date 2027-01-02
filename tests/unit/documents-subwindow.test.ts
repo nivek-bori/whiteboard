@@ -23,7 +23,7 @@ function canvas() {
 }
 
 function fixture(outer = board) {
-  const bridge = { update: vi.fn(), focusPane: vi.fn(), acknowledgeReload: vi.fn(), editorResult: vi.fn() };
+  const bridge = { update: vi.fn(), focusPane: vi.fn(), editorResult: vi.fn() };
   vi.stubGlobal('window', { boards: bridge });
   const hub = new Documents(vi.fn());
   const state: WindowState = {
@@ -173,41 +173,13 @@ describe('subwindow board routing', () => {
     expect(bridge.editorResult).toHaveBeenLastCalledWith({ id: 1, token: state.token, allowed: true });
   });
 
-  it('never labels a local edit as based on an external version the active editor declined', () => {
-    const { hub, state, bridge } = fixture();
-    hub.activity('main', state.token, true);
-    hub.receive({ ...state, sequence: 2, revision: 2, loadKind: 'external', board: emptyBoard() });
-    expect(bridge.acknowledgeReload).toHaveBeenCalledWith(expect.objectContaining({ accepted: false, revision: 2 }));
-    hub.commit('main', state.token, { ...board, boxes: { ...board.boxes, note: { x: 1, y: 2, text: 'Local' } } });
-    expect(bridge.update).toHaveBeenLastCalledWith(expect.objectContaining({ revision: state.revision }));
-  });
-
-  it('keeps editing the original file when main confirms it restored the declined board', () => {
+  it('updates active editors immediately and publishes the next change from the merged base', () => {
     const { hub, state, bridge, parent } = fixture();
     hub.activity('main', state.token, true);
-    const offer = { ...state, sequence: 2, revision: 2, loadKind: 'external' as const, board: emptyBoard() };
-    hub.receive(offer);
-    hub.receive({ ...offer, sequence: 3, board, diskIssue: { kind: 'conflict', message: 'Local edit in progress' } });
-    expect(parent.editor.load).not.toHaveBeenCalled();
-    hub.commit('main', state.token, { ...board, boxes: { ...board.boxes, note: { x: 1, y: 2, text: 'Local' } } });
-    expect(bridge.update).toHaveBeenLastCalledWith(expect.objectContaining({ revision: offer.revision }));
-  });
-
-  it('catches up when an active editor finishes after another window already accepted the reload', () => {
-    const { hub, state, parent } = fixture();
-    hub.activity('main', state.token, true);
     hub.receive({ ...state, sequence: 2, revision: 2, loadKind: 'external', board: emptyBoard() });
-    expect(parent.editor.load).not.toHaveBeenCalled();
-    hub.activity('main', state.token, false);
     expect(parent.editor.load).toHaveBeenCalledWith(emptyBoard(), false);
-  });
-
-  it('restores a declined external offer to the idle window even at the same generation', () => {
-    const { hub, state, parent } = fixture();
-    const offer = { ...state, sequence: 2, revision: 2, loadKind: 'external' as const, board: emptyBoard() };
-    hub.receive(offer);
-    hub.receive({ ...offer, sequence: 3, board, diskIssue: { kind: 'conflict', message: 'Local edit in progress' } });
-    expect(parent.editor.load).toHaveBeenLastCalledWith(board, false);
+    hub.commit('main', state.token, { ...emptyBoard(), boxes: { note: { x: 1, y: 2, text: 'Local' } } });
+    expect(bridge.update).toHaveBeenLastCalledWith(expect.objectContaining({ revision: 2, base: emptyBoard() }));
   });
 
   it('loads external contents through the appropriate ports and keeps a deleted owner pane independent', () => {
@@ -272,9 +244,6 @@ describe('subwindow board routing', () => {
     hub.select('main', ['other']);
     expect(hub.bindings.get('sub')?.owner).toBe('same');
     send({ action: 'apply-history', path: [], revision: 1, generation: 0, board });
-    expect(bridge.editorResult).toHaveBeenLastCalledWith(expect.objectContaining({ allowed: false }));
-    child.editor.isPointerActive.mockReturnValue(true);
-    send({ action: 'allow-use-disk' });
     expect(bridge.editorResult).toHaveBeenLastCalledWith(expect.objectContaining({ allowed: false }));
     child.editor.finish.mockImplementation(() => {
       hub.subwindowActivity('sub', state.token, child.port, false);

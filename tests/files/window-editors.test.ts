@@ -10,13 +10,13 @@ const update = (source: BoardFile, active = false) => {
 };
 
 describe('shared window editors', () => {
-  it('acknowledges sequential edits once and rejects a stale competing board', () => {
+  it('acknowledges sequential edits once and merges a stale competing board', () => {
     const source = new BoardFile(null, () => {}, board('Initial'));
     const editors = new WindowEditors();
     const original = update(source);
     expect(editors.update(source, 1, { ...original, generation: original.generation + 1, board: board('First edit') })).toBe(true);
-    expect(editors.update(source, 2, { ...original, generation: original.generation + 1, board: board('Competing edit') })).toBe(false);
-    expect(source.snapshot().board).toEqual(board('First edit'));
+    expect(editors.update(source, 2, { ...original, base: board('Initial'), generation: original.generation + 1, board: board('Competing edit') })).toBe(true);
+    expect(source.snapshot().board).toEqual(board('First edit\nCompeting edit'));
     const next = update(source);
     expect(editors.update(source, 2, { ...next, generation: next.generation + 1, board: board('Second edit') })).toBe(true);
     expect(source.snapshot().board).toEqual(board('Second edit'));

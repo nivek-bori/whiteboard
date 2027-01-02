@@ -11,7 +11,11 @@ const resolve = { extensions: ['.tsx', '.ts', '.js', '.json'] };
 export default {
   packagerConfig: {
     asar: true,
-    extraResource: ['./src/renderer/assets/OFL.txt', './src/renderer/assets/Plex-OFL.txt'],
+    extraResource: [
+      './src/renderer/assets/OFL.txt', './src/renderer/assets/Plex-OFL.txt',
+      './node_modules/koffi/LICENSE.txt',
+      ...(process.platform === 'darwin' ? [`./node_modules/@koromix/koffi-darwin-${process.arch}/darwin_${process.arch}`] : []),
+    ],
     appBundleId: 'local.whiteboard.desktop',
     extendInfo: {
       CFBundleDocumentTypes: [{

@@ -84,7 +84,7 @@ it('journals each active input, including native undo and redo, without a duplic
   for (const text of ['Part', 'Partial', 'Part', 'Partial']) {
     textEdit('typing', text);
     await doc.observe();
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(graph(text));
+    expect(parseBoard(readFileSync(file, 'utf8'))).toEqual(graph(text));
     expect(history.currentFrame).not.toBe(frame);
     frame = history.currentFrame;
   }
@@ -118,7 +118,7 @@ it('accepts a matching finish with a newer final board', async () => {
     board: graph('Final'), textEdit: { id: 'typing', phase: 'finish' },
   });
   await doc.observe();
-  expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(graph('Final'));
+  expect(parseBoard(readFileSync(file, 'utf8'))).toEqual(graph('Final'));
   expect(undoTarget()).toEqual(graph('Preview'));
 });
 
@@ -160,7 +160,7 @@ it('saves a text cancellation as a reversible change on the new branch', async (
   textEdit('cancelled', 'Original');
   textEdit('cancelled');
   expect(await doc.save()).toBe('saved');
-  expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(graph('Original'));
+  expect(parseBoard(readFileSync(file, 'utf8'))).toEqual(graph('Original'));
   expect(doc.history!.frame).not.toBe(baseline);
   expect(doc.history!.prepare('redo')).toBeUndefined();
   expect(doc.history!.prepare('undo')).toEqual(graph('Live preview'));
@@ -196,7 +196,7 @@ it('flushes a finished text edit during a paused rename', async () => {
   idle();
   await doc.renameTo('renamed');
   resume();
-  expect(JSON.parse(readFileSync(join(dir, 'renamed.whiteboard'), 'utf8'))).toEqual(graph('Renamed text'));
+  expect(parseBoard(readFileSync(join(dir, 'renamed.whiteboard'), 'utf8'))).toEqual(graph('Renamed text'));
   expect(undoTarget()).toEqual(graph('Original'));
 });
 
@@ -226,23 +226,29 @@ it('does not publish a paused preview when a dirty document is discarded on clos
   expect(undoTarget()).toEqual(graph('Discarded'));
 });
 
-it('keeps the transient journal open when a local text edit rejects a crossed reload', async () => {
-  const original = doc.snapshot();
+it('undoes an outside edit, saves the undo and merges a later edit from that saved base', async () => {
   doc.history!.flush();
-  writeFileSync(file, JSON.stringify(graph('External')));
+  textEdit('typing', 'Original mine');
+  await doc.save();
+  const stale = JSON.parse(readFileSync(file, 'utf8'));
+  stale.boxes.x.text = 'Outside Original mine';
+  writeFileSync(file, JSON.stringify(stale));
   await doc.observe();
-  const offered = doc.snapshot();
-  doc.applyEditorUpdate({
-    ...original, generation: 1, active: true, board: graph('Local preview'),
-    textEdit: { id: 'typing', phase: 'update' },
-  });
-  doc.acknowledgeReload({ ...offered, accepted: false, generation: 1, active: true, board: graph('Local preview') });
-  expect(doc.hasConflict).toBe(true);
-  expect(undoTarget()).toEqual(graph('Original'));
-  textEdit('typing', 'Local final');
+  expect(doc.snapshot().board).toEqual(graph('Outside Original mine'));
   textEdit('typing');
-  expect(undoTarget()).toEqual(graph('Local preview'));
-  expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(graph('External'));
+  idle();
+  const undo = doc.history!.prepare('undo')!;
+  expect(undo).toEqual(graph('Original mine'));
+  commit(undo.boxes.x.text);
+  expect(await doc.save()).toBe('saved');
+  expect(doc.history!.prepare('redo')).toEqual(graph('Outside Original mine'));
+  doc.history!.cancelPlan();
+  const next = JSON.parse(readFileSync(file, 'utf8'));
+  next.boxes.x.text = 'Original mine again';
+  writeFileSync(file, JSON.stringify(next));
+  await doc.observe();
+  expect(doc.snapshot()).toMatchObject({ diskIssue: null, board: graph('Original mine again') });
+  expect(undoTarget()).toEqual(graph('Original mine'));
 });
 
 it('keeps edits in memory through a history storage failure and retries before updating board bytes', async () => {
@@ -250,10 +256,10 @@ it('keeps edits in memory through a history storage failure and retries before u
   textEdit('typing', 'One'); textEdit('typing', 'Two'); textEdit('typing');
   expect(await doc.save()).toBe('failed');
   expect(doc.snapshot().saveError).toContain('history');
-  expect(JSON.parse(readFileSync(file,'utf8'))).toEqual(graph('Original'));
+  expect(parseBoard(readFileSync(file,'utf8'))).toEqual(graph('Original'));
   unlinkSync(join(dir, 'profile')); mkdirSync(join(dir, 'profile'));
   expect(await doc.retry()).toBe('saved');
-  expect(JSON.parse(readFileSync(file,'utf8'))).toEqual(graph('Two'));
+  expect(parseBoard(readFileSync(file,'utf8'))).toEqual(graph('Two'));
   expect(doc.history!.prepare('undo')).toEqual(graph('One'));
   commit('One');
   expect(doc.history!.prepare('undo')).toEqual(graph('Original'));
@@ -269,7 +275,6 @@ it('catches up when another window has journaled a newer edit before its autosav
     for (const text of ['Save A', 'Save B']) {
       writeFileSync(file, serializeBoard(graph(text)));
       await doc.observe();
-      doc.acknowledgeReload({ ...doc.snapshot(), accepted: true, active: false });
     }
     expect(follower.error).toBeNull();
     expect(follower.frame).toBe(writer.frame);
@@ -282,43 +287,7 @@ it('catches up when another window has journaled a newer edit before its autosav
   }
 });
 
-it.each(['copy', 'use-disk'])('can resolve an edit made while another process was ahead in shared history via %s', async choice => {
-  const reader = doc.history!;
-  reader.flush();
-  const writer = new HistorySession(join(dir, 'profile'), file, doc.snapshot().board);
-  try {
-    writer.flush();
-    writer.record(graph('Intermediate'), false);
-    writer.record(graph('Latest'), false);
-    writeFileSync(file, serializeBoard(graph('Intermediate')));
-    await doc.observe();
-    doc.acknowledgeReload({ ...doc.snapshot(), accepted: true, active: false });
-    commit('My draft');
-    writeFileSync(file, serializeBoard(graph('Latest')));
-    await doc.observe();
-    expect(doc.hasConflict).toBe(true);
-    expect(await doc.save()).toBe('blocked');
-    if (choice === 'copy') {
-      const path = join(dir, 'Preserved.whiteboard');
-      expect(await doc.saveTo(await captureDestination(path))).toBe('saved');
-      expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual(graph('My draft'));
-      expect(undoTarget()).toEqual(graph('Intermediate'));
-    } else {
-      expect(await doc.useDisk()).toBe(true);
-      expect(doc.snapshot().board).toEqual(graph('Latest'));
-      expect(reader.frame).toBe(writer.frame);
-    }
-    expect(reader.error).toBeNull();
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(graph('Latest'));
-    expect(writer.flush().currentBoard).toEqual(graph('Latest'));
-    commit('Following edit');
-    expect(await doc.save()).toBe('saved');
-  } finally {
-    writer.close();
-  }
-});
-
-it.each(['copy', 'use-disk'])('resolves an undo crossed by another writer via %s without changing their history', async choice => {
+it.each(['edit', 'undo'])('merges a local %s crossed by another process sharing history', async action => {
   const writer = new HistorySession(join(dir, 'profile'), file, doc.snapshot().board);
   try {
     doc.history!.flush();
@@ -326,29 +295,22 @@ it.each(['copy', 'use-disk'])('resolves an undo crossed by another writer via %s
     writer.record(graph('Shared'), false);
     writeFileSync(file, serializeBoard(graph('Shared')));
     await doc.observe();
-    doc.acknowledgeReload({ ...doc.snapshot(), accepted: true, active: false });
-    const undo = doc.history!.prepare('undo')!;
+    const local = action === 'undo' ? doc.history!.prepare('undo')!.boxes.x.text : 'Mine';
     writer.record(graph('Later'), false);
-    const before = doc.snapshot();
-    doc.applyEditorUpdate({ ...before, generation: before.generation + 1, active: false, board: undo });
+    const resume = doc.pauseAutosave();
+    commit(local);
     writeFileSync(file, serializeBoard(graph('Later')));
     await doc.observe();
-    expect(doc.hasConflict).toBe(true);
-    if (choice === 'copy') {
-      const copy = join(dir, 'Undo copy.whiteboard');
-      expect(await doc.saveTo(await captureDestination(copy))).toBe('saved');
-      expect(JSON.parse(readFileSync(copy, 'utf8'))).toEqual(graph('Original'));
-      expect(undoTarget()).toEqual(graph('Shared'));
-    } else {
-      expect(await doc.useDisk()).toBe(true);
-      expect(doc.history!.frame).toBe(writer.frame);
-    }
-    expect(writer.flush().currentBoard).toEqual(graph('Later'));
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(graph('Later'));
+    resume();
+    expect(await doc.save()).toBe('saved');
+    const combined = graph(local + '\nLater');
+    expect(doc.snapshot()).toMatchObject({ diskIssue: null, saveError: null, board: combined });
+    expect(parseBoard(readFileSync(file, 'utf8'))).toEqual(combined);
+    expect(undoTarget()).toEqual(graph(local));
     expect(doc.history!.error).toBeNull();
-  } finally {
-    writer.close();
-  }
+    writer.record(combined, true);
+    expect(writer.frame).toBe(doc.history!.frame);
+  } finally { writer.close(); }
 });
 
 it.each(['Whiteboard', 'external editor'])('tracks successive subboard saves from %s without rewriting shared history', async author => {
@@ -362,7 +324,6 @@ it.each(['Whiteboard', 'external editor'])('tracks successive subboard saves fro
       expect(writer.error).toBeNull();
       writeFileSync(file, serializeBoard(nested(text)));
       await doc.observe();
-      doc.acknowledgeReload({ ...doc.snapshot(), accepted: true, active: false });
       expect(doc.history!.error).toBeNull();
       const child = doc.history!.scope(['x']);
       if (author === 'Whiteboard') expect(child.frame).toBe(writer.scope(['x']).frame);
@@ -383,7 +344,6 @@ it('does not rewind a shared subboard journal when the first observed save is al
     const follow = async (text: string) => {
       writeFileSync(file, serializeBoard(nested(text)));
       await doc.observe();
-      doc.acknowledgeReload({ ...doc.snapshot(), accepted: true, active: false });
     };
     writer.record(nested('First'), false);
     writer.record(nested('Second'), false);
@@ -419,6 +379,34 @@ it('seeds subboard undo in a saved copy from the local board while another write
   }
 });
 
+it('skips an already-visible undo target when a peer stops before publishing its newest frame', async () => {
+  const writer = new HistorySession(join(dir, 'profile'), file, doc.snapshot().board);
+  doc.history!.flush();
+  writer.flush();
+  writer.record(graph('Visible'), false);
+  writer.record(graph('Pending'), false);
+  writer.close();
+  writeFileSync(file, serializeBoard(graph('Visible')));
+  await doc.observe();
+  expect(doc.snapshot().board).toEqual(graph('Visible'));
+  expect(undoTarget()).toEqual(graph('Original'));
+});
+
+it('preserves a recovery copy after another instance moves the history track', async () => {
+  const writer = new HistorySession(join(dir, 'profile'), file, doc.snapshot().board);
+  doc.history!.flush();
+  writer.flush();
+  writer.movePath(join(dir, 'Elsewhere.whiteboard'));
+  writer.close();
+  unlinkSync(file);
+  await doc.observe();
+  commit('Keep this draft');
+  const destination = join(dir, 'Recovery.whiteboard');
+  expect(await doc.saveTo(await captureDestination(destination))).toBe('saved');
+  expect(parseBoard(readFileSync(destination, 'utf8'))).toEqual(graph('Keep this draft'));
+  expect(undoTarget()).toEqual(graph('Original'));
+});
+
 it('retains the first undo step for a subboard changed while the file was closed', async () => {
   const nested = (text: string) => setSubboard(graph('Parent'), 'x', graph(text));
   await reopen(nested('Before closing'));
@@ -426,24 +414,18 @@ it('retains the first undo step for a subboard changed while the file was closed
   await reopen(nested('Offline edit'));
   writeFileSync(file, serializeBoard(nested('Live edit')));
   await doc.observe();
-  doc.acknowledgeReload({ ...doc.snapshot(), accepted: true, active: false });
   expect(doc.history!.scope(['x']).prepare('undo')).toEqual(graph('Offline edit'));
 });
 
-it('records accepted external reloads, and fences rejected external offers', async () => {
+it('records outside changes once, even when several windows receive the same reload', async () => {
   doc.history!.flush();
-  writeFileSync(file, JSON.stringify(graph('Outside')));
-  await doc.observe();
-  const first = doc.snapshot();
-  doc.acknowledgeReload({ ...first, accepted: true, active: false });
-  expect(doc.history!.flush().list()[0].kind).toBe('external');
-  writeFileSync(file, JSON.stringify(graph('Racing')));
-  await doc.observe();
-  const second = doc.snapshot();
-  doc.acknowledgeReload({ ...second, board: graph('Local'), accepted: false, active: true, generation: second.generation + 1 });
-  expect(doc.hasConflict).toBe(true);
+  for (const text of ['Outside', 'Racing']) {
+    writeFileSync(file, JSON.stringify(graph(text)));
+    await doc.observe();
+    await doc.observe();
+  }
   expect(doc.history!.prepare('undo')).toEqual(graph('Outside'));
-  expect(doc.history!.flush().list().filter(x => x.kind === 'external')).toHaveLength(1);
+  expect(doc.history!.flush().list().filter(marker => marker.kind === 'external')).toHaveLength(2);
 });
 
 it.each(['named', 'untitled'])('recovers independent history with detached boards for a %s document', (kind) => {

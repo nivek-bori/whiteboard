@@ -31,7 +31,6 @@ const bridge: BoardBridge = {
   rename: (paneId, token, name) => ipcRenderer.invoke(ipc.rename, paneId, token, name),
   setTitleEditing: (editing) => { ipcRenderer.send(ipc.titleEditing, editing); },
   update: (update) => ipcRenderer.sendSync(ipc.update, update),
-  acknowledgeReload: (response) => { ipcRenderer.send(ipc.reload, response); },
   editorResult: (result) => { ipcRenderer.send(ipc.editorResult, result); },
   nativeEdit: (action, holdId) => { ipcRenderer.send(ipc.nativeEdit, action, holdId); },
   duplicatePane: (sourcePaneId, paneId) => ipcRenderer.invoke(ipc.duplicatePane, sourcePaneId, paneId),

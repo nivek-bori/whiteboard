@@ -93,7 +93,6 @@ export class Documents {
   docs = new Map<string,DocumentRecord>();
   ports = new Map<string,Port>();
   private subwindowPorts = new Map<string, { port: Port; board: Board }>();
-  private replacements = new Map<string, { previous: string; current: string }>();
   private contextInsertionKey = 0;
   constructor(readonly render: () => void) {}
 
@@ -159,7 +158,6 @@ export class Documents {
   }
 
   mountBoard(id: string, port: Port) {
-    this.finishReplacement(id);
     const doc = this.forPane(id);
     if (!doc) return;
     this.ports.set(id, port);
@@ -283,7 +281,6 @@ export class Documents {
     return true;
   }
   mountSubwindow(id: string, requestedPath: readonly string[] | string, port: Port) {
-    this.finishReplacement(id);
     const view = this.bindings.get(id);
     const doc = this.forPane(id);
     const ownerPath = typeof requestedPath === 'string' ? [requestedPath] : requestedPath;
@@ -363,27 +360,12 @@ export class Documents {
   receive(next:WindowState) {
     const doc = this.docs.get(next.token);
     if (!doc || next.sequence <= doc.state.sequence) return;
-    const current = doc.local;
-    if (next.revision > current.revision && next.revision > doc.state.revision) {
-      const keep = next.loadKind === 'external' && (current.active || current.generation > next.generation ||
-        current.activityVersion > next.activityVersion);
-      if (!keep) this.loadSharedBoard(doc, next);
-      if (next.loadKind === 'external') window.boards.acknowledgeReload({ ...current, revision: next.revision, accepted: !keep });
-    } else this.receiveSharedBoard(doc, next);
     doc.state = next;
-    this.render();
-  }
-
-  private receiveSharedBoard(doc: DocumentRecord, next: WindowState) {
     const current = doc.local;
-    if (next.revision > current.revision && sameBoard(next.board, current.board)) current.revision = next.revision;
-    if (current.active || next.revision < current.revision) return;
-    if (next.revision === current.revision) {
-      if (next.generation < current.generation) return;
-      if (next.generation === current.generation &&
-          (next.diskIssue?.kind !== 'conflict' || sameBoard(current.board, next.board))) return;
+    if (next.revision > current.revision || (next.revision === current.revision && next.generation > current.generation)) {
+      this.loadSharedBoard(doc, next);
     }
-    this.loadSharedBoard(doc, next);
+    this.render();
   }
 
   private loadSharedBoard(doc: DocumentRecord, next: WindowState) {
@@ -392,7 +374,6 @@ export class Documents {
     current.generation = next.generation;
     current.activityVersion = Math.max(current.activityVersion, next.activityVersion);
     current.board = next.board;
-    delete doc.textEdit;
     for (const id of this.ids(next.token)) this.editor(id)?.load(next.board, false);
     this.syncSubwindow(next.token, true);
   }
@@ -437,7 +418,6 @@ export class Documents {
 
   /** Forget a pane whose document binding main has already closed. Layout and focus stay with the caller. */
   release(id:string) {
-    this.replacements.delete(id);
     const old = this.bindings.get(id);
     if (!old) return;
     this.activity(id, old.token, false);
@@ -461,7 +441,6 @@ export class Documents {
   }
 
   commit(id:string,token:string,board:Board,textEdit?:string) {
-    token = this.currentToken(id, token);
     const doc = this.docs.get(token);
     const view = this.bindings.get(id);
     if (!doc || view?.token !== token || view.tool || view.snapshot) return;
@@ -473,7 +452,6 @@ export class Documents {
   }
 
   commitSubwindow(id: string, token: string, requestedPath: readonly string[] | string, port: Port, subboard: Board, textEdit?: string) {
-    token = this.currentToken(id, token);
     const ownerPath = typeof requestedPath === 'string' ? [requestedPath] : requestedPath;
     const doc = this.docs.get(token);
     const view = this.bindings.get(id);
@@ -519,7 +497,6 @@ export class Documents {
   }
 
   finishTextEdit(id: string, token: string, session: string) {
-    token = this.currentToken(id, token);
     const doc = this.docs.get(token);
     if (!doc || this.bindings.get(id)?.token !== token) return;
     if (doc.textEdit === session) delete doc.textEdit;
@@ -527,51 +504,29 @@ export class Documents {
     window.boards.update({ ...update, textEdit: { id: session, phase: 'finish' } });
   }
 
-  private currentToken(id: string, token: string) {
-    const replacement = this.replacements.get(id);
-    return replacement?.previous === token && this.bindings.get(id)?.token === replacement.current ? replacement.current : token;
-  }
-
-  private finishReplacement(id: string) {
-    if (!this.replacements.delete(id)) return;
-    const doc = this.forPane(id);
-    if (doc) { doc.editing.delete(id); this.publishActivity(doc); }
-  }
-
   private publish(doc: DocumentRecord, board: Board, textEdit?: string, origin?: string) {
     const previous = doc.local;
+    const next = { ...previous, board, generation: previous.generation + 1 };
+    const update = textEdit ? { ...next, textEdit: { id: textEdit, phase: 'update' as const } } : next;
+    const accepted = window.boards.update({ ...update, base: previous.board, paneId: origin });
+    if (accepted === null || (accepted && accepted.token !== previous.token)) throw new Error('Whiteboard could not accept this edit. Try again.');
     doc.textEdit = textEdit;
-    doc.local = {...doc.local, board, generation: doc.local.generation + 1};
-    const update = textEdit ? { ...doc.local, textEdit: { id: textEdit, phase: 'update' as const } } : doc.local;
-    const accepted = window.boards.update({ ...update, paneId: origin });
-    if (accepted && accepted.token !== doc.local.token && accepted.replacedPane) {
-      const id = accepted.replacedPane;
-      const binding = this.bindings.get(id);
-      if (binding?.token === doc.local.token) {
-        const { token, revision, generation, activityVersion, board } = accepted;
-        const active = doc.editing.has(id);
-        doc.local = previous;
-        this.replacements.set(id, { previous: binding.token, current: token });
-        this.bindings.set(id, { ...binding, token });
-        doc.editing.delete(id);
-        this.publishActivity(doc);
-        if (accepted.replacedState) this.receive(accepted.replacedState);
-        this.docs.set(token, { state: accepted, local: { token, revision, generation, activityVersion, board, active },
-          editing: new Set(active ? [id] : []), chats: new Map(), textEdit });
-        this.forget(doc.local.token);
-        this.render();
-      }
-      return false;
-    }
+    doc.local = next;
     if (accepted?.token === doc.local.token) {
       doc.local.generation = accepted.generation;
+      doc.local.revision = accepted.revision;
       doc.local.activityVersion = accepted.activityVersion;
+      if (!sameBoard(accepted.board, board)) {
+        doc.state = accepted;
+        this.loadSharedBoard(doc, accepted);
+        this.render();
+        return false;
+      }
     }
     return true;
   }
 
   activity(id:string,token:string,active:boolean) {
-    token = this.currentToken(id, token);
     const doc = this.docs.get(token);
     if (!doc || this.bindings.get(id)?.token !== token) return;
     if (active) doc.editing.add(id);
@@ -583,9 +538,15 @@ export class Documents {
     }
   }
   private publishActivity(doc: DocumentRecord) {
-    if (doc.local.active === !!doc.editing.size) return;
+    const editing = [...doc.editing].flatMap(id => {
+      const scope = boardViewPath(this.bindings.get(id)) ?? [];
+      const targets = this.editor(id)?.editingIds?.() ?? [];
+      return [...scope.map((_, index) => scope.slice(0, index + 1).join('/')),
+        ...targets.map(target => [...scope, target].join('/'))];
+    });
+    if (doc.local.active === !!doc.editing.size && samePath(doc.local.editing ?? [], editing)) return;
     doc.local.active = !!doc.editing.size;
-    if (!doc.local.active) this.receiveSharedBoard(doc, doc.state);
+    doc.local.editing = editing;
     doc.local.activityVersion++;
     const {board: _board,...update} = doc.local;
     const accepted = window.boards.update(update);
@@ -601,8 +562,6 @@ export class Documents {
       if (!doc || Date.now() >= request.expiresAt) return;
       if (action === 'finish') {
         allowed = ids.every(key => this.editor(key)?.finish() ?? !this.bindingBoard(key));
-      } else if (action === 'allow-use-disk') {
-        allowed = ids.every(key => !this.editor(key)?.isPointerActive());
       } else if (request.action === 'apply-history' || request.action === 'apply-codex') {
         if (doc.local.revision !== request.revision || doc.local.generation !== request.generation || doc.local.active) return;
         const path = request.path;

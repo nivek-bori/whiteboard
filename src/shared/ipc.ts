@@ -9,7 +9,6 @@ export const ipc = {
   workspaceCaptureCancelled: 'boards:workspace-capture-cancelled',
   state: 'boards:state',
   update: 'boards:update',
-  reload: 'boards:reload',
   action: 'boards:action',
   rename: 'boards:rename',
   titleEditing: 'boards:title-editing',
@@ -23,7 +22,7 @@ export const ipc = {
   paneReplace: 'boards:pane-replace',
 } as const;
 
-export const fileActions = ['new', 'open', 'save', 'save-as', 'close', 'copy', 'retry', 'use-disk'] as const;
+export const fileActions = ['new', 'open', 'save', 'save-as', 'close', 'copy', 'retry'] as const;
 export type FileAction = typeof fileActions[number];
 
 export interface DocumentState {
@@ -32,17 +31,15 @@ export interface DocumentState {
   generation: number;
   activityVersion: number;
   board: Board;
-  loadKind: 'initial' | 'external' | 'use-disk';
+  loadKind: 'initial' | 'external';
   filename: string | null;
   dirty: boolean;
   saving: boolean;
-  diskIssue: { kind: 'conflict' | 'unavailable'; message: string } | null;
+  diskIssue: { kind: 'unavailable'; message: string } | null;
   saveError: string | null;
 }
 
 export interface WindowState extends DocumentState {
-  replacedPane?: string;
-  replacedState?: WindowState;
   sequence: number;
   canUndo: boolean;
   historyFrame?: number;
@@ -73,18 +70,15 @@ export interface EditorUpdate {
   activityVersion: number;
   active: boolean;
   board?: Board;
+  base?: Board;
+  editing?: string[];
   /** Save grouped box coordinates without creating a history edit. */
   /** Updates carry a newer board. A matching finish can omit the board at the current generation. */
   textEdit?: { id: string; phase: 'update' | 'finish' };
 }
 
-export interface ReloadResponse extends EditorUpdate {
-  accepted: boolean;
-}
-
 export type EditorCommand =
   | { action: 'finish' }
-  | { action: 'allow-use-disk' }
   | { action: 'apply-codex' | 'apply-history'; path: string[]; revision: number; generation: number; board: Board };
 
 export type EditorRequest = (EditorCommand | { action: 'capture-workspace' }) & { id: number; token: string; expiresAt: number };
@@ -106,7 +100,6 @@ export interface BoardBridge {
   rename(paneId: string, token: string, name: string): Promise<boolean>;
   setTitleEditing(editing: boolean): void;
   update(update: EditorUpdate): WindowState | null;
-  acknowledgeReload(response: ReloadResponse): void;
   editorResult(result: EditorResult): void;
   nativeEdit(action: 'undo' | 'redo', holdId?: string): void;
   duplicatePane(sourcePaneId: string, paneId: string): Promise<WindowState>;

@@ -178,7 +178,7 @@ export class BoardHistory {
   private run(sql: string, ...args: SQLInputValue[]) { return this.db.prepare(sql).run(...args); }
   private insert(sql: string, ...args: SQLInputValue[]) { return Number(this.run(sql, ...args).lastInsertRowid); }
 
-  private atomic<T>(op: () => T, external?: Board): T {
+  private atomic<T>(op: () => T, external?: Board, follow = false): T {
     const previous = this.track && { ...this.track };
     const previousBoard = this.lastBoard;
     const previousImmutable = this.immutableBoard;
@@ -190,12 +190,12 @@ export class BoardHistory {
           (SELECT data FROM pose WHERE track=t.id AND frame=t.cursor) IS ? AS same_pose
           FROM track AS t WHERE id=?`).get(this.pose ?? null, this.track.id);
         const stale = 'History changed in another window. Reopen the board before editing its history.';
-        if (!row || row.path !== this.path) throw new Error(stale);
+        if (!row || row.path !== this.path) throw new DivergedHistory(stale);
         if (this.awaitingDisk || row.cursor !== this.track.cursor || !row.same_pose) {
           if (this.path === null) throw new Error(stale);
-          if (!external) throw new DivergedHistory(stale);
+          if (!external && !follow) throw new DivergedHistory(stale);
           this.setCursorBoards(Number(row.cursor));
-          if (!sameFrame(this.lastBoard, external)) throw new DivergedHistory(stale);
+          if (!follow && external && !sameFrame(this.lastBoard, external)) throw new DivergedHistory(stale);
           this.track.cursor = Number(row.cursor);
         }
         const { edits, checkpoint, time, checkpoint_marker } = row as unknown as Track;
@@ -203,7 +203,7 @@ export class BoardHistory {
       }
       const value = op();
       this.db.exec('COMMIT');
-      if (external) this.awaitingDisk = false;
+      if (external || follow) this.awaitingDisk = false;
       return value;
     } catch (error) {
       if (this.db.isTransaction) this.db.exec('ROLLBACK');
@@ -288,7 +288,21 @@ export class BoardHistory {
     else this.checkpoint();
   }
 
-  record(board: Board, external = false) { this.atomic(() => this.append(board, external), external ? board : undefined); }
+  record(board: Board, external = false, follow = false) {
+    const previous = this.awaitingDisk ? 0 : this.track.cursor;
+    this.atomic(() => {
+      if (external && follow && (this.awaitingDisk || previous !== this.track.cursor)) {
+        let cursor = this.track.cursor;
+        for (let remaining = FULL_EVERY; cursor > previous && remaining > 0; remaining--) {
+          const parent = this.frame(cursor).parent;
+          if (!parent || parent <= previous) break;
+          if (sameFrame(this.posedFrame(parent, this.framePose(parent)), board)) return;
+          cursor = parent;
+        }
+      }
+      this.append(board, external);
+    }, external ? board : undefined, follow);
+  }
 
   private checkpointDue(time: number) {
     const { edits, cursor, checkpoint, time: previous } = this.track;
@@ -350,11 +364,11 @@ export class BoardHistory {
     return this.db.prepare('SELECT parent FROM frame WHERE id=?').get(this.track.cursor)?.parent != null;
   }
 
-  plan(direction: HistoryStep): Traversal | null {
+  plan(direction: HistoryStep, visible = this.lastBoard): Traversal | null {
     const { id, cursor } = this.track;
     const candidate = (target: number): Traversal | undefined => {
       const board = this.posedFrame(target, this.framePose(target));
-      if (!this.boardPath || !sameFrame(this.lastBoard, board)) return { from: cursor, to: target, direction, board };
+      if (!this.boardPath || !sameFrame(visible, board)) return { from: cursor, to: target, direction, board };
     };
     if (direction === 'undo') {
       const previous = this.db.prepare('SELECT parent FROM frame WHERE id=?');

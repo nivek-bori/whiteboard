@@ -16,7 +16,6 @@ export class HistorySession {
   private pending: Change[] = [];
   private plan?: Traversal;
   private failure: string | null = null;
-  private diverged = false;
   private board: Board;
   private readonly initial: Board;
   private readonly initialPath: string | null;
@@ -47,14 +46,14 @@ export class HistorySession {
     return scope.history;
   }
 
-  flush(forCopy = false) {
+  flush() {
     try {
       this.store ??= new BoardHistory(this.directory, this.initialPath, this.initial,
         undefined, this.recovered, this.boardPath, this.cursorAtOpen);
       while (this.pending.length) {
         const op = this.pending[0];
         try {
-          if (op.type === 'record') this.store.record(op.board, op.external);
+          if (op.type === 'record') this.store.record(op.board, op.external, true);
           else if (op.type === 'move') this.store.move(op.step);
           else if (op.type === 'move-path') this.store.movePath(op.destination);
           else this.store.bind(op.destination);
@@ -64,27 +63,20 @@ export class HistorySession {
             this.pending[0] = { type: 'record', board: op.step.board, external: false };
             continue;
           }
-          const boundary = this.pending.find(change => change.type !== 'record');
-          if (boundary?.type === 'bind') {
-            const original: BoardHistory = this.store;
-            this.store = new BoardHistory(this.directory, null, original.currentBoard, undefined, undefined, this.boardPath);
-            original.close();
-            continue;
-          }
-          const next = this.pending[1];
-          if (op.type !== 'record' || !op.external || next?.type !== 'record' || !next.external) throw error;
+          if (op.type !== 'bind' && op.type !== 'record') throw error;
+          const original: BoardHistory = this.store;
+          this.store = new BoardHistory(this.directory, null, original.currentBoard, undefined, undefined, this.boardPath);
+          original.close();
+          continue;
         }
         this.pending.shift();
       }
       this.failure = null;
-      this.diverged = false;
     } catch (error) {
-      this.diverged = error instanceof DivergedHistory && this.pending.every(change => change.type === 'record');
-      if (forCopy && this.diverged && this.store) return this.store;
       this.failure = 'Couldn’t write board history. ' + (error instanceof Error ? error.message : String(error));
       throw new Error(this.failure);
     }
-    for (const child of this.children) child.flush(forCopy);
+    for (const child of this.children) child.flush();
     return this.store;
   }
 
@@ -93,18 +85,13 @@ export class HistorySession {
     try { this.flush(); } catch { /* Surface the error and retain every transaction for Retry. */ }
   }
 
-  record(board: Board, source: boolean | 'use-disk') {
-    const useDisk = source === 'use-disk';
-    if (useDisk && this.diverged) this.pending = [];
+  record(board: Board, source: boolean) {
     const previous = this.board;
     this.board = board;
     const paths = new Map([...subboardPaths(previous), ...subboardPaths(board)].map(path => [path.join('/'), path]));
-    if (useDisk) {
-      for (const [key, scope] of this.scopes) if (scope.history.diverged) paths.set(key, scope.path);
-    }
-    for (const [key, path] of paths) {
+    for (const path of paths.values()) {
       const next = stripSubboards(boardAtPath(board, path));
-      if ((useDisk && this.scopes.get(key)?.history.diverged) || !sameStructure(stripSubboards(boardAtPath(previous, path)), next)) {
+      if (!sameStructure(stripSubboards(boardAtPath(previous, path)), next)) {
         this.scope(path, previous).record(next, source);
       }
     }
@@ -123,7 +110,7 @@ export class HistorySession {
   }
 
   prepare(direction: HistoryStep) {
-    this.plan = this.flush().plan(direction) ?? undefined;
+    this.plan = this.flush().plan(direction, stripSubboards(this.board)) ?? undefined;
     return this.plan?.board;
   }
 

@@ -4,7 +4,9 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import { validateBoard, type Board, type Box } from '../../shared/board';
-import { hasSubboard, sameBoard, stripSubboards } from '../../shared/subboard';
+import { laterWindow, mergeBoards } from '../../shared/board-merge';
+import { mergeText } from '../../shared/text-merge';
+import { hasSubboard, sameBoard, sameStructure, stripSubboards } from '../../shared/subboard';
 import { assertAiEditAllowed, selectionAiProtected, setAiProtection } from '../../shared/ai-protection';
 import {
   copyFragment, decodeRichClipboard, duplicateSelection, encodeRichSelection, pasteFragment, pasteImages, pasteText, plainCopyText,
@@ -84,6 +86,7 @@ export type CanvasHandle = {
   syncSubboard(owner: string, subboard: Board | undefined, enclosingBoard?: Board): void;
   finish(): boolean;
   isPointerActive(): boolean;
+  editingIds(): string[];
   focus(): void;
   clearSelection(): void;
   applyHistoryEdit(board: Board): boolean;
@@ -175,8 +178,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   const gesturePointer = useRef<PointerEvent | null>(null);
   const cameraRef = useRef(initialCamera);
   const cameraFrame = useRef<number | null>(null);
-  const activityRef = useRef(false);
+  const activityRef = useRef('');
   const composingRef = useRef(false);
+  const compositionBase = useRef<Box | null>(null);
   const compositionStartText = useRef<string | null>(null);
   const compositionSnapshot = useRef<(FormattedText & { range: EditorRange | null }) | null>(null);
   const inputSelection = useRef<EditorRange | null>(null);
@@ -325,8 +329,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
 
   function reportActivity() {
     const active = draftRef.current !== null || gestureRef.current !== null;
-    if (activityRef.current !== active) {
-      activityRef.current = active;
+    const identity = active ? JSON.stringify(editingIds()) : '';
+    if (activityRef.current !== identity) {
+      activityRef.current = identity;
       onActivity(active);
     }
   }
@@ -406,6 +411,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     if (!next) {
       savedRichSelection.current = null;
       compositionSnapshot.current = null;
+      compositionBase.current = null;
       inputSelection.current = null;
     }
     draftRef.current = next;
@@ -431,9 +437,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
   function commit(next: Board, textEdit?: string) {
     const previous = boardRef.current;
     if (next === previous) return true;
-    if (subwindow && onCommit(next, textEdit) === false) return false;
     replaceBoard(next);
-    if (!subwindow) onCommit(next, textEdit);
+    if (onCommit(next, textEdit) === false) {
+      replaceBoard(previous);
+      return false;
+    }
     return true;
   }
 
@@ -1330,27 +1338,83 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     clearGesture();
   }
 
+  function editingIds() {
+    const current = gestureRef.current;
+    if (draftRef.current) return [draftRef.current.id];
+    if (current?.kind === 'move') return [...current.ids];
+    if (current?.kind === 'resize') return [current.id];
+    if (current?.kind === 'arrow') return current.target ? [current.source, current.target] : [current.source];
+    return [];
+  }
+
+  function refreshDraft(current: Draft, prior: Box, latest: Box) {
+    const rich = richEditor.current;
+    const original = current.original;
+    const merged = mergeText(prior, current.box, latest);
+    const box = { ...latest, text: merged.text, formats: merged.formats };
+    const changed = current.box.text !== box.text || !sameFormats(current.box.formats, box.formats);
+    if (changed && rich) {
+      const { range } = readRichText(rich);
+      const backward = editorSelectionIsBackward();
+      if (range && document.activeElement === rich && !substitutingText.current) {
+        const fragment = document.createElement('span');
+        fragment.style.cssText = 'white-space:pre-wrap;font-weight:normal;font-style:normal;text-decoration:none';
+        writeEditorText(fragment, box);
+        substitutingText.current = true;
+        try {
+          selectRichRange(rich, { start: 0, end: current.box.text.length });
+          document.execCommand('insertHTML', false, fragment.outerHTML);
+        } finally { substitutingText.current = false; }
+      }
+      const displayed = readRichText(rich);
+      if (displayed.text !== box.text || !sameFormats(displayed.formats, box.formats)) writeEditorText(rich, box);
+      if (range) selectRichRange(rich, { start: merged.mapOurs(range.start), end: merged.mapOurs(range.end) }, undefined, backward);
+    }
+    const draft = { ...current, box, original: changed ? latest : original && { ...latest, text: original.text, formats: original.formats },
+      isNew: current.isNew && !changed };
+    draftRef.current = draft;
+    setDraft(draft);
+  }
+
+  function syncLive(next: Board) {
+    const previous = boardRef.current;
+    const current = draftRef.current;
+    if (current && Object.hasOwn(previous.boxes, current.id)) {
+      const prior = previous.boxes[current.id];
+      const latest = Object.hasOwn(next.boxes, current.id) && next.boxes[current.id];
+      if (!latest) {
+        composingRef.current = false;
+        changeDraft(null);
+        if (current.session) onTextEditEnd?.(current.session);
+      } else if (composingRef.current) {
+        compositionBase.current ??= prior;
+      } else if (!sameStructure(prior, latest)) refreshDraft(current, prior, latest);
+    }
+    const gesture = gestureRef.current;
+    if (gesture && editingIds().some(id => !Object.hasOwn(next.boxes, id))) cancelGesture();
+    else if (gesture?.kind === 'move' && gesture.current) {
+      changeGesture({ ...gesture, current: mergeBoards(previous, next, gesture.current, laterWindow) });
+    }
+    replaceBoard(next);
+  }
+
   function load(next: Board, fitCamera: boolean) {
+    if (!fitCamera && (gestureRef.current || draftRef.current)) return syncLive(next);
     stopCameraAnimation();
     dismissMenu(true);
     setOperationError(null);
-    const previousGesture = gestureRef.current;
     lastBoxClick.current = null;
     if (fitCamera) select([]);
-    else if (previousGesture?.kind === 'marquee') select(previousGesture.originalSelection);
-    else if (previousGesture?.kind === 'move' && previousGesture.shiftSelection) select(previousGesture.shiftSelection);
-    gestureRef.current = null;
-    setGesture(null);
-    if (previousGesture) releasePointer(previousGesture.pointerId);
+    clearGesture();
     composingRef.current = false;
     loadCount.current += 1;
     setRenaming(null);
-    if (!fitCamera && !previousGesture && !draftRef.current && next === boardRef.current) return;
+    if (!fitCamera && next === boardRef.current) return;
     changeDraft(null);
     resetLayout();
     replaceBoard(next);
     fitPending.current = fitCamera;
-    if (fontReady && next === board && !previousGesture && !draft) refreshLayout(next, next);
+    if (fontReady && next === board && !gesture && !draft) refreshLayout(next, next);
     reportActivity();
   }
 
@@ -1393,6 +1457,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
       if (state.selection) select(state.selection.filter(id => hasEntity(boardRef.current, id)), false);
     },
     load,
+    editingIds,
     syncSubboard(owner, next, enclosingBoard) {
       const current = boardRef.current;
       if (current === enclosingBoard || (!enclosingBoard && !Object.hasOwn(current.boxes, owner))) return;
@@ -1443,11 +1508,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
     applyHistoryEdit(next) {
       if (gestureRef.current || draftRef.current || composingRef.current) return false;
       validateBoard(next);
-      if (subwindow && onCommit(next) === false) return false;
       resetLayout();
-      replaceBoard(next);
+      if (!commit(next)) return false;
       if (fontReady && next === board) refreshLayout(next, next);
-      if (!subwindow) onCommit(next);
       return true;
     },
     canApplyCodexEdit,
@@ -1686,7 +1749,12 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
         if (current.current) commit(current.current);
       } else if (current.kind === 'resize' && current.current) {
         const { x, y, width } = current.current;
-        commit(updateBox(previous, current.id, width === undefined ? { x, y } : { x, y, width }));
+        const latest = previous.boxes[current.id];
+        commit(updateBox(previous, current.id, {
+          x: clampCoordinate(latest.x + (x - current.original.x)),
+          y: clampCoordinate(latest.y + (y - current.original.y)),
+          ...(width !== undefined && { width }),
+        }));
       } else if (current.kind === 'arrow') {
         if (current.target) {
           commit(connect(previous, 'a_' + crypto.randomUUID(), current.source, current.target,
@@ -2141,8 +2209,15 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
                   composingRef.current = true; compositionStartText.current = draftRef.current?.box.text ?? '';
                 }}
                 onCompositionEnd={() => {
+                  const prior = compositionBase.current;
+                  if (prior) syncRichText();
                   composingRef.current = false;
-                  syncRichText(undefined, compositionStartText.current ?? undefined);
+                  const current = draftRef.current;
+                  if (prior && current) {
+                    refreshDraft(current, prior, boardRef.current.boxes[current.id]);
+                    compositionBase.current = null;
+                    if (draftRef.current) persistTextDraft(draftRef.current);
+                  } else syncRichText(undefined, compositionStartText.current ?? undefined);
                   if (richEditor.current) spellingObserver.current?.compositionEnd(richEditor.current);
                   compositionStartText.current = null;
                   compositionSnapshot.current = null;
