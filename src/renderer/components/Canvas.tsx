@@ -2116,9 +2116,6 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
         <svg className="wb-screen-svg" aria-hidden="true">
           <SnapGuides guides={gesture?.snapGuides} camera={camera}
             rect={gesture?.kind === 'resize' ? layout.find(item => item.id === gesture.id)?.rect : gesture?.snapRect} />
-          {tool === 'select' && !draft && layout.filter(({ id }) => selectedIds.has(id) && !mask?.boxes.has(id)).map(({ id, rect }) => (
-            <ScreenOutline key={id} rect={rect} camera={camera} />
-          ))}
           {source && <ScreenOutline rect={source.rect} camera={camera} />}
           {target && <ScreenOutline rect={target.rect} camera={camera} className="wb-outline wb-target" />}
           {widthGuide && <ScreenOutline rect={widthGuide} camera={camera} className="wb-outline wb-width-guide" />}
@@ -2172,6 +2169,13 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas({ to
             );
           })}
         </div>
+        {tool === 'select' && !draft && selectedIds.size > 0 && (
+          <svg className="wb-screen-svg" aria-hidden="true">
+            {layout.filter(({ id }) => selectedIds.has(id) && !mask?.boxes.has(id)).map(({ id, rect }) => (
+              <ScreenOutline key={id} rect={rect} camera={camera} />
+            ))}
+          </svg>
+        )}
         {fontReady && codexDraft && (
           <DraftOverlay onAffected={setAffected} key={codexDraft.id} visible={draftVisible} draft={codexDraft} live={board} camera={camera}
             selectedIds={selectedIds} ref={codexPreview} />
