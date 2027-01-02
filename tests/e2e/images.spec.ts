@@ -226,6 +226,36 @@ test('pasted pictures display at once, convert in the background and save as JPE
   }
 });
 
+test('selection outlines stay visible over opaque images, including multi-select and zoom', async ({ desk }) => {
+  const { page } = desk;
+  await drop(page, 240, 210, [0, 96].map(seed => ({
+    name: `Picture ${seed}.png`, type: 'image/png', base64: png(180, 120, 255, seed).toString('base64'),
+  })));
+  await converted(page, 2);
+  const boxes = desk.boxes.filter({ has: images(page) });
+  const outlines = page.locator('.wb-outline');
+  const clear = () => page.mouse.click(120, 120);
+  await clear();
+  await expect(outlines).toHaveCount(0);
+  const first = (await boxes.first().boundingBox())!;
+  const topEdge = () => page.screenshot({ clip: { x: first.x + 20, y: first.y, width: 40, height: 2 } });
+  const plain = await topEdge();
+
+  await boxes.first().click();
+  await expect(outlines).toHaveCount(1);
+  expect(await boxes.first().boundingBox()).toEqual(first);
+  expect((await topEdge()).equals(plain)).toBe(false);
+  await boxes.last().click({ modifiers: ['Shift'] });
+  await expect(outlines).toHaveCount(2);
+  await nativeKey(desk, '-');
+  await expect(page.getByRole('button', { name: 'Zoom 80%' })).toBeVisible();
+  await expect(outlines.first()).toHaveCSS('stroke-width', '1.5px');
+  const bounds = (items: Element[]) => items.map(item => item.getBoundingClientRect().toJSON());
+  expect(await outlines.evaluateAll(bounds)).toEqual(await boxes.evaluateAll(bounds));
+  await clear();
+  await expect(outlines).toHaveCount(0);
+});
+
 test('resizing keeps the ratio and the label renames with one undo step', async ({ desk }, testInfo) => {
   const picture = await pngFile(desk.dir, 'wide', 300, 200);
   await stubClipboard(desk.app, { png: picture });
