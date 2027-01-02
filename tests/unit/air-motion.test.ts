@@ -1,7 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { aimAir, airArc, airEmphasis, selectedAirIndex, stepAir, stillAir, visibleAirRows, wheelAir } from '../../src/renderer/components/air-motion';
+import { aimAir, airArc, airEmphasis, selectedAirIndex, spinAir, stepAir, stillAir, visibleAirRows, wheelAir } from '../../src/renderer/components/air-motion';
 
 describe('Air navigation motion', () => {
+  it.each([1, -1] as const)('spins a held arrow quickly and stops at the list end, direction %i', direction => {
+    const run = (frames: number) => {
+      let motion = spinAir(stillAir(100), direction);
+      for (let frame = 0; frame < frames; frame++) motion = stepAir(motion, 1 / 60, 201);
+      return motion;
+    };
+    expect(Math.abs(run(60).position - 100)).toBeGreaterThan(18);
+    expect(Math.abs(run(120).position - run(60).position)).toBeCloseTo(24);
+    expect(run(600)).toEqual(stillAir(direction > 0 ? 200 : 0));
+    const held = run(30);
+    expect(spinAir(held, direction)).toBe(held);
+    expect(stepAir(spinAir(stillAir(0), -1), 1 / 60, 10)).toEqual(stillAir(0));
+  });
+
   it.each([1, -1])('keeps fractional input distance, direction %i', direction => {
     let motion = stillAir(8);
     for (let event = 1; event <= 4; event++) motion = wheelAir(motion, direction * .2, 20);

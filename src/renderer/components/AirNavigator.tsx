@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import type { BoardVersion } from '../../shared/board-history';
 import { searchBoardCatalog, type BoardCatalog, type BoardCatalogEntry } from '../../shared/board-library';
 import {
-  aimAir, airArc, boundIndex, selectedAirIndex, stepAir, stillAir, wheelAir, type AirMotion,
+  aimAir, airArc, boundIndex, selectedAirIndex, spinAir, stepAir, stillAir, wheelAir, type AirMotion,
 } from './air-motion';
 import { airPresentation, airRowGeometry, keepsAirMotion, sameAirPresentation } from './air-frame';
 import './air-navigator.css';
@@ -279,6 +279,25 @@ export function AirNavigator(props: AirNavigatorProps) {
     paint(next);
   }, [paint, stopAnimation]);
 
+  const stopSpin = useCallback(() => {
+    if (motion.current.spin) selectImmediately(selectedAirIndex(motion.current));
+  }, [selectImmediately]);
+
+  useLayoutEffect(() => {
+    function release(event: Event) {
+      const spin = motion.current.spin;
+      if (!spin) return;
+      const held = spin.direction < 0 ? 'ArrowUp' : 'ArrowDown';
+      if (event instanceof globalThis.KeyboardEvent && (event.type === 'keyup') !== (event.key === held)) return;
+      stopSpin();
+    }
+    const listeners = new AbortController();
+    window.addEventListener('keydown', release, { capture: true, signal: listeners.signal });
+    window.addEventListener('keyup', release, { capture: true, signal: listeners.signal });
+    window.addEventListener('blur', release, { signal: listeners.signal });
+    return () => listeners.abort();
+  }, [stopSpin]);
+
   useLayoutEffect(() => {
     const previous = viewport.current;
     viewport.current = { rows, view, scope, arc };
@@ -298,12 +317,13 @@ export function AirNavigator(props: AirNavigatorProps) {
   useLayoutEffect(() => {
     gesture.current?.cancel();
     if (inactive) {
+      stopSpin();
       stopAnimation();
       const current = motion.current;
       paint(stillAir(current.phase === 'selection' ? current.target : current.position));
     } else input.current?.focus({ preventScroll: true });
     setComposition(undefined);
-  }, [view, scope, inactive, paint, stopAnimation]);
+  }, [view, scope, inactive, paint, stopAnimation, stopSpin]);
 
   useLayoutEffect(() => { setError(''); }, [view, token, scope]);
 
@@ -337,6 +357,7 @@ export function AirNavigator(props: AirNavigatorProps) {
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
     function update() {
       reduced.current = preference.matches;
+      if (preference.matches) stopSpin();
       if (preference.matches && motion.current.phase !== 'idle' && !gesture.current) {
         selectImmediately(boundIndex(motion.current.target, rows.length));
       }
@@ -344,7 +365,7 @@ export function AirNavigator(props: AirNavigatorProps) {
     update();
     preference.addEventListener('change', update);
     return () => preference.removeEventListener('change', update);
-  }, [rows.length, selectImmediately]);
+  }, [rows.length, selectImmediately, stopSpin]);
 
   useLayoutEffect(() => {
     const root = dialog.current;
@@ -385,6 +406,13 @@ export function AirNavigator(props: AirNavigatorProps) {
       paint(next);
       animate();
     }
+  }
+
+  function spin(direction: -1 | 1) {
+    const next = spinAir(motion.current, direction);
+    if (next === motion.current) return;
+    paint(next);
+    animate();
   }
 
   async function perform(action: () => Promise<boolean>, fallback: string, notifyRejected: boolean) {
@@ -432,6 +460,7 @@ export function AirNavigator(props: AirNavigatorProps) {
     root.setPointerCapture(pointerId);
     const listeners = new AbortController();
     let dragging = false;
+    stopSpin();
     stopAnimation();
     setFrozen({ rows, view, scope });
 
@@ -523,7 +552,9 @@ export function AirNavigator(props: AirNavigatorProps) {
     if (!event.shiftKey && Object.hasOwn(destinations, key) && !(source === editor && (key === 'Home' || key === 'End'))) {
       consume();
       editor?.focus({ preventScroll: true });
-      if (rows.length) select(destinations[key]);
+      if (!rows.length) return;
+      if (event.repeat && !reduced.current && (key === 'ArrowUp' || key === 'ArrowDown')) spin(key === 'ArrowUp' ? -1 : 1);
+      else select(destinations[key]);
     } else if (key === 'Enter' && (event.repeat || !source.closest('button'))) {
       consume();
       if (!event.repeat) activate(index);
