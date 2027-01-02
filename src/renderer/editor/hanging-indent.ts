@@ -10,6 +10,7 @@ export function hangingIndent(mirror: HTMLDivElement, box: Box): { minWidth: num
   if (box.width === undefined) return;
   const lines = listLines(box);
   if (!lines.some(line => line.prefix)) return;
+  for (const name of hangProperties) mirror.style.removeProperty(name);
   const rows = lines.map(({ text, formats }) => {
     const row = mirror.ownerDocument.createElement('div');
     writeRichText(row, { x: 0, y: 0, text, formats }, true);
@@ -29,19 +30,27 @@ export function hangingIndent(mirror: HTMLDivElement, box: Box): { minWidth: num
   });
   const width = Math.max(box.width, minWidth);
   mirror.style.width = width + 'px';
-  indents.forEach((indent, index) => {
-    rows[index].style.width = '';
-    rows[index].style.whiteSpace = '';
-    if (!indent) return;
-    rows[index].style.paddingLeft = indent + 'px';
-    rows[index].style.textIndent = -indent + 'px';
-  });
   const lineHeight = parseFloat(getComputedStyle(mirror).lineHeight);
+  indents.forEach((indent, index) => {
+    const row = rows[index];
+    row.style.width = '';
+    row.style.whiteSpace = '';
+    if (!indent) return;
+    row.className = 'wb-hang-row';
+    const height = (lines[index].text.length + 1) * lineHeight;
+    row.style.setProperty('--wb-hang-content', '""');
+    row.style.setProperty('--wb-hang-width', indent + 'px');
+    row.style.setProperty('--wb-hang-height', height + 'px');
+    row.style.setProperty('--wb-hang-shape', `inset(${lineHeight + 1}px 0 0)`);
+  });
   const points = ['0 0'];
   let top = 0;
   let widest = 0;
   rows.forEach((row, index) => {
-    const bottom = top + row.getBoundingClientRect().height;
+    const rowRect = row.getBoundingClientRect();
+    const contentHeight = indents[index] ? Math.round((richTextRange(row, { start: 0, end: lines[index].text.length })!
+      .getBoundingClientRect().bottom - rowRect.top) / lineHeight) * lineHeight : rowRect.height;
+    const bottom = top + Math.max(lineHeight, contentHeight);
     const indent = indents[index];
     if (indent && bottom - top > lineHeight * 1.5) {
       const from = top + lineHeight + 1;

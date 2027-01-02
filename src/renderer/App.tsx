@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type CSSProperties } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import type { ChatContextInsertion } from '../shared/chat-context';
 import { closeLeaf, leafIds, movePane, replaceLeaf, replacePane, splitPane } from '../shared/pane-layout';
 import { boardAtPath } from '../shared/subboard';
 import type { FileAction } from '../shared/ipc';
+import { readIndentSize, type IndentSize } from '../shared/list-editing';
 import { shortcutFromKey, type TextWidthState, type WorkspaceToggle } from '../shared/workspace-shell';
 import { boardViewPath, Documents, paneTitle, type Snapshot, type ToolKind } from './documents';
 import { WorkspaceHeader } from './components/WorkspaceShell';
@@ -26,8 +27,13 @@ function message(error:unknown) {
 const rootPath: string[] = [];
 
 const zenKey = 'whiteboard-zen';
+const indentSizeKey = 'whiteboard-indent-size';
 function storedZen() {
   try { return localStorage.getItem(zenKey) === '1'; } catch { return false; }
+}
+
+function storedIndentSize() {
+  try { return readIndentSize(localStorage.getItem(indentSizeKey)); } catch { return readIndentSize(null); }
 }
 
 export default function App() {
@@ -38,6 +44,11 @@ export default function App() {
   const [typewriter, setTypewriter] = useState(() => {
     try { return localStorage.getItem('whiteboard-typewriter') === '1'; } catch { return false; }
   });
+  const [indentSize, setIndentSize] = useState(storedIndentSize);
+  function changeIndentSize(size: IndentSize) {
+    localStorage.setItem(indentSizeKey, String(size));
+    setIndentSize(size);
+  }
   const [textWidthState, setTextWidthState] = useState<TextWidthState>(null);
   const reportTextWidth = useCallback((id: string, state: TextWidthState) => {
     if (hub.active === id) setTextWidthState(state);
@@ -45,6 +56,7 @@ export default function App() {
   const [navigation, setNavigation] = useState<View|null>(null);
   const lastView = useRef<View>('switcher');
   const previousFocus = useRef<Element|null>(null);
+  const previousEditorSelection = useRef<{ anchor: Node; anchorOffset: number; focus: Node; focusOffset: number } | null>(null);
   const [placement,setPlacement] = useState<Placement|null>(null);
   const [naming,setNaming] = useState(false);
   const views = useRef(new Map<string,VersionHandle>());
@@ -123,11 +135,16 @@ export default function App() {
   }
   function restoreFocus() {
     const old = previousFocus.current;
+    const selection = previousEditorSelection.current;
     previousFocus.current = null;
+    previousEditorSelection.current = null;
     requestAnimationFrame(()=>{
       if (document.activeElement?.closest('[data-canvas-editor]')) return;
       if (old instanceof HTMLElement && old.isConnected && !old.closest('[inert],[hidden]')) {
         old.focus({preventScroll:true});
+        if (selection && old.contains(selection.anchor) && old.contains(selection.focus)) {
+          document.getSelection()?.setBaseAndExtent(selection.anchor, selection.anchorOffset, selection.focus, selection.focusOffset);
+        }
       } else if (!navigation) focusView();
     });
   }
@@ -178,8 +195,15 @@ export default function App() {
     if (placement) return;
     if (target==='settings') {
       if (settings) closeSettings();
-      else if (!drag && (navigation || modelPicker || naming || !hub.editor() || hub.editor()?.finish())) {
-        previousFocus.current = document.activeElement; setSettings(true);
+      else if (!drag) {
+        previousFocus.current = document.activeElement;
+        const selection = document.getSelection();
+        if (selection?.anchorNode && selection.focusNode && previousFocus.current?.matches('.wb-editor') &&
+            previousFocus.current.contains(selection.anchorNode) && previousFocus.current.contains(selection.focusNode)) {
+          previousEditorSelection.current = { anchor: selection.anchorNode, anchorOffset: selection.anchorOffset,
+            focus: selection.focusNode, focusOffset: selection.focusOffset };
+        }
+        setSettings(true);
       }
       return;
     }
@@ -229,6 +253,14 @@ export default function App() {
   }
 
   useEffect(()=>window.workspaceShell.onToggle(toggle));
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key === indentSizeKey || event.key === null) setIndentSize(storedIndentSize());
+    };
+    window.addEventListener('storage', sync);
+    setIndentSize(storedIndentSize());
+    return () => window.removeEventListener('storage', sync);
+  }, []);
   useEffect(() => {
     try { localStorage.setItem('whiteboard-typewriter', typewriter ? '1' : '0'); } catch { /* Session preference remains usable. */ }
     void window.workspaceShell.setTypewriter(typewriter).catch(reportError);
@@ -537,7 +569,8 @@ export default function App() {
   const headerBinding = headerPane ? hub.bindings.get(headerPane) : undefined;
   const headerDoc = headerBinding && hub.docs.get(headerBinding.token);
   const title = headerDoc && headerBinding ? paneTitle(headerBinding,headerDoc.state,headerDoc.local.board) : '';
-  return <main className="workspace-root" data-split={hub.root.kind === 'split'} data-zen={zen ? '' : undefined} inert={capturingWorkspace}>
+  return <main className="workspace-root" data-split={hub.root.kind === 'split'} data-zen={zen ? '' : undefined} inert={capturingWorkspace}
+    style={{ '--wb-indent-size': indentSize } as CSSProperties}>
     <div className="workspace-header-layer" data-workspace-controls inert={(blocked && !navigation) || settings || !!drag}
       onKeyDown={e=>{if(navigation && e.key==='Escape'){e.preventDefault();dismissNavigation();}}}>
       <WorkspaceHeader filename={title} titleKey={headerPane && `${headerPane}-${headerBinding?.token}`}
@@ -548,7 +581,7 @@ export default function App() {
     </div>
     <div className="workspace-content" inert={!!(navigation || settings || placement)}>
       <PaneWorkspace key={restoredPane === null ? 'loading' : 'restored'} connection={connection} modal={modelPicker || naming} hub={hub} blocked={blocked} busy={busy}
-        typewriter={typewriter} onTextWidthState={reportTextWidth}
+        typewriter={typewriter} indentSize={indentSize} onTextWidthState={reportTextWidth}
         focusPaneShortcut={focusPaneShortcut}
         action={action} rename={rename} showChat={id=>beginPlacement('chat',id)} showGraph={id=>beginPlacement('graph',id)}
         showSubwindow={(id,owner)=>beginPlacement('subwindow',id,owner)}
@@ -565,7 +598,7 @@ export default function App() {
     {naming && state && dialogOwner && createPortal(<NamedVersionDialog token={state.token} ownerPath={boardPath} onDismiss={()=>{setNaming(false);restoreFocus();}}/>,dialogOwner)}
     {error && <div className="pane-error" role="alert">{error}<button onClick={()=>setError('')} aria-label="Dismiss error">×</button></div>}
     {settings && <div className="workspace-settings-host">
-      <WorkspaceSettings onDismiss={closeSettings} connection={connection}/>
+      <WorkspaceSettings onDismiss={closeSettings} connection={connection} indentSize={indentSize} onIndentSize={changeIndentSize}/>
     </div>}
   </main>;
 }

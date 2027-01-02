@@ -110,7 +110,7 @@
   text-align: left;
   white-space: pre;
   overflow-wrap: normal;
-  tab-size: 4;
+  tab-size: var(--wb-indent-size, 4);
 }
 
 .wb-text-fixed {
@@ -118,7 +118,9 @@
   overflow-wrap: anywhere;
 }
 
-.wb-text::before {
+.wb-hang-row { display: flow-root; }
+
+.wb-text::before, .wb-hang-row::before {
   content: var(--wb-hang-content, none);
   float: left;
   width: var(--wb-hang-width);

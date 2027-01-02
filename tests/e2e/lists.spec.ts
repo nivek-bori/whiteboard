@@ -25,14 +25,14 @@ test('typed bullets continue, nest, outdent and exit without losing live autosav
   await desk.draft.press('Enter');
   await desk.draft.press('Tab');
   await desk.draft.pressSequentially('Child');
-  await expect.poll(() => editorText(desk.draft)).toBe('• Parent\n    • Child');
-  await expect.poll(async () => (await disk(file)).boxes.label.text).toBe('• Parent\n    • Child');
+  await expect.poll(() => editorText(desk.draft)).toBe('• Parent\n\t• Child');
+  await expect.poll(async () => (await disk(file)).boxes.label.text).toBe('• Parent\n\t• Child');
   await desk.draft.press('Enter');
   await desk.draft.press('Shift+Tab');
-  await expect.poll(() => editorText(desk.draft)).toBe('• Parent\n    • Child\n• ');
+  await expect.poll(() => editorText(desk.draft)).toBe('• Parent\n\t• Child\n• ');
   await desk.draft.press('Enter');
   await desk.draft.pressSequentially('Outside');
-  await expect.poll(() => editorText(desk.draft)).toBe('• Parent\n    • Child\nOutside');
+  await expect.poll(() => editorText(desk.draft)).toBe('• Parent\n\t• Child\nOutside');
 });
 
 test('inserting a numbered sibling renumbers following items in one undoable action', async ({ desk }) => {
@@ -54,7 +54,7 @@ test('multi-item indent keeps inline marks and selection through undo and redo',
   const file = await label(desk, before, [{ start: 11, end: 15, bold: true }]);
   await setEditorRange(desk.draft, 9, before.length, 'backward');
   await desk.draft.press('Tab');
-  await expect.poll(() => editorText(desk.draft)).toBe('• Parent\n    • Bold\n    • Last');
+  await expect.poll(() => editorText(desk.draft)).toBe('• Parent\n\t• Bold\n\t• Last');
   await expect(desk.draft.locator('b,strong')).toHaveText('Bold');
   const range = await readEditorSelection(desk.draft);
   expect(range.end).toBeGreaterThan(range.start);
@@ -71,7 +71,7 @@ test('Shift+Enter continues inside an item and Backspace removes a list prefix',
   await label(desk, '• Parent');
   await desk.draft.press('Shift+Enter');
   await desk.draft.pressSequentially('Continuation');
-  await expect.poll(() => editorText(desk.draft)).toBe('• Parent\n    Continuation');
+  await expect.poll(() => editorText(desk.draft)).toBe('• Parent\n\tContinuation');
   await desk.draft.fill('• Item');
   await setEditorRange(desk.draft, 2, 2);
   await desk.draft.press('Backspace');
@@ -100,7 +100,7 @@ test('to-do items continue unchecked and their checkboxes toggle with document u
 });
 
 test('arrows stop right of the list marker and jump to the previous line end', async ({ desk }, info) => {
-  const before = '• Parent\n    • Child\n  ☐ Todo\n    ☑ Done\n      123. Number';
+  const before = '• Parent\n\t\t• Child\n\t☐ Todo\n\t\t☑ Done\n\t\t\t123. Number';
   await label(desk, before);
   await desk.draft.pressSequentially('!');
   const assertSelection = async (start: number, end: number, direction: 'none' | 'forward' | 'backward') =>
@@ -118,7 +118,7 @@ test('arrows stop right of the list marker and jump to the previous line end', a
   await assertSelection(2, 2, 'none');
   await desk.draft.press('Meta+ArrowUp');
   await assertSelection(2, 2, 'none');
-  for (const prefix of ['    • ', '  ☐ ', '    ☑ ', '      123. ']) {
+  for (const prefix of ['\t\t• ', '\t☐ ', '\t\t☑ ', '\t\t\t123. ']) {
     const start = before.indexOf(prefix);
     const content = start + prefix.length;
     const previous = start - 1;
@@ -136,7 +136,7 @@ test('arrows stop right of the list marker and jump to the previous line end', a
     await setEditorRange(desk.draft, content, content);
     await desk.draft.press('Shift+ArrowLeft');
     await assertSelection(previous, content, 'backward');
-    if (prefix === '    • ') await desk.page.screenshot({ path: info.outputPath('indented-bullet-selection.png') });
+    if (prefix === '\t\t• ') await desk.page.screenshot({ path: info.outputPath('indented-bullet-selection.png') });
     await desk.draft.press('Shift+ArrowRight');
     await assertSelection(content, content, 'none');
     await setEditorRange(desk.draft, previous, previous);
@@ -175,7 +175,7 @@ test('paragraph selection keeps climbing past list markers', async ({ desk }) =>
 
 test('pointer, vertical arrows and drags never land left of a list marker', async ({ desk }) => {
   const previous = '          Plain\n';
-  const prefix = '        • ';
+  const prefix = '\t\t• ';
   await label(desk, previous + prefix + 'Child');
   const start = previous.length;
   const content = start + prefix.length;
@@ -192,10 +192,10 @@ test('pointer, vertical arrows and drags never land left of a list marker', asyn
     const point = await character(offset);
     await desk.page.mouse.click(point.x, point.y);
   };
-  await clickCharacter(start + 2);
+  await clickCharacter(start);
   await assertSelection(content, content, 'none');
   await desk.page.waitForTimeout(600);
-  await clickCharacter(start + 8);
+  await clickCharacter(start + 2);
   await assertSelection(content, content, 'none');
   await setEditorRange(desk.draft, 3, 3);
   await assertSelection(3, 3, 'none');
@@ -209,7 +209,7 @@ test('pointer, vertical arrows and drags never land left of a list marker', asyn
 });
 
 test('checked todo decorations follow edits without becoming rich-text marks', async ({ desk }) => {
-  const file = await label(desk, '☑ Checked\n    ☐ Child\n☐ Sibling', [{ start: 2, end: 9, bold: true }]);
+  const file = await label(desk, '☑ Checked\n\t☐ Child\n☐ Sibling', [{ start: 2, end: 9, bold: true }]);
   const highlighted = () => desk.draft.evaluate(() => {
     const texts: string[] = [];
     CSS.highlights.get('wb-checked-todo')?.forEach(range => texts.push(range.toString()));
@@ -265,7 +265,7 @@ test('triple-click, Shift+click and vertical extension stay right of list marker
 
 const parent = 'A parent item with enough text to wrap across the box';
 const child = 'A nested bullet with a wrapped line of its own';
-const selectionList = `• ${parent}\n    • ${child}\n    10. Numbered item\n      ☑ Checked item`;
+const selectionList = `• ${parent}\n\t• ${child}\n\t10. Numbered item\n\t\t☑ Checked item`;
 
 function paintedSelection(desk: Desktop) {
   return desk.draft.evaluate(element => {
@@ -280,7 +280,7 @@ function paintedSelection(desk: Desktop) {
 
 test('a multiline selection paints text around a nested list prefix', async ({ desk }, info) => {
   await label(desk, selectionList);
-  const end = selectionList.indexOf('\n    10.');
+  const end = selectionList.indexOf('\n\t10.');
   await setEditorRange(desk.draft, 2, end, 'backward');
   await expect.poll(() => readEditorSelection(desk.draft)).toEqual({ start: 2, end, direction: 'backward' });
   await desk.draft.screenshot({ path: info.outputPath('multiline-selection.png') });

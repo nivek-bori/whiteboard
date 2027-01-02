@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import type { KeyboardEvent } from 'react';
 import { maxChatInstructionsLength } from '../../shared/chat-instructions';
 import { chatProviderNames, type ChatProvider } from '../../shared/chat-provider';
+import { indentSizes, readIndentSize, type IndentSize } from '../../shared/list-editing';
 import {
   closeWindowShortcut, defaultShortcuts, formatWorkspaceShortcut, matchesSettingsQuery, settingsShortcut, shortcutFromKey, shortcutGroups,
   shortcutNames, validateShortcut, type ShortcutAction,
@@ -26,7 +27,7 @@ const fixedShortcuts = [
 ];
 const modifierKeys = ['Meta', 'Control', 'Alt', 'Shift', 'AltGraph', 'CapsLock'];
 
-type Category = 'shortcuts' | 'codex';
+type Category = 'shortcuts' | 'codex' | 'editing';
 interface SettingEntry {
   label: string;
   keywords?: readonly string[];
@@ -35,11 +36,14 @@ interface SettingEntry {
 const categories: { id: Category; label: string }[] = [
   { id: 'shortcuts', label: 'Keyboard shortcuts' },
   { id: 'codex', label: 'Chat connection' },
+  { id: 'editing', label: 'Editing' },
 ];
 
 interface WorkspaceSettingsProps {
   onDismiss(): void;
   connection: CodexConnectionControls;
+  indentSize: IndentSize;
+  onIndentSize(size: IndentSize): void;
 }
 
 interface Capture {
@@ -53,12 +57,14 @@ const connectionEntry: SettingEntry = {
 };
 const instructionsLabel = 'Additional instructions for the AI';
 const instructionsEntry: SettingEntry = { label: instructionsLabel, keywords: ['System prompt', 'Chat'] };
+const indentSizeEntry: SettingEntry = { label: 'Indent size', keywords: ['Spaces', 'List', 'Tab'] };
 const categoryEntries: Record<Category, SettingEntry[]> = {
   shortcuts: [
     ...shortcutGroups.flatMap(({ actions }) => actions.map((action) => ({ label: shortcutNames[action] }))),
     ...fixedShortcuts.map(([label]) => ({ label })),
   ],
   codex: [connectionEntry, instructionsEntry],
+  editing: [indentSizeEntry],
 };
 
 const instructionsSaveDelay = 700;
@@ -139,7 +145,7 @@ function ChatInstructionsField({ instructions }: { instructions: ReturnType<type
   );
 }
 
-export function WorkspaceSettings({ onDismiss, connection }: WorkspaceSettingsProps) {
+export function WorkspaceSettings({ onDismiss, connection, indentSize, onIndentSize }: WorkspaceSettingsProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const done = useRef<HTMLButtonElement>(null);
   const capture = useRef<Capture | null>(null);
@@ -154,10 +160,16 @@ export function WorkspaceSettings({ onDismiss, connection }: WorkspaceSettingsPr
   const instructions = useChatInstructions();
   const { provider } = connection;
   const [providerError, setProviderError] = useState(false);
+  const [indentSizeError, setIndentSizeError] = useState(false);
   async function chooseProvider(next: ChatProvider) {
     setProviderError(false);
     try { await window.chatProvider.set(next); }
     catch { setProviderError(true); }
+  }
+  function chooseIndentSize(value: string) {
+    setIndentSizeError(false);
+    try { onIndentSize(readIndentSize(value)); }
+    catch { setIndentSizeError(true); }
   }
   const statusId = useId();
   const ids = useId();
@@ -336,6 +348,17 @@ export function WorkspaceSettings({ onDismiss, connection }: WorkspaceSettingsPr
   }
 
   function categoryContent(id: Category) {
+    if (id === 'editing') return (
+      <div className="wb-settings-options">
+        <label className="wb-settings-option">
+          {indentSizeEntry.label}
+          <select value={indentSize} onChange={(event) => chooseIndentSize(event.currentTarget.value)}>
+            {indentSizes.map(size => <option key={size} value={size}>{size} spaces</option>)}
+          </select>
+        </label>
+        {indentSizeError && <p role="alert">Couldn’t save the indent size. Try again.</p>}
+      </div>
+    );
     if (id === 'shortcuts') {
       const fixed = fixedShortcuts.filter(([name]) => show({ label: name }));
       return (
@@ -370,8 +393,8 @@ export function WorkspaceSettings({ onDismiss, connection }: WorkspaceSettingsPr
     return (
       <>
         {show(connectionEntry) && (
-          <div className="wb-settings-connection">
-            <label className="wb-settings-provider">
+          <div className="wb-settings-options">
+            <label className="wb-settings-option">
               Provider
               <select value={provider ?? ''} disabled={!provider || !available || checking || sending}
                 onChange={(event) => void chooseProvider(event.currentTarget.value as ChatProvider)}>

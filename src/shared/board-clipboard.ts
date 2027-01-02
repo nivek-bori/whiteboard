@@ -6,7 +6,7 @@ import { addBox, orderedBoxes } from './commands';
 import type { Point, Rect } from './geometry';
 import { appendRun, marks, splitsSurrogate, type FormatRun, type Marks } from './inline-format';
 import { convertMarkdown, type FormattedText } from './markdown-paste';
-import { normalizeListMarkers } from './list-editing';
+import { normalizeListMarkers, projectListIndents } from './list-editing';
 import { substituteEmDashes } from './text-substitution';
 
 export const boardClipboardChannels = {
@@ -147,7 +147,7 @@ export function plainCopyText(
 ): string {
   const entries = [...new Set(ids)].filter((id) => hasOwn(board.boxes, id)).map((id) => {
     const box = board.boxes[id];
-    return { id, text: box.text, rect: bounds.get(id) ?? { x: box.x, y: box.y, w: 0, h: 0 } };
+    return { id, text: projectListIndents(box).contents.text, rect: bounds.get(id) ?? { x: box.x, y: box.y, w: 0, h: 0 } };
   }).sort((a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x || a.id.localeCompare(b.id));
 
   const rows: typeof entries[] = [];
@@ -340,9 +340,10 @@ export function duplicateSelection(
 export function pasteText(board: Board, text: string, at: Point): PasteResult {
   if (!isPasteableText(text) || !Number.isFinite(at.x) || !Number.isFinite(at.y)) return { board, ids: [] };
   const id = allocateId('b_', usedIds(board));
-  const converted = substituteEmDashes(convertMarkdown(normalizeListMarkers({ text }).text));
+  const formatted = substituteEmDashes(convertMarkdown(normalizeListMarkers({ text }).text));
+  const converted = projectListIndents(formatted).contents;
   const box = { x: clampCoordinate(at.x), y: clampCoordinate(at.y), text: converted.text,
-    ...(converted.formats?.length ? { formats: converted.formats } : {}) };
+    ...(converted.formats?.length ? { formats: converted.formats.slice() } : {}) };
   return { board: addBox(board, id, box), ids: [id] };
 }
 

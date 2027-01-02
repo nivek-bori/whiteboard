@@ -175,7 +175,7 @@ test('Settings is tabbed with a search field; zoom keys preserve draft, center, 
   await page.getByRole('button',{name:'Settings',exact:true}).first().click();
   const settings=page.getByRole('dialog',{name:'Settings'});
   await expect(settings.getByRole('searchbox',{name:'Search settings'})).toBeVisible();
-  await expect(settings.getByRole('tab')).toHaveText(['Keyboard shortcuts','Chat connection']);
+  await expect(settings.getByRole('tab')).toHaveText(['Keyboard shortcuts','Chat connection','Editing']);
   await expect(settings.getByRole('tab',{name:'Keyboard shortcuts'})).toHaveAttribute('aria-selected','true');
   await expect(settings.getByRole('heading',{name:'Keyboard shortcuts',exact:true})).toBeVisible();
   await expect(settings.getByRole('button',{name:/back to app/i})).toHaveCount(0);
@@ -215,7 +215,8 @@ test('Settings categories retain grouped shortcuts without tree controls',async(
   await expect(tablist).toHaveAttribute('aria-orientation','vertical');
   const shortcuts=tablist.getByRole('tab',{name:'Keyboard shortcuts',exact:true});
   const codex=tablist.getByRole('tab',{name:'Chat connection',exact:true});
-  await expect(tablist.getByRole('tab')).toHaveCount(2);
+  const editing=tablist.getByRole('tab',{name:'Editing',exact:true});
+  await expect(tablist.getByRole('tab')).toHaveCount(3);
   await expect(shortcuts).toHaveAttribute('tabindex','0');
   await expect(codex).toHaveAttribute('tabindex','-1');
   await expect(settings.getByRole('heading',{level:3})).toHaveText(['Workspace','View','Edit','AI']);
@@ -231,9 +232,12 @@ test('Settings categories retain grouped shortcuts without tree controls',async(
   await expect(codex).toBeFocused();
   await expect(settings.getByRole('tabpanel',{name:'Chat connection'}).getByRole('button',{name:/Check connection|Retry connection/})).toBeVisible();
   await page.keyboard.press('ArrowDown');
+  await expect(editing).toHaveAttribute('aria-selected','true');
+  await expect(settings.getByRole('combobox',{name:'Indent size'})).toBeVisible();
+  await page.keyboard.press('ArrowDown');
   await expect(shortcuts).toHaveAttribute('aria-selected','true');
   await page.keyboard.press('End');
-  await expect(codex).toHaveAttribute('aria-selected','true');
+  await expect(editing).toHaveAttribute('aria-selected','true');
   await page.keyboard.press('Home');
   await expect(shortcuts).toHaveAttribute('aria-selected','true');
 });

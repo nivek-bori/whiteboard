@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { Locator } from 'playwright';
 import { type Desktop, expect } from './desktop';
 
-export type SettingsCategory = 'Keyboard shortcuts' | 'Chat connection';
+export type SettingsCategory = 'Keyboard shortcuts' | 'Chat connection' | 'Editing';
 
 export async function nativeKey(desk: Desktop, keyCode: string, shift = false) {
   await desk.app.evaluate(({BrowserWindow}, {keyCode, shift}) => {

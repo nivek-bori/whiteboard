@@ -1,6 +1,11 @@
 import type { Box } from '../../shared/board';
 import { appendRun, textSegments, type FormatRun, type Marks } from '../../shared/inline-format';
-import { listItems } from '../../shared/list-editing';
+import { listItems, projectListIndents } from '../../shared/list-editing';
+
+export function listDisplayBox(box: Box): Box {
+  const { contents } = projectListIndents(box);
+  return contents.text === box.text ? box : { ...box, text: contents.text, formats: contents.formats?.slice() };
+}
 
 export function writeRichText(element: HTMLElement, box: Box, fillTrailingLine = false) {
   const doc = element.ownerDocument;

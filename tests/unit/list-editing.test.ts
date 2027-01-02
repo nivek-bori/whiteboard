@@ -1,9 +1,9 @@
 import { expect, test } from 'vitest';
 import { appendRun, type FormatRun } from '../../src/shared/inline-format';
-import { editDeletion, editList, listItems, listLines, listMarkerSelection, normalizeListMarkers, normalizeListPrefixRange, type ListAction } from '../../src/shared/list-editing';
+import { editDeletion, editList, isInsideListFence, listItems, listLines, listMarkerSelection, normalizeListMarkers, normalizeListPrefixRange, projectListIndents, readIndentSize, type ListAction } from '../../src/shared/list-editing';
 
-function edit(text: string, action: ListAction, start = text.length, end = start, formats?: FormatRun[], backward = false) {
-  const result = editList({ text, formats, range: { start, end }, backward }, action);
+function edit(text: string, action: ListAction, start = text.length, end = start, formats?: FormatRun[], backward = false, indentation?: 'legacy' | 'tabs') {
+  const result = editList({ text, formats, range: { start, end }, backward }, action, indentation);
   expect(result).not.toBeNull();
   const [patch] = result!.replacements;
   expect(text.slice(0, patch.start) + patch.text + text.slice(patch.end)).toBe(result!.text);
@@ -228,6 +228,93 @@ test('outdent preserves the relative depth of a legacy subtree and continuation'
   expect(edit(text, 'outdent', text.indexOf('Child')).text)
     .toBe('• Parent\n☑ Child\n  legacy continuation\n  • Grandchild');
   expect(edit('• Parent\n    • Child', 'outdent').text).toBe('• Parent\n• Child');
+});
+
+test('Tab, Shift+Enter and Shift+Tab use semantic indent levels', () => {
+  const base = '• Parent\n• Child';
+  const nested = edit(base, 'indent', base.length, base.length, undefined, false, 'tabs');
+  expect(nested.text).toBe('• Parent\n\t• Child');
+  const at = nested.text.indexOf('Child') + 2;
+  const broken = edit(nested.text, 'soft-enter', at, at, undefined, false, 'tabs');
+  expect(broken.text).toBe('• Parent\n\t• Ch\n\t\tild');
+  expect(listLines(broken).map(line => line.prefix)).toEqual([2, 3, 2]);
+  expect(edit(broken.text, 'outdent', at, at, undefined, false, 'tabs').text).toBe('• Parent\n• Ch\n\tild');
+});
+
+test('a projected list outdents to its actual parent', () => {
+  const text = projectListIndents({ text: '1. Parent\n    1. Child\n      ☐ Grandchild\n2. Next' }).contents.text;
+  const at = text.indexOf('Grandchild');
+  expect(edit(text, 'backspace', at, at, undefined, false, 'tabs').text)
+    .toBe('1. Parent\n\t1. Child\n\t☐ Grandchild\n2. Next');
+});
+
+test('indent joins an existing child level without skipping it', () => {
+  const text = '• Root\n\t• A\n\t\t\t1. Existing\n\t1. B\n\t2. C';
+  const at = text.indexOf('1. B');
+  const nested = edit(text, 'indent', at, text.length, undefined, false, 'tabs');
+  expect(nested.text).toBe('• Root\n\t• A\n\t\t\t1. Existing\n\t\t\t2. B\n\t\t\t3. C');
+  expect(edit(nested.text, 'outdent', nested.range.start, nested.range.end, undefined, false, 'tabs').text).toBe(text);
+});
+
+test('removing indentation keeps a literal continuation marker literal', () => {
+  const text = projectListIndents({ text: '• Parent\n     1. literal' }).contents.text;
+  expect(text).toBe('• Parent\n\t 1. literal');
+  expect(edit(text, 'backspace', 2, 2, undefined, false, 'tabs').text).toBe('Parent\n 1. literal');
+  const at = text.indexOf('1.');
+  expect(edit(text, 'backspace', at, at, undefined, false, 'tabs').text).toBe('• Parent\n 1. literal');
+});
+
+test('legacy projection preserves marker order, formats, literal text and source offsets', () => {
+  const text = '• Root\n    1. One\n        continuation\n  ☑ Two\n\n    ordinary spaces\n```\n    • code\n```';
+  const start = text.indexOf('Two');
+  const source = { text, formats: [{ start, end: start + 3, bold: true as const }] };
+  const projection = projectListIndents(source);
+  const projected = '• Root\n\t\t1. One\n\t\t\tcontinuation\n\t☑ Two\n\n    ordinary spaces\n```\n    • code\n```';
+  expect(projection.contents).toEqual({ text: projected,
+    formats: [{ start: projected.indexOf('Two'), end: projected.indexOf('Two') + 3, bold: true }] });
+  expect(projection.map(projected.indexOf('☑'), 'after', 'after')).toBe(text.indexOf('☑'));
+  expect(projectListIndents(projection.contents).contents).toEqual(projection.contents);
+});
+
+test('projected legacy lists keep their plain separators during numbering', () => {
+  const source = '• Root\n    3. Parent\n    literal\n    9. Separate';
+  const { contents } = projectListIndents({ text: source });
+  expect(contents.text).toBe('• Root\n\t3. Parent\n    literal\n\t9. Separate');
+  expect(listLines(contents)[2].prefix).toBe(0);
+  const caret = contents.text.indexOf('\n    literal');
+  expect(edit(contents.text, 'enter', caret, caret, undefined, false, 'tabs').text)
+    .toBe('• Root\n\t3. Parent\n\t4. \n    literal\n\t9. Separate');
+});
+
+test('four-space legacy levels retain skipped depths', () => {
+  expect(projectListIndents({ text: '• Root\n        • Deep' }).contents.text).toBe('• Root\n\t\t• Deep');
+});
+
+test('converting a typed marker stores a tab for its four-space level', () => {
+  const text = '• Root\n    -';
+  expect(edit(text, 'space', text.length, text.length, undefined, false, 'tabs'))
+    .toMatchObject({ text: '• Root\n\t• ', range: { start: 10, end: 10 } });
+});
+
+test('projecting odd legacy continuation indentation does not create a fence or checkbox', () => {
+  const source = '• Root\n    • Owner\n       ```\n       ☐ literal\n```\n☐ code\n```\n☐ actual';
+  const { contents, map } = projectListIndents({ text: source });
+  expect(contents.text).toBe('• Root\n\t• Owner\n\t\t ```\n\t\t ☐ literal\n```\n☐ code\n```\n☐ actual');
+  expect(listItems(contents.text).map(item => map(item.markerStart, 'after', 'after')))
+    .toEqual(listItems(source).map(item => item.markerStart));
+  const fenced = '• Root\n    • Owner\n     ```\n☐ code\n```\n☐ actual';
+  expect(listItems(projectListIndents({ text: fenced }).contents.text).map(item => item.kind))
+    .toEqual(listItems(fenced).map(item => item.kind));
+  expect(projectListIndents({ text: '\t• Root\n     ☐ plain\n     ```\n☐ fenced' }).contents.text)
+    .toBe('\t• Root\n     ☐ plain\n     ```\n☐ fenced');
+  expect(isInsideListFence('• Root\n\t ```\n')).toBe(false);
+  expect(isInsideListFence('• Root\n```\n    ')).toBe(true);
+  expect(isInsideListFence('• Root\n```\n☐ code\n```\n')).toBe(false);
+});
+
+test('indent size settings only accept the four supported choices', () => {
+  expect(['2', '4', '6', '8'].map(readIndentSize)).toEqual([2, 4, 6, 8]);
+  expect([null, '', '3', '10', ' 8', '0x8'].map(readIndentSize)).toEqual([4, 4, 4, 4, 4, 4]);
 });
 
 function remove(text: string, start: number, end: number) {

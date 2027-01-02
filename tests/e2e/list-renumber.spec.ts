@@ -108,12 +108,13 @@ test('a typed nested list renumbers without changing its parent or a separate li
   await desk.draft.pressSequentially('intro');
   await desk.draft.press('Enter');
   await desk.draft.pressSequentially('7. seven');
-  const typed = '1. a\n    1. x\n    2. y\n    3. z\n2. b\nintro\n7. seven';
+  const typed = '1. a\n\t1. x\n\t2. y\n\t3. z\n2. b\nintro\n7. seven';
   await expect.poll(() => editorText(desk.draft)).toBe(typed);
-  const start = typed.indexOf('\n    2. y');
-  await setEditorRange(desk.draft, start, start + 9);
+  const removed = '\n\t2. y';
+  const start = typed.indexOf(removed);
+  await setEditorRange(desk.draft, start, start + removed.length);
   await desk.draft.press('Backspace');
-  const after = '1. a\n    1. x\n    2. z\n2. b\nintro\n7. seven';
+  const after = '1. a\n\t1. x\n\t2. z\n2. b\nintro\n7. seven';
   await expect.poll(() => editorText(desk.draft)).toBe(after);
   await undoRedo(desk, typed, after);
 });

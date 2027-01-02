@@ -132,9 +132,10 @@ export function WorkspaceHeader({ filename, titleKey, renameDisabled, onRename, 
             <path d="M7 3.5h11.5a2 2 0 0 1 2 2V17" />
           </svg>
         </button>
-        <button type="button" aria-label="Settings" aria-haspopup="dialog"
+        <button type="button" aria-label="Settings" aria-haspopup="dialog" data-workspace-settings-button
           aria-keyshortcuts={formatWorkspaceShortcut(settingsShortcut, isMac, true)}
-          title={`Settings (${formatWorkspaceShortcut(settingsShortcut, isMac)})`} onClick={onSettings}>
+          title={`Settings (${formatWorkspaceShortcut(settingsShortcut, isMac)})`}
+          onMouseDown={event => { if (document.activeElement?.matches('.wb-editor')) event.preventDefault(); }} onClick={onSettings}>
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
             strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M10 3h4l.5 2.6 1.7 1 2.5-.9 2 3.5-2 1.7v2.2l2 1.7-2 3.5-2.5-.9-1.7 1-.5 2.6h-4l-.5-2.6-1.7-1-2.5.9-2-3.5 2-1.7v-2.2l-2-1.7 2-3.5 2.5.9 1.7-1Z" />

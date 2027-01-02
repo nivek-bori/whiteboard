@@ -1,6 +1,7 @@
 import { type Ref, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { Board } from '../../shared/board';
+import type { IndentSize } from '../../shared/list-editing';
 import { arrowPath, arrowStrokeWidth, fitCamera, zoomAt, type Camera } from '../../shared/geometry';
 import { measureBoxes, type BoxLayoutCache, type PositionedBox } from '../editor/layout';
 import { attachMiddlePan, navigateCamera, wheelNavigation } from '../editor/navigation';
@@ -12,9 +13,9 @@ export interface VersionHandle {
   zoomStep(direction:'in'|'out'):void; focus():void;
   getViewState(): PaneViewState; restoreViewState(state: PaneViewState): void;
 }
-export function VersionPreview({board, versionTitle, onExit, onRestore, busy, ref}: {
+export function VersionPreview({board, versionTitle, onExit, onRestore, busy, ref, indentSize}: {
   board: Board; versionTitle?: string; onExit?(): void;
-  onRestore?(): void; busy?:boolean; ref?:Ref<VersionHandle>;
+  onRestore?(): void; busy?:boolean; ref?:Ref<VersionHandle>; indentSize: IndentSize;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const mirror = useRef<HTMLDivElement>(null);
@@ -44,7 +45,7 @@ export function VersionPreview({board, versionTitle, onExit, onRestore, busy, re
     let active = true;
     const fit = () => {
       if (!active || !mirror.current) return;
-      const measured = measureBoxes(board,mirror.current,cache.current);
+      const measured = measureBoxes(board,mirror.current,cache.current,indentSize);
       setBoxes(measured);
       if (!restored.current) setCamera(fitCamera(measured.map(n=>n.rect),{w:el.clientWidth,h:el.clientHeight},1.5));
     };
@@ -69,7 +70,7 @@ export function VersionPreview({board, versionTitle, onExit, onRestore, busy, re
     });
     observer.observe(el);
     return () => { active=false; observer.disconnect(); };
-  },[board]);
+  },[board,indentSize]);
 
   useLayoutEffect(() => {
     const el = host.current;
